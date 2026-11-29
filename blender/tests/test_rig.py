@@ -698,6 +698,12 @@ def test_a_blade_whose_textures_are_all_missing_gets_no_extension_and_keeps_the_
     assert rig.add_energy_sword(data, blades, lambda _: None) == data
 
 
+class Sock:
+    # A node socket: equal only to itself, as Blender's are (SimpleNamespace would compare by value)
+    def __init__(self, default_value, is_linked=False):
+        self.default_value, self.is_linked = default_value, is_linked
+
+
 class FakeLinks(list):
     def remove(self, link):
         super().remove(link)
@@ -707,7 +713,7 @@ class FakeLinks(list):
 
 
 def principled(metallic, linked_from=None):
-    socket = SimpleNamespace(default_value=metallic, is_linked=linked_from is not None)
+    socket = Sock(metallic, linked_from is not None)
     return SimpleNamespace(type="BSDF_PRINCIPLED", inputs={"Metallic": socket}), socket
 
 
@@ -747,9 +753,9 @@ def test_metal_off_visits_a_shared_node_group_once():
 
 def emissive_principled(metallic, emission=(0.0, 0.0, 0.0, 1.0), strength=0.0):
     sockets = {
-        "Metallic": SimpleNamespace(default_value=metallic),
-        "Emission Color": SimpleNamespace(default_value=emission),
-        "Emission Strength": SimpleNamespace(default_value=strength),
+        "Metallic": Sock(metallic),
+        "Emission Color": Sock(emission),
+        "Emission Strength": Sock(strength),
     }
     return SimpleNamespace(type="BSDF_PRINCIPLED", inputs=sockets), sockets
 

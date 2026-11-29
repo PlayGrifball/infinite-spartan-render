@@ -455,7 +455,14 @@ def bake_object(obj, passes, size, images):
             temp.append((m, node))
             m.node_tree.nodes.active = node
         kwargs = {"pass_filter": {"COLOR"}} if bake_type == "DIFFUSE" else {}
-        bpy.ops.object.bake(type=bake_type, margin=8, margin_type="EXTEND", **kwargs)
+        # The colour pass of a metal is black: bake its base colour, with metal off for that pass. Blender has no
+        # metallic pass: the metal pass is an emission bake of each shader's Metallic.
+        trees = [m.node_tree for m in mats]
+        restore = rig.metal_off(trees) if bake_type == "DIFFUSE" else rig.metallic_as_emission(trees) if key == "metal" else (lambda: None)
+        try:
+            bpy.ops.object.bake(type=bake_type, margin=8, margin_type="EXTEND", **kwargs)
+        finally:
+            restore()
         phase("bake")
         for m, node in temp:
             m.node_tree.nodes.remove(node)
@@ -491,7 +498,8 @@ def bake_to_plain_materials(size):
     sc.cycles.device = "CPU"
     sc.cycles.samples = 1
     sc.cycles.use_denoising = False
-    passes = (("color", "DIFFUSE", "sRGB"), ("rough", "ROUGHNESS", "Non-Color"), ("normal", "NORMAL", "Non-Color"), ("emit", "EMIT", "sRGB"))
+    passes = (("color", "DIFFUSE", "sRGB"), ("rough", "ROUGHNESS", "Non-Color"), ("normal", "NORMAL", "Non-Color"), ("emit", "EMIT", "sRGB"),
+              ("metal", "EMIT", "Non-Color"))
     for obj in keep:
         if rig.blade_only(obj.material_slots, blades):
             plain_blade(obj)
@@ -525,7 +533,6 @@ def bake_to_plain_materials(size):
         nt.nodes.clear()
         out_node = nt.nodes.new("ShaderNodeOutputMaterial")
         bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-        bsdf.inputs["Metallic"].default_value = 0.0
         nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
         tex = {}
         for key, img in images.items():
@@ -536,6 +543,9 @@ def bake_to_plain_materials(size):
         split = nt.nodes.new("ShaderNodeSeparateColor")
         nt.links.new(tex["rough"].outputs["Color"], split.inputs["Color"])
         nt.links.new(split.outputs["Green"], bsdf.inputs["Roughness"])
+        metal = nt.nodes.new("ShaderNodeSeparateColor")
+        nt.links.new(tex["metal"].outputs["Color"], metal.inputs["Color"])
+        nt.links.new(metal.outputs["Red"], bsdf.inputs["Metallic"])
         nmap = nt.nodes.new("ShaderNodeNormalMap")
         nmap.uv_map = obj.data.uv_layers[0].name
         nt.links.new(tex["normal"].outputs["Color"], nmap.inputs["Color"])

@@ -498,3 +498,78 @@ def fit_size(width, height, size):
     if longest <= size:
         return width, height
     return max(1, width * size // longest), max(1, height * size // longest)
+
+
+def _principled(trees):
+    # Every Principled BSDF in these trees and the node groups they use, each tree once: (tree, node)
+    found, seen = [], set()
+
+    def visit(tree):
+        if id(tree) in seen:
+            return
+        seen.add(id(tree))
+        for node in tree.nodes:
+            if node.type == "GROUP" and getattr(node, "node_tree", None) is not None:
+                visit(node.node_tree)
+            elif node.type == "BSDF_PRINCIPLED":
+                found.append((tree, node))
+
+    for tree in trees:
+        visit(tree)
+    return found
+
+
+def _into(tree, socket):
+    # The links into a socket (== not is: Blender hands out a new Python object for the same socket on each access)
+    return [link for link in list(tree.links) if link.to_socket == socket]
+
+
+def metal_off(trees):
+    # A metal's diffuse colour is black, so a colour bake of a metal part comes out black: while it bakes, every
+    # Principled BSDF has Metallic 0 and no texture driving it. Returns the function that puts them back.
+    saved = []
+    for tree, node in _principled(trees):
+        socket = node.inputs["Metallic"]
+        links = _into(tree, socket)
+        saved.append((tree, socket, socket.default_value, [link.from_socket for link in links]))
+        for link in links:
+            tree.links.remove(link)
+        socket.default_value = 0.0
+
+    def restore():
+        for tree, socket, value, sources in saved:
+            socket.default_value = value
+            for source in sources:
+                tree.links.new(source, socket)
+
+    return restore
+
+
+def metallic_as_emission(trees):
+    # Blender bakes no metallic pass: for one EMIT bake, every Principled BSDF shows its Metallic (texture or value) as
+    # its emission, at strength 1. Returns the function that puts its own emission back.
+    saved = []
+    for tree, node in _principled(trees):
+        metallic, colour, strength = node.inputs["Metallic"], node.inputs["Emission Color"], node.inputs["Emission Strength"]
+        colour_links = _into(tree, colour)
+        saved.append((tree, colour, colour.default_value, [link.from_socket for link in colour_links], strength, strength.default_value))
+        for link in colour_links:
+            tree.links.remove(link)
+        sources = [link.from_socket for link in _into(tree, metallic)]
+        if sources:
+            tree.links.new(sources[0], colour)
+        else:
+            m = metallic.default_value
+            colour.default_value = (m, m, m, 1.0)
+        strength.default_value = 1.0
+
+    def restore():
+        for tree, colour, value, sources, strength, strength_value in saved:
+            for link in _into(tree, colour):
+                tree.links.remove(link)
+            colour.default_value = value
+            for source in sources:
+                tree.links.new(source, colour)
+            strength.default_value = strength_value
+
+    return restore
