@@ -573,3 +573,17 @@ def metallic_as_emission(trees):
             strength.default_value = strength_value
 
     return restore
+
+
+def uv_tile_shift(points, eps=1e-4):
+    # The whole-tile shift that brings UVs lying in one tile other than 0..1 into it (a bake only writes inside 0..1;
+    # the material's textures repeat, so the shift changes nothing it shows). (0, 0) when they are in it already or
+    # span tiles.
+    if not points:
+        return (0, 0)
+    shift = []
+    for axis in (0, 1):
+        lo, hi = min(p[axis] for p in points), max(p[axis] for p in points)
+        tile = math.floor(lo + eps)
+        shift.append(-tile if math.floor(hi - eps) == tile else 0)
+    return tuple(shift)
