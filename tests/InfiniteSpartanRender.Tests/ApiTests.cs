@@ -300,6 +300,24 @@ public class ApiTests
     }
 
     [Test]
+    public async Task AnotherEkur_ChangesTheId_SoOldFilesAreNotServed()
+    {
+        // The image writes the Ekur commit it built next to the scripts: an Ekur-only change renders everything again
+        var folder = Scratch();
+        await File.WriteAllTextAsync(Path.Combine(folder, "spartan.py"), "print(1)");
+        await File.WriteAllTextAsync(Path.Combine(folder, "ekur.version"), "aaaa");
+        _settings["Render:ScriptPath"] = Path.Combine(folder, "spartan.py");
+        Start();
+        var before = (await (await _client.PostAsJsonAsync("/spartans", Body())).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+
+        await File.WriteAllTextAsync(Path.Combine(folder, "ekur.version"), "bbbb");
+        Start();
+        var after = (await (await _client.PostAsJsonAsync("/spartans", Body())).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+
+        Assert.That(after, Is.Not.EqualTo(before));
+    }
+
+    [Test]
     public async Task AChangedWeaponEntry_ChangesTheIdOfTheLoadoutsHoldingIt_AndNoOther()
     {
         var folder = Scratch();

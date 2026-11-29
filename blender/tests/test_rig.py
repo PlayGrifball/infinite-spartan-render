@@ -689,3 +689,10 @@ def test_blade_textures_shrink_to_the_model_texture_size_keeping_their_shape():
     assert rig.fit_size(1024, 256, 512) == (512, 128)
     assert rig.fit_size(448, 448, 512) == (448, 448)
     assert rig.fit_size(1, 1, 512) == (1, 1)
+
+
+def test_a_blade_whose_textures_are_all_missing_gets_no_extension_and_keeps_the_fallback():
+    data = glb({"asset": {"version": "2.0"}, "materials": [{"name": "-516629453"}]})
+    blades = {"-516629453": {"textures": {"Palette": 7}, "energy_sword": {"emissive_strength": 30.0}}}
+
+    assert rig.add_energy_sword(data, blades, lambda _: None) == data
