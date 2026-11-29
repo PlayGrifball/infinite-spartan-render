@@ -743,3 +743,34 @@ def test_metal_off_visits_a_shared_node_group_once():
     restore()
 
     assert socket.default_value == 1.0, "restored to its own value, not the zero a second visit would have saved"
+
+
+def emissive_principled(metallic, emission=(0.0, 0.0, 0.0, 1.0), strength=0.0):
+    sockets = {
+        "Metallic": SimpleNamespace(default_value=metallic),
+        "Emission Color": SimpleNamespace(default_value=emission),
+        "Emission Strength": SimpleNamespace(default_value=strength),
+    }
+    return SimpleNamespace(type="BSDF_PRINCIPLED", inputs=sockets), sockets
+
+
+def test_the_metallic_pass_bakes_metallic_through_emission_then_puts_the_glow_back():
+    # Blender bakes no metallic pass: for one EMIT bake, each Principled shows its Metallic as its emission
+    plain, plain_in = emissive_principled(1.0, emission=(0.2, 0.4, 1.0, 1.0), strength=5.0)
+    driven, driven_in = emissive_principled(0.0)
+    links = FakeLinks()
+    links.new("metal mask", driven_in["Metallic"])
+    links.new("glow mask", driven_in["Emission Color"])
+    group = SimpleNamespace(type="GROUP", node_tree=SimpleNamespace(nodes=[driven], links=links), inputs={})
+    top = SimpleNamespace(nodes=[plain, group], links=FakeLinks())
+
+    restore = rig.metallic_as_emission([top])
+
+    assert plain_in["Emission Color"].default_value == (1.0, 1.0, 1.0, 1.0) and plain_in["Emission Strength"].default_value == 1.0
+    assert [l.from_socket for l in links if l.to_socket is driven_in["Emission Color"]] == ["metal mask"]
+
+    restore()
+
+    assert plain_in["Emission Color"].default_value == (0.2, 0.4, 1.0, 1.0) and plain_in["Emission Strength"].default_value == 5.0
+    assert [l.from_socket for l in links if l.to_socket is driven_in["Emission Color"]] == ["glow mask"]
+    assert [l.from_socket for l in links if l.to_socket is driven_in["Metallic"]] == ["metal mask"]
