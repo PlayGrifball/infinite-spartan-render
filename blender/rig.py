@@ -587,3 +587,16 @@ def uv_tile_shift(points, eps=1e-4):
         tile = math.floor(lo + eps)
         shift.append(-tile if math.floor(hi - eps) == tile else 0)
     return tuple(shift)
+
+
+def shift_uvs_into_tile(uvs):
+    # Moves a UV layer's data (foreach_get/foreach_set) by uv_tile_shift, in place; whether it moved.
+    flat = [0.0] * (len(uvs) * 2)
+    uvs.foreach_get("uv", flat)
+    du, dv = uv_tile_shift(list(zip(flat[0::2], flat[1::2])))
+    if not (du or dv):
+        return False
+    flat[0::2] = [x + du for x in flat[0::2]]
+    flat[1::2] = [y + dv for y in flat[1::2]]
+    uvs.foreach_set("uv", flat)
+    return True

@@ -795,3 +795,33 @@ def test_uvs_in_the_bake_square_or_across_tiles_are_left_alone():
     assert rig.uv_tile_shift([(0.0, 0.0), (1.0, 1.0), (0.3, 0.7)]) == (0, 0)
     assert rig.uv_tile_shift([(0.5, 0.5), (1.5, 0.5)]) == (0, 0), "an island across tiles cannot be moved into one"
     assert rig.uv_tile_shift([]) == (0, 0)
+
+
+class FakeUvs:
+    # A UV layer's data as Blender hands it over: foreach_get and foreach_set on a flat u, v list
+    def __init__(self, points):
+        self.flat = [c for p in points for c in p]
+
+    def __len__(self):
+        return len(self.flat) // 2
+
+    def foreach_get(self, name, out):
+        assert name == "uv"
+        out[:] = self.flat
+
+    def foreach_set(self, name, values):
+        assert name == "uv"
+        self.flat = list(values)
+
+
+def test_a_part_a_whole_tile_away_is_moved_into_the_bake_square_in_place():
+    # Run whether its bake is cached or not: the exported UVs must be the same either way
+    hilt = FakeUvs([(0.0, 1.01), (1.0, 1.98)])
+    assert rig.shift_uvs_into_tile(hilt) is True
+    assert hilt.flat == pytest.approx([0.0, 0.01, 1.0, 0.98])
+
+
+def test_a_part_already_in_the_bake_square_is_left_alone():
+    armor = FakeUvs([(0.1, 0.2), (0.9, 0.8)])
+    assert rig.shift_uvs_into_tile(armor) is False
+    assert armor.flat == [0.1, 0.2, 0.9, 0.8]

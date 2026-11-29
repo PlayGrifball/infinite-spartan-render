@@ -443,15 +443,6 @@ def bake_object(obj, passes, size, images):
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     obj.data.uv_layers.active_index = 0
-    uv = obj.data.uv_layers[0].data
-    flat = [0.0] * (len(uv) * 2)
-    uv.foreach_get("uv", flat)
-    du, dv = rig.uv_tile_shift(list(zip(flat[0::2], flat[1::2])))
-    if du or dv:
-        # Its UVs sit a whole tile away (the energy sword hilt): the bake would write nothing
-        flat[0::2] = [x + du for x in flat[0::2]]
-        flat[1::2] = [y + dv for y in flat[1::2]]
-        uv.foreach_set("uv", flat)
     mats = [s.material for s in obj.material_slots if s.material]
     for key, bake_type, space in passes:
         img = bpy.data.images.new(f"{obj.name}_{key}", size, size, alpha=False)
@@ -513,6 +504,8 @@ def bake_to_plain_materials(size):
         if rig.blade_only(obj.material_slots, blades):
             plain_blade(obj)
             continue
+        # UVs a whole tile away (the energy sword hilt) move into the bake square, cached bake or not: the export matches
+        rig.shift_uvs_into_tile(obj.data.uv_layers[0].data)
         # A weapon part is small on screen: half the texture size keeps a model with several weapons light
         part_size = size // 2 if obj in weapon_of else size
         folder = bake_folder(part_size, obj)
