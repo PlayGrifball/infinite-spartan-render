@@ -645,3 +645,47 @@ def test_a_glb_without_blades_is_unchanged():
     data = glb({"asset": {"version": "2.0"}, "materials": [{"name": "armor"}]})
 
     assert rig.add_energy_sword(data, {}, lambda _: b"") == data
+
+
+class FakeTree:
+    # A material node tree: nodes by type, links as (from, to) pairs
+    def __init__(self):
+        self.made, self.linked = [], []
+        self.nodes = SimpleNamespace(clear=self.made.clear, new=self._new)
+        self.links = SimpleNamespace(new=lambda a, b: self.linked.append((a, b)))
+
+    def _new(self, kind):
+        node = SimpleNamespace(type=kind, inputs={k: SimpleNamespace(default_value=None) for k in ("Base Color", "Emission Color", "Emission Strength", "Alpha", "Surface")},
+                               outputs={"BSDF": f"{kind}.BSDF"})
+        self.made.append(node)
+        return node
+
+
+def test_a_blade_material_becomes_a_see_through_glow_for_viewers_without_the_extension():
+    tree = FakeTree()
+    tree.made.append("an old node")
+    material = SimpleNamespace(name="-516629453", node_tree=tree, surface_render_method="DITHERED")
+
+    rig.plain_blade_material(material)
+
+    bsdf = next(n for n in tree.made if n.type == "ShaderNodeBsdfPrincipled")
+    assert "an old node" not in tree.made
+    assert 0 < bsdf.inputs["Alpha"].default_value < 1
+    assert bsdf.inputs["Emission Strength"].default_value > 0
+    assert material.surface_render_method == "BLENDED"
+    assert material.name == "-516629453", "the extension finds it by name"
+
+
+def test_an_object_is_a_blade_only_when_all_its_materials_are():
+    blades = {"-516629453": {}, "-281267878": {}}
+    mat = lambda n: SimpleNamespace(material=SimpleNamespace(name=n))
+
+    assert rig.blade_only([mat("-516629453"), mat("-281267878.001")], blades)
+    assert not rig.blade_only([mat("-516629453"), mat("hilt")], blades)
+    assert not rig.blade_only([SimpleNamespace(material=None)], blades)
+
+
+def test_blade_textures_shrink_to_the_model_texture_size_keeping_their_shape():
+    assert rig.fit_size(1024, 256, 512) == (512, 128)
+    assert rig.fit_size(448, 448, 512) == (448, 448)
+    assert rig.fit_size(1, 1, 512) == (1, 1)
