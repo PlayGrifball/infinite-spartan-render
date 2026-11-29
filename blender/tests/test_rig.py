@@ -873,7 +873,7 @@ def test_a_part_bakes_into_its_own_layer_once_while_its_materials_render_with_th
 
 def test_the_extent_is_the_longest_side_of_the_bounding_box():
     assert rig.extent([(0, 0, 0), (0.2, 1.5, 0.1), (-0.1, 0.4, 2.0)]) == pytest.approx(2.0)
-    assert rig.extent([]) == 0.0
+    assert rig.extent([]) == pytest.approx(0.0)
 
 
 def test_an_unwrap_is_cached_beside_its_textures_and_read_back(tmp_path):
