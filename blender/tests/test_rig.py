@@ -785,22 +785,10 @@ def test_the_metallic_pass_bakes_metallic_through_emission_then_puts_the_glow_ba
     assert [l.from_socket for l in links if l.to_socket is driven_in["Metallic"]] == ["metal mask"]
 
 
-def test_uvs_a_whole_tile_away_are_shifted_into_the_bake_square():
-    # The energy sword hilt's UVs run V 1.01..1.98: a bake only writes inside 0..1, so it wrote nothing
-    assert rig.uv_tile_shift([(0.0, 1.01), (1.0, 1.98), (0.5, 1.5)]) == (0, -1)
-    assert rig.uv_tile_shift([(-1.9, 0.2), (-1.1, 0.9)]) == (2, 0)
-
-
-def test_uvs_in_the_bake_square_or_across_tiles_are_left_alone():
-    assert rig.uv_tile_shift([(0.0, 0.0), (1.0, 1.0), (0.3, 0.7)]) == (0, 0)
-    assert rig.uv_tile_shift([(0.5, 0.5), (1.5, 0.5)]) == (0, 0), "an island across tiles cannot be moved into one"
-    assert rig.uv_tile_shift([]) == (0, 0)
-
-
 class FakeUvs:
     # A UV layer's data as Blender hands it over: foreach_get and foreach_set on a flat u, v list
     def __init__(self, points):
-        self.flat = [c for p in points for c in p]
+        self.flat = [float(c) for p in points for c in p]
 
     def __len__(self):
         return len(self.flat) // 2
@@ -814,14 +802,44 @@ class FakeUvs:
         self.flat = list(values)
 
 
-def test_a_part_a_whole_tile_away_is_moved_into_the_bake_square_in_place():
-    # Run whether its bake is cached or not: the exported UVs must be the same either way
-    hilt = FakeUvs([(0.0, 1.01), (1.0, 1.98)])
-    assert rig.shift_uvs_into_tile(hilt) is True
-    assert hilt.flat == pytest.approx([0.0, 0.01, 1.0, 0.98])
+def test_a_bake_unwrap_round_trips_through_its_cached_bytes():
+    # A cached bake is only valid on the unwrap it was baked into: the cache keeps that unwrap with the textures
+    baked = FakeUvs([(0.0, 0.25), (0.5, 1.0), (0.125, 0.75)])
+    later = FakeUvs([(9.0, 9.0), (9.0, 9.0), (9.0, 9.0)])
+
+    assert rig.load_uvs(later, rig.uvs_bytes(baked)) is True
+    assert later.flat == baked.flat
 
 
-def test_a_part_already_in_the_bake_square_is_left_alone():
-    armor = FakeUvs([(0.1, 0.2), (0.9, 0.8)])
-    assert rig.shift_uvs_into_tile(armor) is False
-    assert armor.flat == [0.1, 0.2, 0.9, 0.8]
+def test_a_cached_unwrap_of_another_mesh_is_refused():
+    cached = rig.uvs_bytes(FakeUvs([(0.0, 0.0), (1.0, 1.0)]))
+    bigger = FakeUvs([(0.5, 0.5)] * 3)
+
+    assert rig.load_uvs(bigger, cached) is False
+    assert bigger.flat == [0.5] * 6, "left as it was, to be baked again"
+    assert rig.load_uvs(bigger, b"") is False
+
+
+class FakeLayer:
+    def __init__(self, name):
+        self.name = name
+        self.active_render = False
+
+
+def test_the_export_carries_only_the_bake_unwrap_and_renders_with_it():
+    # The game's own UVs would export as TEXCOORD_0 and the baked textures would be read through them
+    layers = [FakeLayer("UVMap"), FakeLayer("UVMap.001"), FakeLayer("bake")]
+    layers[0].active_render = True
+
+    rig.keep_only_uv(layers, "bake")
+
+    assert [layer.name for layer in layers] == ["bake"]
+    assert layers[0].active_render is True
+
+
+def test_a_big_weapon_keeps_the_full_texture_size():
+    # The gravity hammer is big on screen: at half size its baked texture is a blur
+    assert rig.part_texture_size(512, weapon=True, extent=1.4, body_height=2.1) == 512
+    assert rig.part_texture_size(512, weapon=True, extent=0.6, body_height=2.1) == 256, "a pistol stays light"
+    assert rig.part_texture_size(512, weapon=False, extent=0.3, body_height=2.1) == 512, "armor is always full size"
+    assert rig.part_texture_size(512, weapon=True, extent=1.4, body_height=0) == 256

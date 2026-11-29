@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import re
+import struct
 from pathlib import Path
 
 def find_stance(data, stance_id):
@@ -575,28 +576,34 @@ def metallic_as_emission(trees):
     return restore
 
 
-def uv_tile_shift(points, eps=1e-4):
-    # The whole-tile shift that brings UVs lying in one tile other than 0..1 into it (a bake only writes inside 0..1;
-    # the material's textures repeat, so the shift changes nothing it shows). (0, 0) when they are in it already or
-    # span tiles.
-    if not points:
-        return (0, 0)
-    shift = []
-    for axis in (0, 1):
-        lo, hi = min(p[axis] for p in points), max(p[axis] for p in points)
-        tile = math.floor(lo + eps)
-        shift.append(-tile if math.floor(hi - eps) == tile else 0)
-    return tuple(shift)
-
-
-def shift_uvs_into_tile(uvs):
-    # Moves a UV layer's data (foreach_get/foreach_set) by uv_tile_shift, in place; whether it moved.
+def uvs_bytes(uvs):
+    # A UV layer's data (foreach_get) as little-endian floats, to cache with the textures baked through it
     flat = [0.0] * (len(uvs) * 2)
     uvs.foreach_get("uv", flat)
-    du, dv = uv_tile_shift(list(zip(flat[0::2], flat[1::2])))
-    if not (du or dv):
+    return struct.pack(f"<{len(flat)}f", *flat)
+
+
+def load_uvs(uvs, data):
+    # Puts cached UVs back (foreach_set); False, leaving the layer alone, when they are not this mesh's
+    count = len(uvs) * 2
+    if len(data) != count * 4 or not count:
         return False
-    flat[0::2] = [x + du for x in flat[0::2]]
-    flat[1::2] = [y + dv for y in flat[1::2]]
-    uvs.foreach_set("uv", flat)
+    uvs.foreach_set("uv", list(struct.unpack(f"<{count}f", data)))
     return True
+
+
+def keep_only_uv(layers, name):
+    # The export carries one UV layer, the bake unwrap: TEXCOORD_0, which the baked textures are read through
+    for layer in list(layers):
+        if layer.name != name:
+            layers.remove(layer)
+    for layer in layers:
+        layer.active_render = True
+
+
+def part_texture_size(size, weapon, extent, body_height):
+    # A weapon part is small on screen: half the texture size keeps a model with several weapons light. One at least
+    # half a Spartan's height (the gravity hammer) keeps the full size.
+    if not weapon or (body_height > 0 and extent >= body_height / 2):
+        return size
+    return size // 2

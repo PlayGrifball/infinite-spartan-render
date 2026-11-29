@@ -211,6 +211,7 @@ public class IntegrationTests
         {
             Assert.That(json.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EquivalentTo(HammerAndSwordClips));
             Assert.That(keyedParts, Is.GreaterThan(3), "every weapon part is keyed into the clip: shown or scaled to nothing");
+            Assert.That(json.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray()).Where(p => p.GetProperty("attributes").TryGetProperty("TEXCOORD_0", out _)).Select(p => p.GetProperty("attributes").EnumerateObject().Count(a => a.Name.StartsWith("TEXCOORD_"))), Is.All.EqualTo(1), "each part carries just the unwrap its textures were baked into");
         }
     }
 
