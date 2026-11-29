@@ -1,3 +1,5 @@
+import json
+import struct
 from types import SimpleNamespace
 
 import pytest
@@ -568,3 +570,78 @@ def test_missing_pieces_name_empty_slots_and_uncovered_body_regions():
 
     assert missing([helmet, kit_pad, chest, neck]) == [], "a kit part from a [KIT] collection fills its slot"
     assert missing([chest]) == ["body/11", "helmet", "l_pad"]
+
+
+def glb(doc, binary=b""):
+    # A GLB container: JSON chunk, then BIN chunk, each 4-byte aligned
+
+
+    body = json.dumps(doc).encode()
+    body += b" " * (-len(body) % 4)
+    binary += b"\0" * (-len(binary) % 4)
+    chunks = struct.pack("<I4s", len(body), b"JSON") + body
+    if binary:
+        chunks += struct.pack("<I4s", len(binary), b"BIN\0") + binary
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
+
+
+def read_glb(data):
+
+
+    _, _, total = struct.unpack_from("<4sII", data, 0)
+    assert total == len(data)
+    length, kind = struct.unpack_from("<I4s", data, 12)
+    doc = json.loads(data[20:20 + length])
+    rest = 20 + length
+    binary = b""
+    if rest < total:
+        blen, bkind = struct.unpack_from("<I4s", data, rest)
+        assert bkind == b"BIN\0"
+        binary = data[rest + 8:rest + 8 + blen]
+    return doc, binary
+
+
+def test_energy_sword_materials_are_the_ones_whose_json_says_so():
+    found = rig.energy_sword_materials(
+        ["-516629453", "armor", "-281267878"],
+        {"-516629453": {"shader_type": "EnergySword", "energy_sword": {"emissive_strength": 30.0}, "textures": {"Palette": 7}},
+         "armor": {"shader_type": "Layered"},
+         "-281267878": {"shader_type": "EnergySword", "energy_sword": None}}.get,
+    )
+
+    assert list(found) == ["-516629453"], "a blade with no values is left to the fallback"
+    assert found["-516629453"]["textures"] == {"Palette": 7}
+
+
+def test_the_blade_extension_adds_its_textures_once_and_names_them_per_material():
+    doc = {"asset": {"version": "2.0"}, "buffers": [{"byteLength": 4}], "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 4}],
+           "materials": [{"name": "armor"}, {"name": "-516629453"}, {"name": "-281267878.001"}]}
+    blades = {
+        "-516629453": {"textures": {"Palette": 7, "AlphaMap": 8}, "energy_sword": {"emissive_strength": 30.0}},
+        "-281267878": {"textures": {"Palette": 7, "AlphaMap": 8}, "energy_sword": {"emissive_strength": 30.0, "flip_alpha_v": True}},
+    }
+    images = {7: b"PALETTE", 8: b"ALPHA!"}
+
+    out, binary = read_glb(rig.add_energy_sword(glb(doc, b"geom"), blades, images.get))
+
+    ext = out["materials"][1]["extensions"][rig.ENERGY_SWORD_EXTENSION]
+    other = out["materials"][2]["extensions"][rig.ENERGY_SWORD_EXTENSION]
+    assert "extensions" not in out["materials"][0]
+    assert out["extensionsUsed"] == [rig.ENERGY_SWORD_EXTENSION]
+    assert len(out["images"]) == 2, "shared textures are embedded once"
+    assert ext["textures"] == other["textures"]
+    assert other["values"]["flip_alpha_v"] is True
+    palette = out["textures"][ext["textures"]["Palette"]]
+    view = out["bufferViews"][out["images"][palette["source"]]["bufferView"]]
+    assert binary[view["byteOffset"]:view["byteOffset"] + view["byteLength"]] == b"PALETTE"
+    assert out["samplers"][palette["sampler"]]["wrapS"] == 33071, "the palette clamps"
+    alpha = out["textures"][ext["textures"]["AlphaMap"]]
+    assert out["samplers"][alpha["sampler"]]["wrapS"] == 10497, "the masks repeat"
+    assert binary[:4] == b"geom" and view["byteOffset"] % 4 == 0
+    assert out["buffers"][0]["byteLength"] == len(binary)
+
+
+def test_a_glb_without_blades_is_unchanged():
+    data = glb({"asset": {"version": "2.0"}, "materials": [{"name": "armor"}]})
+
+    assert rig.add_energy_sword(data, {}, lambda _: b"") == data
