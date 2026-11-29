@@ -577,8 +577,10 @@ if output == "glb":
     rig.mute_clips(weapon_of, False)
     rig.export_glb(bpy.ops.export_scene.gltf, out, keep, armature)
     if blades:
+        # NOSONAR below: out is the render job's own output path, given by the service, which the exporter just wrote
         glb = Path(out)
-        glb.write_bytes(rig.add_energy_sword(glb.read_bytes(), blades, lambda b: blade_png(b, rig.texture_size(full), glb.parent)))
+        exported = glb.read_bytes()  # NOSONAR
+        glb.write_bytes(rig.add_energy_sword(exported, blades, lambda b: blade_png(b, rig.texture_size(full), glb.parent)))  # NOSONAR
     phase("export")
     sys.exit(0)
 

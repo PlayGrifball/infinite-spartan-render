@@ -406,6 +406,42 @@ def _glb(doc, binary):
     return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
 
 
+class _Embedder:
+    # Appends textures to a GLB being edited: each bitmap once as a PNG image, one texture per (bitmap, wrap)
+    def __init__(self, doc, binary, image_bytes):
+        self.doc, self.binary, self.image_bytes = doc, binary, image_bytes
+        samplers = doc.setdefault("samplers", [])
+        self.sampler_of = {}
+        for wrap in (_REPEAT, _CLAMP):
+            self.sampler_of[wrap] = len(samplers)
+            samplers.append({"magFilter": 9729, "minFilter": 9987, "wrapS": wrap, "wrapT": wrap})
+        self.image_of, self.texture_of = {}, {}
+
+    def _image(self, bitmap):
+        if bitmap not in self.image_of:
+            png = self.image_bytes(bitmap)
+            if png is None:
+                return None
+            self.binary += b"\0" * (-len(self.binary) % 4)
+            views = self.doc.setdefault("bufferViews", [])
+            views.append({"buffer": 0, "byteOffset": len(self.binary), "byteLength": len(png)})
+            self.binary += png
+            images = self.doc.setdefault("images", [])
+            images.append({"bufferView": len(views) - 1, "mimeType": "image/png"})
+            self.image_of[bitmap] = len(images) - 1
+        return self.image_of[bitmap]
+
+    def texture(self, bitmap, wrap):
+        if (bitmap, wrap) not in self.texture_of:
+            image = self._image(bitmap)
+            if image is None:
+                return None
+            textures = self.doc.setdefault("textures", [])
+            textures.append({"source": image, "sampler": self.sampler_of[wrap]})
+            self.texture_of[(bitmap, wrap)] = len(textures) - 1
+        return self.texture_of[(bitmap, wrap)]
+
+
 def add_energy_sword(data, blades, image_bytes):
     # The blade's shader is not glTF: its textures go into the GLB once each (PNG), and each blade material gets the
     # PLAYGRIFBALL_energy_sword extension with its values and those textures by slot, for a viewer to draw it.
@@ -413,45 +449,23 @@ def add_energy_sword(data, blades, image_bytes):
     if not blades:
         return data
     doc, binary = _glb_chunks(data)
-    binary = bytearray(binary)
-    samplers = doc.setdefault("samplers", [])
-    sampler_of = {}
-    for wrap in (_REPEAT, _CLAMP):
-        sampler_of[wrap] = len(samplers)
-        samplers.append({"magFilter": 9729, "minFilter": 9987, "wrapS": wrap, "wrapT": wrap})
-    image_of, texture_of = {}, {}
+    embed = _Embedder(doc, bytearray(binary), image_bytes)
     used = False
     for material in doc.get("materials", []):
         blade = blades.get(material.get("name", "").split(".")[0])
         if not blade:
             continue
-        slots = {}
-        for slot, bitmap in sorted(blade["textures"].items()):
-            wrap = _CLAMP if slot in _CLAMPED else _REPEAT
-            if bitmap not in image_of:
-                png = image_bytes(bitmap)
-                if png is None:
-                    continue
-                binary += b"\0" * (-len(binary) % 4)
-                views = doc.setdefault("bufferViews", [])
-                views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(png)})
-                binary += png
-                images = doc.setdefault("images", [])
-                images.append({"bufferView": len(views) - 1, "mimeType": "image/png"})
-                image_of[bitmap] = len(images) - 1
-            if (bitmap, wrap) not in texture_of:
-                textures = doc.setdefault("textures", [])
-                textures.append({"source": image_of[bitmap], "sampler": sampler_of[wrap]})
-                texture_of[(bitmap, wrap)] = len(textures) - 1
-            slots[slot] = texture_of[(bitmap, wrap)]
-        material.setdefault("extensions", {})[ENERGY_SWORD_EXTENSION] = {"textures": slots, "values": blade["energy_sword"]}
+        slots = {slot: embed.texture(bitmap, _CLAMP if slot in _CLAMPED else _REPEAT) for slot, bitmap in sorted(blade["textures"].items())}
+        material.setdefault("extensions", {})[ENERGY_SWORD_EXTENSION] = {
+            "textures": {slot: index for slot, index in slots.items() if index is not None},
+            "values": blade["energy_sword"],
+        }
         used = True
     if not used:
         return data
-    binary += b"\0" * (-len(binary) % 4)
+    binary = embed.binary + b"\0" * (-len(embed.binary) % 4)
     doc["buffers"] = doc.get("buffers") or [{}]
     doc["buffers"][0]["byteLength"] = len(binary)
-    doc.setdefault("extensionsUsed", [])
-    if ENERGY_SWORD_EXTENSION not in doc["extensionsUsed"]:
+    if ENERGY_SWORD_EXTENSION not in doc.setdefault("extensionsUsed", []):
         doc["extensionsUsed"].append(ENERGY_SWORD_EXTENSION)
     return _glb(doc, bytes(binary))
