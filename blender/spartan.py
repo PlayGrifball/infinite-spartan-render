@@ -461,25 +461,9 @@ def bake_object(obj, passes, size, images):
             m.node_tree.nodes.remove(node)
 
 
-def blade_only(obj):
-    mats = [s.material for s in obj.material_slots if s.material]
-    return bool(mats) and all(m.name.split(".")[0] in blades for m in mats)
-
-
 def plain_blade(obj):
-    # A blade is not baked (its look is the viewer's shader): each of its materials becomes a see-through glow, for any
-    # viewer that does not know the extension, and keeps its name, which the extension is found by.
     for m in {s.material for s in obj.material_slots if s.material}:
-        nt = m.node_tree
-        nt.nodes.clear()
-        out_node = nt.nodes.new("ShaderNodeOutputMaterial")
-        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-        bsdf.inputs["Base Color"].default_value = (0.0, 0.0, 0.0, 1.0)
-        bsdf.inputs["Emission Color"].default_value = (0.55, 0.8, 1.0, 1.0)
-        bsdf.inputs["Emission Strength"].default_value = 1.0
-        bsdf.inputs["Alpha"].default_value = 0.6
-        nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
-        m.surface_render_method = "BLENDED"
+        rig.plain_blade_material(m)
     print("BLADE", obj.name, flush=True)
 
 
@@ -490,9 +474,10 @@ def blade_png(bitmap, size, folder):
         return None
     img = bpy.data.images.load(str(path))
     w, h = img.size
-    if max(w, h) <= size:
+    fit = rig.fit_size(w, h, size)
+    if fit == (w, h):
         return path.read_bytes()
-    img.scale(max(1, w * size // max(w, h)), max(1, h * size // max(w, h)))
+    img.scale(*fit)
     scaled = folder / f"blade-{bitmap}.png"
     img.filepath_raw = str(scaled)
     img.file_format = "PNG"
@@ -508,7 +493,7 @@ def bake_to_plain_materials(size):
     sc.cycles.use_denoising = False
     passes = (("color", "DIFFUSE", "sRGB"), ("rough", "ROUGHNESS", "Non-Color"), ("normal", "NORMAL", "Non-Color"), ("emit", "EMIT", "sRGB"))
     for obj in keep:
-        if blade_only(obj):
+        if rig.blade_only(obj.material_slots, blades):
             plain_blade(obj)
             continue
         # A weapon part is small on screen: half the texture size keeps a model with several weapons light

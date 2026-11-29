@@ -469,3 +469,32 @@ def add_energy_sword(data, blades, image_bytes):
     if ENERGY_SWORD_EXTENSION not in doc.setdefault("extensionsUsed", []):
         doc["extensionsUsed"].append(ENERGY_SWORD_EXTENSION)
     return _glb(doc, bytes(binary))
+
+
+def blade_only(slots, blades):
+    # An object whose materials are all energy sword blades: it is not baked
+    mats = [s.material for s in slots if s.material]
+    return bool(mats) and all(m.name.split(".")[0] in blades for m in mats)
+
+
+def plain_blade_material(material):
+    # A blade is not baked (its look is the viewer's shader): its material becomes a see-through glow, for any viewer
+    # that does not know the extension, and keeps its name, which the extension is found by.
+    nt = material.node_tree
+    nt.nodes.clear()
+    out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Base Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    bsdf.inputs["Emission Color"].default_value = (0.55, 0.8, 1.0, 1.0)
+    bsdf.inputs["Emission Strength"].default_value = 1.0
+    bsdf.inputs["Alpha"].default_value = 0.6
+    nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
+    material.surface_render_method = "BLENDED"
+
+
+def fit_size(width, height, size):
+    # A texture no larger than size on its longer side, keeping its shape
+    longest = max(width, height)
+    if longest <= size:
+        return width, height
+    return max(1, width * size // longest), max(1, height * size // longest)
