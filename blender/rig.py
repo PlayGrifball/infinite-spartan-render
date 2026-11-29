@@ -596,9 +596,9 @@ def load_uvs(uvs, data):
 def keep_only_uv(layers, name):
     # The export carries one UV layer, the bake unwrap: TEXCOORD_0, which the baked textures are read through. Blender
     # lists its own edit-mode data (.uv_select_vert, ...) among the layers; that is not a UV map and stays.
-    for layer in list(layers):
-        if layer.name != name and not layer.name.startswith("."):
-            layers.remove(layer)
+    # A removal shifts the layers after it, so each one is looked up afresh.
+    while extra := next((x for x in layers if x.name != name and not x.name.startswith(".")), None):
+        layers.remove(extra)
     layers.get(name).active_render = True
 
 
@@ -644,5 +644,34 @@ def smart_unwrap(ops):
     # A fresh unwrap of the whole part (bpy.ops, the part active), islands apart, into the active UV layer
     ops.object.mode_set(mode="EDIT")
     ops.mesh.select_all(action="SELECT")
-    ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.02, scale_to_bounds=False)
+    ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0, scale_to_bounds=False)
+    # Packed again with one margin for the whole square: a dense weapon has thousands of islands
+    ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=0.003, shape_method="AABB")
     ops.object.mode_set(mode="OBJECT")
+
+
+def same_corners(a, b, eps=1e-4):
+    # Whether two meshes' face corners (their vertex positions, in loop order) are the same: a welded copy's UVs then
+    # belong to the part corner by corner
+    return len(a) == len(b) and all(abs(p - q) <= eps for u, v in zip(a, b) for p, q in zip(u, v))
+
+
+def weld(points, faces, digits=5):
+    # The game's meshes are split nearly face by face: a copy whose faces share vertices by position, every face kept
+    # and in order, so its corners match the part's one for one. A face that would collapse keeps its own vertices.
+    verts, index = [], {}
+
+    def vertex(p, shared=True):
+        key = tuple(round(c, digits) for c in p)
+        if shared and key in index:
+            return index[key]
+        verts.append(tuple(p))
+        if shared:
+            index[key] = len(verts) - 1
+        return len(verts) - 1
+
+    welded = []
+    for face in faces:
+        shared = tuple(vertex(points[i]) for i in face)
+        welded.append(shared if len(set(shared)) == len(shared) else tuple(vertex(points[i], shared=False) for i in face))
+    return verts, welded

@@ -828,23 +828,36 @@ class FakeLayer:
 
 def test_the_export_carries_only_the_bake_unwrap_and_renders_with_it():
     # The game's own UVs would export as TEXCOORD_0 and the baked textures would be read through them
-    class Layers(list):
+    class Layer:
+        # Blender hands out a layer by its place in the list: after a removal an older one names another layer
+        def __init__(self, layers, index):
+            self.layers, self.index = layers, index
+
+        name = property(lambda self: self.layers.names[self.index])
+        active_render = property(lambda self: self.layers.render == self.name, lambda self, on: setattr(self.layers, "render", self.name))
+
+    class Layers:
+        def __init__(self, names):
+            self.names, self.render = names, names[0]
+
+        def __iter__(self):
+            return iter([Layer(self, i) for i in range(len(self.names))])
+
+        def get(self, name):
+            return next((layer for layer in self if layer.name == name), None)
+
         def remove(self, layer):
             # Blender lists its edit-mode UV selection (.uv_select_vert, ...) among the layers, and cannot remove it
             if layer.name.startswith("."):
                 raise RuntimeError(f"Error: UV map '{layer.name}' not found")
-            super().remove(layer)
+            del self.names[layer.index]
 
-        def get(self, name):
-            return next(layer for layer in self if layer.name == name)
-
-    layers = Layers([FakeLayer("UVMap"), FakeLayer(".uv_select_vert"), FakeLayer("UVMap.001"), FakeLayer("bake")])
-    layers[0].active_render = True
+    layers = Layers(["UV0", ".uv_select_vert", "UV1", "bake"])
 
     rig.keep_only_uv(layers, "bake")
 
-    assert [layer.name for layer in layers] == [".uv_select_vert", "bake"]
-    assert layers[-1].active_render is True
+    assert layers.names == [".uv_select_vert", "bake"]
+    assert layers.render == "bake"
 
 
 def test_a_big_weapon_keeps_the_full_texture_size():
@@ -912,7 +925,31 @@ def test_the_unwrap_covers_the_whole_part_and_leaves_edit_mode():
 
     rig.smart_unwrap(SimpleNamespace(object=Group("object"), mesh=Group("mesh"), uv=Group("uv")))
 
-    assert [(g, o) for g, o, _ in calls] == [("object", "mode_set"), ("mesh", "select_all"), ("uv", "smart_project"), ("object", "mode_set")]
+    assert [(g, o) for g, o, _ in calls] == [("object", "mode_set"), ("mesh", "select_all"), ("uv", "smart_project"), ("uv", "pack_islands"), ("object", "mode_set")]
     assert calls[0][2] == {"mode": "EDIT"} and calls[-1][2] == {"mode": "OBJECT"}
     assert calls[1][2] == {"action": "SELECT"}
-    assert calls[2][2]["island_margin"] > 0 and calls[2][2]["scale_to_bounds"] is False
+    # Thousands of small islands (a dense weapon): a margin per island would eat the texture, so one fixed margin
+    assert calls[2][2]["island_margin"] == 0
+    assert calls[3][2]["margin_method"] == "FRACTION" and 0 < calls[3][2]["margin"] < 0.01
+
+
+def test_a_welded_copy_unwraps_for_the_part_only_when_its_corners_line_up():
+    # Welding merges vertices but keeps every face and corner in order; a copy that lost a face cannot hand its UVs back
+    part = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    welded = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0.000001), (1, 1, 0), (0, 1, 0)]
+
+    assert rig.same_corners(part, welded) is True
+    assert rig.same_corners(part, welded[:3]) is False
+    assert rig.same_corners(part, [*welded[:4], (5, 5, 5), welded[5]]) is False
+
+
+def test_welding_shares_vertices_by_position_and_keeps_every_face_in_order():
+    # Two triangles split apart, as the game's meshes are, and a sliver that would collapse if welded
+    points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 0), (0, 0, 0.000001), (2, 2, 2)]
+    faces = [(0, 1, 2), (3, 4, 5), (6, 7, 8)]
+
+    verts, welded = rig.weld(points, faces)
+
+    assert welded[0] == (0, 1, 2) and welded[1] == (1, 3, 2), "the two triangles now share an edge"
+    assert len(set(welded[2])) == 3, "a face that would collapse keeps its own vertices"
+    assert [verts[i] for f in welded for i in f][:6] == pytest.approx([points[i] for f in faces for i in f][:6])

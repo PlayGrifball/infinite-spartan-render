@@ -444,13 +444,53 @@ def extent(objs):
     return rig.extent([x.matrix_world @ mathutils.Vector(c) for x in objs for c in x.bound_box])
 
 
-def bake_object(obj, passes, size, images):
+def select_only(obj):
     for x in bpy.data.objects:
         x.select_set(False)
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
-    # The bake writes into a fresh unwrap (the active layer) while the materials still read the game's UVs
-    rig.smart_unwrap(bpy.ops)
+
+
+def corners(mesh):
+    co = [0.0] * (len(mesh.vertices) * 3)
+    mesh.vertices.foreach_get("co", co)
+    index = [0] * len(mesh.loops)
+    mesh.loops.foreach_get("vertex_index", index)
+    return [(co[3 * i], co[3 * i + 1], co[3 * i + 2]) for i in index]
+
+
+def unwrap(obj):
+    # The bake writes into a fresh unwrap (the active layer) while the materials still read the game's UVs. The game's
+    # meshes are split nearly face by face, so unwrapped as they are every face is an island and the islands shrink to
+    # dots: a welded copy unwraps into whole islands and hands its UVs back corner by corner.
+    co = [0.0] * (len(obj.data.vertices) * 3)
+    obj.data.vertices.foreach_get("co", co)
+    verts, faces = rig.weld(list(zip(co[0::3], co[1::3], co[2::3])), [tuple(p.vertices) for p in obj.data.polygons])
+    mesh = bpy.data.meshes.new(f"{obj.name} unwrap")
+    mesh.from_pydata(verts, [], faces)
+    mesh.uv_layers.new(name=BAKE_UV)
+    copy = bpy.data.objects.new(f"{obj.name} unwrap", mesh)
+    sc.collection.objects.link(copy)
+    try:
+        mesh.uv_layers.active = mesh.uv_layers[BAKE_UV]
+        select_only(copy)
+        rig.smart_unwrap(bpy.ops)
+        welded = rig.same_corners(corners(obj.data), corners(mesh))
+        if welded:
+            uvs = [0.0] * (len(mesh.loops) * 2)
+            mesh.uv_layers[BAKE_UV].data.foreach_get("uv", uvs)
+            obj.data.uv_layers[BAKE_UV].data.foreach_set("uv", uvs)
+    finally:
+        bpy.data.objects.remove(copy)
+        bpy.data.meshes.remove(mesh)
+    select_only(obj)
+    if not welded:
+        print("UNWRAP unwelded", obj.name, flush=True)
+        rig.smart_unwrap(bpy.ops)
+
+
+def bake_object(obj, passes, size, images):
+    unwrap(obj)
     mats = [s.material for s in obj.material_slots if s.material]
     for key, bake_type, space in passes:
         img = bpy.data.images.new(f"{obj.name}_{key}", size, size, alpha=False)
