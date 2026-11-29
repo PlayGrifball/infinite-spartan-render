@@ -1,3 +1,5 @@
+import json
+import struct
 from types import SimpleNamespace
 
 import pytest
@@ -568,3 +570,258 @@ def test_missing_pieces_name_empty_slots_and_uncovered_body_regions():
 
     assert missing([helmet, kit_pad, chest, neck]) == [], "a kit part from a [KIT] collection fills its slot"
     assert missing([chest]) == ["body/11", "helmet", "l_pad"]
+
+
+def glb(doc, binary=b""):
+    # A GLB container: JSON chunk, then BIN chunk, each 4-byte aligned
+
+
+    body = json.dumps(doc).encode()
+    body += b" " * (-len(body) % 4)
+    binary += b"\0" * (-len(binary) % 4)
+    chunks = struct.pack("<I4s", len(body), b"JSON") + body
+    if binary:
+        chunks += struct.pack("<I4s", len(binary), b"BIN\0") + binary
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
+
+
+def read_glb(data):
+
+
+    _, _, total = struct.unpack_from("<4sII", data, 0)
+    assert total == len(data)
+    length, kind = struct.unpack_from("<I4s", data, 12)
+    doc = json.loads(data[20:20 + length])
+    rest = 20 + length
+    binary = b""
+    if rest < total:
+        blen, bkind = struct.unpack_from("<I4s", data, rest)
+        assert bkind == b"BIN\0"
+        binary = data[rest + 8:rest + 8 + blen]
+    return doc, binary
+
+
+def test_energy_sword_materials_are_the_ones_whose_json_says_so():
+    found = rig.energy_sword_materials(
+        ["-516629453", "armor", "-281267878"],
+        {"-516629453": {"shader_type": "EnergySword", "energy_sword": {"emissive_strength": 30.0}, "textures": {"Palette": 7}},
+         "armor": {"shader_type": "Layered"},
+         "-281267878": {"shader_type": "EnergySword", "energy_sword": None}}.get,
+    )
+
+    assert list(found) == ["-516629453"], "a blade with no values is left to the fallback"
+    assert found["-516629453"]["textures"] == {"Palette": 7}
+
+
+def test_the_blade_extension_adds_its_textures_once_and_names_them_per_material():
+    doc = {"asset": {"version": "2.0"}, "buffers": [{"byteLength": 4}], "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 4}],
+           "materials": [{"name": "armor"}, {"name": "-516629453"}, {"name": "-281267878.001"}]}
+    blades = {
+        "-516629453": {"textures": {"Palette": 7, "AlphaMap": 8}, "energy_sword": {"emissive_strength": 30.0}},
+        "-281267878": {"textures": {"Palette": 7, "AlphaMap": 8}, "energy_sword": {"emissive_strength": 30.0, "flip_alpha_v": True}},
+    }
+    images = {7: b"PALETTE", 8: b"ALPHA!"}
+
+    out, binary = read_glb(rig.add_energy_sword(glb(doc, b"geom"), blades, images.get))
+
+    ext = out["materials"][1]["extensions"][rig.ENERGY_SWORD_EXTENSION]
+    other = out["materials"][2]["extensions"][rig.ENERGY_SWORD_EXTENSION]
+    assert "extensions" not in out["materials"][0]
+    assert out["extensionsUsed"] == [rig.ENERGY_SWORD_EXTENSION]
+    assert len(out["images"]) == 2, "shared textures are embedded once"
+    assert ext["textures"] == other["textures"]
+    assert other["values"]["flip_alpha_v"] is True
+    palette = out["textures"][ext["textures"]["Palette"]]
+    view = out["bufferViews"][out["images"][palette["source"]]["bufferView"]]
+    assert binary[view["byteOffset"]:view["byteOffset"] + view["byteLength"]] == b"PALETTE"
+    assert out["samplers"][palette["sampler"]]["wrapS"] == 33071, "the palette clamps"
+    alpha = out["textures"][ext["textures"]["AlphaMap"]]
+    assert out["samplers"][alpha["sampler"]]["wrapS"] == 10497, "the masks repeat"
+    assert binary[:4] == b"geom" and view["byteOffset"] % 4 == 0
+    assert out["buffers"][0]["byteLength"] == len(binary)
+
+
+def test_a_glb_without_blades_is_unchanged():
+    data = glb({"asset": {"version": "2.0"}, "materials": [{"name": "armor"}]})
+
+    assert rig.add_energy_sword(data, {}, lambda _: b"") == data
+
+
+class FakeTree:
+    # A material node tree: nodes by type, links as (from, to) pairs
+    def __init__(self):
+        self.made, self.linked = [], []
+        self.nodes = SimpleNamespace(clear=self.made.clear, new=self._new)
+        self.links = SimpleNamespace(new=lambda a, b: self.linked.append((a, b)))
+
+    def _new(self, kind):
+        node = SimpleNamespace(type=kind, inputs={k: SimpleNamespace(default_value=None) for k in ("Base Color", "Emission Color", "Emission Strength", "Alpha", "Surface")},
+                               outputs={"BSDF": f"{kind}.BSDF"})
+        self.made.append(node)
+        return node
+
+
+def test_a_blade_material_becomes_a_see_through_glow_for_viewers_without_the_extension():
+    tree = FakeTree()
+    tree.made.append("an old node")
+    material = SimpleNamespace(name="-516629453", node_tree=tree, surface_render_method="DITHERED")
+
+    rig.plain_blade_material(material)
+
+    bsdf = next(n for n in tree.made if n.type == "ShaderNodeBsdfPrincipled")
+    assert "an old node" not in tree.made
+    assert 0 < bsdf.inputs["Alpha"].default_value < 1
+    assert bsdf.inputs["Emission Strength"].default_value > 0
+    assert material.surface_render_method == "BLENDED"
+    assert material.name == "-516629453", "the extension finds it by name"
+
+
+def test_an_object_is_a_blade_only_when_all_its_materials_are():
+    blades = {"-516629453": {}, "-281267878": {}}
+    mat = lambda n: SimpleNamespace(material=SimpleNamespace(name=n))
+
+    assert rig.blade_only([mat("-516629453"), mat("-281267878.001")], blades)
+    assert not rig.blade_only([mat("-516629453"), mat("hilt")], blades)
+    assert not rig.blade_only([SimpleNamespace(material=None)], blades)
+
+
+def test_blade_textures_shrink_to_the_model_texture_size_keeping_their_shape():
+    assert rig.fit_size(1024, 256, 512) == (512, 128)
+    assert rig.fit_size(448, 448, 512) == (448, 448)
+    assert rig.fit_size(1, 1, 512) == (1, 1)
+
+
+def test_a_blade_whose_textures_are_all_missing_gets_no_extension_and_keeps_the_fallback():
+    data = glb({"asset": {"version": "2.0"}, "materials": [{"name": "-516629453"}]})
+    blades = {"-516629453": {"textures": {"Palette": 7}, "energy_sword": {"emissive_strength": 30.0}}}
+
+    assert rig.add_energy_sword(data, blades, lambda _: None) == data
+
+
+class Sock:
+    # A node socket: equal only to itself, as Blender's are (SimpleNamespace would compare by value)
+    def __init__(self, default_value, is_linked=False):
+        self.default_value, self.is_linked = default_value, is_linked
+
+
+class FakeLinks(list):
+    def remove(self, link):
+        super().remove(link)
+
+    def new(self, a, b):
+        self.append(SimpleNamespace(from_socket=a, to_socket=b))
+
+
+def principled(metallic, linked_from=None):
+    socket = Sock(metallic, linked_from is not None)
+    return SimpleNamespace(type="BSDF_PRINCIPLED", inputs={"Metallic": socket}), socket
+
+
+def test_metal_is_off_while_the_colour_bakes_then_back_as_it_was():
+    # A metal's diffuse colour is black: the colour pass must see its base colour. Ekur's Principled nodes sit inside
+    # node groups, some with a texture driving Metallic.
+    plain, plain_socket = principled(1.0)
+    driven, driven_socket = principled(0.0, linked_from="mask")
+    links = FakeLinks()
+    links.new("mask", driven_socket)
+    group_tree = SimpleNamespace(nodes=[driven], links=links)
+    group = SimpleNamespace(type="GROUP", node_tree=group_tree, inputs={})
+    top = SimpleNamespace(nodes=[plain, group], links=FakeLinks())
+
+    restore = rig.metal_off([top])
+
+    assert plain_socket.default_value == pytest.approx(0.0)
+    assert driven_socket.default_value == pytest.approx(0.0)
+    assert not [l for l in links if l.to_socket is driven_socket]
+
+    restore()
+
+    assert plain_socket.default_value == pytest.approx(1.0)
+    assert [l.from_socket for l in links if l.to_socket is driven_socket] == ["mask"]
+
+
+def test_metal_off_visits_a_shared_node_group_once():
+    node, socket = principled(1.0)
+    shared = SimpleNamespace(nodes=[node], links=FakeLinks())
+    a = SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", node_tree=shared, inputs={})], links=FakeLinks())
+    b = SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", node_tree=shared, inputs={})], links=FakeLinks())
+
+    restore = rig.metal_off([a, b])
+    restore()
+
+    assert socket.default_value == pytest.approx(1.0), "restored to its own value, not the zero a second visit would have saved"
+
+
+def emissive_principled(metallic, emission=(0.0, 0.0, 0.0, 1.0), strength=0.0):
+    sockets = {
+        "Metallic": Sock(metallic),
+        "Emission Color": Sock(emission),
+        "Emission Strength": Sock(strength),
+    }
+    return SimpleNamespace(type="BSDF_PRINCIPLED", inputs=sockets), sockets
+
+
+def test_the_metallic_pass_bakes_metallic_through_emission_then_puts_the_glow_back():
+    # Blender bakes no metallic pass: for one EMIT bake, each Principled shows its Metallic as its emission
+    plain, plain_in = emissive_principled(1.0, emission=(0.2, 0.4, 1.0, 1.0), strength=5.0)
+    driven, driven_in = emissive_principled(0.0)
+    links = FakeLinks()
+    links.new("metal mask", driven_in["Metallic"])
+    links.new("glow mask", driven_in["Emission Color"])
+    group = SimpleNamespace(type="GROUP", node_tree=SimpleNamespace(nodes=[driven], links=links), inputs={})
+    top = SimpleNamespace(nodes=[plain, group], links=FakeLinks())
+
+    restore = rig.metallic_as_emission([top])
+
+    assert plain_in["Emission Color"].default_value == pytest.approx((1.0, 1.0, 1.0, 1.0))
+    assert plain_in["Emission Strength"].default_value == pytest.approx(1.0)
+    assert [l.from_socket for l in links if l.to_socket is driven_in["Emission Color"]] == ["metal mask"]
+
+    restore()
+
+    assert plain_in["Emission Color"].default_value == pytest.approx((0.2, 0.4, 1.0, 1.0))
+    assert plain_in["Emission Strength"].default_value == pytest.approx(5.0)
+    assert [l.from_socket for l in links if l.to_socket is driven_in["Emission Color"]] == ["glow mask"]
+    assert [l.from_socket for l in links if l.to_socket is driven_in["Metallic"]] == ["metal mask"]
+
+
+def test_uvs_a_whole_tile_away_are_shifted_into_the_bake_square():
+    # The energy sword hilt's UVs run V 1.01..1.98: a bake only writes inside 0..1, so it wrote nothing
+    assert rig.uv_tile_shift([(0.0, 1.01), (1.0, 1.98), (0.5, 1.5)]) == (0, -1)
+    assert rig.uv_tile_shift([(-1.9, 0.2), (-1.1, 0.9)]) == (2, 0)
+
+
+def test_uvs_in_the_bake_square_or_across_tiles_are_left_alone():
+    assert rig.uv_tile_shift([(0.0, 0.0), (1.0, 1.0), (0.3, 0.7)]) == (0, 0)
+    assert rig.uv_tile_shift([(0.5, 0.5), (1.5, 0.5)]) == (0, 0), "an island across tiles cannot be moved into one"
+    assert rig.uv_tile_shift([]) == (0, 0)
+
+
+class FakeUvs:
+    # A UV layer's data as Blender hands it over: foreach_get and foreach_set on a flat u, v list
+    def __init__(self, points):
+        self.flat = [c for p in points for c in p]
+
+    def __len__(self):
+        return len(self.flat) // 2
+
+    def foreach_get(self, name, out):
+        assert name == "uv"
+        out[:] = self.flat
+
+    def foreach_set(self, name, values):
+        assert name == "uv"
+        self.flat = list(values)
+
+
+def test_a_part_a_whole_tile_away_is_moved_into_the_bake_square_in_place():
+    # Run whether its bake is cached or not: the exported UVs must be the same either way
+    hilt = FakeUvs([(0.0, 1.01), (1.0, 1.98)])
+    assert rig.shift_uvs_into_tile(hilt) is True
+    assert hilt.flat == pytest.approx([0.0, 0.01, 1.0, 0.98])
+
+
+def test_a_part_already_in_the_bake_square_is_left_alone():
+    armor = FakeUvs([(0.1, 0.2), (0.9, 0.8)])
+    assert rig.shift_uvs_into_tile(armor) is False
+    assert armor.flat == [0.1, 0.2, 0.9, 0.8]

@@ -269,6 +269,16 @@ def apply_materials(applied, unknown=None):
     rig.apply_materials(mo.get_materials(), DATA, mo, lambda p: ju.read_json_file(p, jd.CommonMaterial), applied, missing, problems, unknown)
 
 
+# The energy sword blades among the held weapons' materials: {name: Ekur material JSON}. The PNG render draws them with
+# Ekur's EnergySword material; a model carries them in its GLB for the viewer (rig.add_energy_sword).
+blades = {}
+
+
+def read_material_named(name):
+    path = Path(DATA) / "materials" / f"{name}.json"
+    return ju.read_json_file(path, jd.CommonMaterial) if path.exists() else None
+
+
 def glow(material):
     # A shader Ekur's dump lacks (energy blades, holograms) would render as an empty black material: draw it as a pale plasma glow
     tree = material.node_tree
@@ -319,6 +329,7 @@ def import_weapon(name, weapon_coating):
     for material in {s.material for x in objs for s in x.material_slots if s.material and s.material.name.split(".")[0] in unknown}:
         glow(material)
     done.update(applied)
+    blades.update(rig.energy_sword_materials(sorted(applied), read_material_named))
     # The parts stay separate meshes: each part's UVs span its own texture, so one bake image per part
     for x in objs:
         x.rotation_mode = "QUATERNION"
@@ -444,10 +455,41 @@ def bake_object(obj, passes, size, images):
             temp.append((m, node))
             m.node_tree.nodes.active = node
         kwargs = {"pass_filter": {"COLOR"}} if bake_type == "DIFFUSE" else {}
-        bpy.ops.object.bake(type=bake_type, margin=8, margin_type="EXTEND", **kwargs)
+        # The colour pass of a metal is black: bake its base colour, with metal off for that pass. Blender has no
+        # metallic pass: the metal pass is an emission bake of each shader's Metallic.
+        trees = [m.node_tree for m in mats]
+        restore = rig.metal_off(trees) if bake_type == "DIFFUSE" else rig.metallic_as_emission(trees) if key == "metal" else (lambda: None)
+        try:
+            bpy.ops.object.bake(type=bake_type, margin=8, margin_type="EXTEND", **kwargs)
+        finally:
+            restore()
         phase("bake")
         for m, node in temp:
             m.node_tree.nodes.remove(node)
+
+
+def plain_blade(obj):
+    for m in {s.material for s in obj.material_slots if s.material}:
+        rig.plain_blade_material(m)
+    print("BLADE", obj.name, flush=True)
+
+
+def blade_png(bitmap, size, folder):
+    # A blade texture for the GLB, no larger than the model's textures
+    path = Path(DATA) / "bitmaps" / f"{bitmap}_0.png"
+    if not path.exists():
+        return None
+    img = bpy.data.images.load(str(path))
+    w, h = img.size
+    fit = rig.fit_size(w, h, size)
+    if fit == (w, h):
+        return path.read_bytes()
+    img.scale(*fit)
+    scaled = folder / f"blade-{bitmap}.png"
+    img.filepath_raw = str(scaled)
+    img.file_format = "PNG"
+    img.save()
+    return scaled.read_bytes()
 
 
 def bake_to_plain_materials(size):
@@ -456,8 +498,14 @@ def bake_to_plain_materials(size):
     sc.cycles.device = "CPU"
     sc.cycles.samples = 1
     sc.cycles.use_denoising = False
-    passes = (("color", "DIFFUSE", "sRGB"), ("rough", "ROUGHNESS", "Non-Color"), ("normal", "NORMAL", "Non-Color"), ("emit", "EMIT", "sRGB"))
+    passes = (("color", "DIFFUSE", "sRGB"), ("rough", "ROUGHNESS", "Non-Color"), ("normal", "NORMAL", "Non-Color"), ("emit", "EMIT", "sRGB"),
+              ("metal", "EMIT", "Non-Color"))
     for obj in keep:
+        if rig.blade_only(obj.material_slots, blades):
+            plain_blade(obj)
+            continue
+        # UVs a whole tile away (the energy sword hilt) move into the bake square, cached bake or not: the export matches
+        rig.shift_uvs_into_tile(obj.data.uv_layers[0].data)
         # A weapon part is small on screen: half the texture size keeps a model with several weapons light
         part_size = size // 2 if obj in weapon_of else size
         folder = bake_folder(part_size, obj)
@@ -487,7 +535,6 @@ def bake_to_plain_materials(size):
         nt.nodes.clear()
         out_node = nt.nodes.new("ShaderNodeOutputMaterial")
         bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-        bsdf.inputs["Metallic"].default_value = 0.0
         nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
         tex = {}
         for key, img in images.items():
@@ -498,6 +545,9 @@ def bake_to_plain_materials(size):
         split = nt.nodes.new("ShaderNodeSeparateColor")
         nt.links.new(tex["rough"].outputs["Color"], split.inputs["Color"])
         nt.links.new(split.outputs["Green"], bsdf.inputs["Roughness"])
+        metal = nt.nodes.new("ShaderNodeSeparateColor")
+        nt.links.new(tex["metal"].outputs["Color"], metal.inputs["Color"])
+        nt.links.new(metal.outputs["Red"], bsdf.inputs["Metallic"])
         nmap = nt.nodes.new("ShaderNodeNormalMap")
         nmap.uv_map = obj.data.uv_layers[0].name
         nt.links.new(tex["normal"].outputs["Color"], nmap.inputs["Color"])
@@ -523,6 +573,11 @@ if output == "glb":
     bake_to_plain_materials(rig.texture_size(full))
     rig.mute_clips(weapon_of, False)
     rig.export_glb(bpy.ops.export_scene.gltf, out, keep, armature)
+    if blades:
+        # NOSONAR below: out is the render job's own output path, given by the service, which the exporter just wrote
+        glb = Path(out)
+        exported = glb.read_bytes()  # NOSONAR
+        glb.write_bytes(rig.add_energy_sword(exported, blades, lambda b: blade_png(b, rig.texture_size(full), glb.parent)))  # NOSONAR
     phase("export")
     sys.exit(0)
 
@@ -559,6 +614,10 @@ scale = 3 if full else 1
 sc.render.resolution_x = 700 * scale
 sc.render.resolution_y = (700 if framing == "head" else 1000) * scale
 sc.render.film_transparent = True
+# Khronos PBR Neutral keeps saturated colours (the energy sword's blue, armour paint) where the default AgX washes
+# bright ones toward white
+sc.view_settings.view_transform = "Khronos PBR Neutral"
+sc.view_settings.look = "None"
 sc.render.image_settings.file_format = "PNG"
 sc.render.image_settings.color_mode = "RGBA"
 sc.render.use_file_extension = False

@@ -28,11 +28,13 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
 
     public string CachedPath(string id, string output) => PathFor(id, output);
 
-    // The Blender scripts are the renderer: any change to them changes every id, so old files are never served.
+    // The Blender scripts and the Ekur they run (its commit, which the image writes next to them) are the renderer: any
+    // change to them changes every id, so old files are never served.
     private readonly Lazy<string> _renderer = new(() =>
     {
         var script = options.Value.ScriptPath;
-        return File.Exists(script) ? FilesHash(script, Path.Combine(Path.GetDirectoryName(script) ?? "", "rig.py")) : "";
+        var folder = Path.GetDirectoryName(script) ?? "";
+        return File.Exists(script) ? FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "ekur.version")) : "";
     });
 
     public Catalog Catalog() => catalog.Get(_renderer.Value);

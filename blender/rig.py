@@ -362,3 +362,241 @@ def pose_clips(poses, weapons):
         for tag in w["tags"]:
             by_tag.setdefault(tag, w["name"])
     return [(p["pose"], p["stance"], by_tag.get(p["weaponTag"])) for p in poses]
+
+
+ENERGY_SWORD_EXTENSION = "PLAYGRIFBALL_energy_sword"
+# The blade samples its palette and its reveal gradient clamped, its masks and flowing layers repeated
+_CLAMPED = {"Palette", "RevealGradient"}
+_REPEAT, _CLAMP = 10497, 33071
+
+
+def energy_sword_materials(names, read):
+    # The materials Ekur dumped as the energy sword blade, by name: {name: material JSON}. A blade without its values
+    # (an older dump) is left out, for the fallback glow.
+    found = {}
+    for name in names:
+        material = read(name)
+        if material and material.get("shader_type") == "EnergySword" and material.get("energy_sword"):
+            found[name] = material
+    return found
+
+
+def _glb_chunks(data):
+    import struct
+
+    length = struct.unpack_from("<I", data, 12)[0]
+    doc = json.loads(data[20:20 + length])
+    rest = 20 + length
+    binary = b""
+    if rest < len(data):
+        blen = struct.unpack_from("<I", data, rest)[0]
+        binary = data[rest + 8:rest + 8 + blen]
+    return doc, binary
+
+
+def _glb(doc, binary):
+    import struct
+
+    body = json.dumps(doc, separators=(",", ":")).encode()
+    body += b" " * (-len(body) % 4)
+    binary += b"\0" * (-len(binary) % 4)
+    chunks = struct.pack("<I4s", len(body), b"JSON") + body
+    if binary:
+        chunks += struct.pack("<I4s", len(binary), b"BIN\0") + binary
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
+
+
+class _Embedder:
+    # Appends textures to a GLB being edited: each bitmap once as a PNG image, one texture per (bitmap, wrap)
+    def __init__(self, doc, binary, image_bytes):
+        self.doc, self.binary, self.image_bytes = doc, binary, image_bytes
+        samplers = doc.setdefault("samplers", [])
+        self.sampler_of = {}
+        for wrap in (_REPEAT, _CLAMP):
+            self.sampler_of[wrap] = len(samplers)
+            samplers.append({"magFilter": 9729, "minFilter": 9987, "wrapS": wrap, "wrapT": wrap})
+        self.image_of, self.texture_of = {}, {}
+
+    def _image(self, bitmap):
+        if bitmap not in self.image_of:
+            png = self.image_bytes(bitmap)
+            if png is None:
+                return None
+            self.binary += b"\0" * (-len(self.binary) % 4)
+            views = self.doc.setdefault("bufferViews", [])
+            views.append({"buffer": 0, "byteOffset": len(self.binary), "byteLength": len(png)})
+            self.binary += png
+            images = self.doc.setdefault("images", [])
+            images.append({"bufferView": len(views) - 1, "mimeType": "image/png"})
+            self.image_of[bitmap] = len(images) - 1
+        return self.image_of[bitmap]
+
+    def texture(self, bitmap, wrap):
+        if (bitmap, wrap) not in self.texture_of:
+            image = self._image(bitmap)
+            if image is None:
+                return None
+            textures = self.doc.setdefault("textures", [])
+            textures.append({"source": image, "sampler": self.sampler_of[wrap]})
+            self.texture_of[(bitmap, wrap)] = len(textures) - 1
+        return self.texture_of[(bitmap, wrap)]
+
+
+def add_energy_sword(data, blades, image_bytes):
+    # The blade's shader is not glTF: its textures go into the GLB once each (PNG), and each blade material gets the
+    # PLAYGRIFBALL_energy_sword extension with its values and those textures by slot, for a viewer to draw it.
+    # blades: {material name: Ekur material JSON}; image_bytes(bitmap id) -> PNG bytes.
+    if not blades:
+        return data
+    doc, binary = _glb_chunks(data)
+    embed = _Embedder(doc, bytearray(binary), image_bytes)
+    used = False
+    for material in doc.get("materials", []):
+        blade = blades.get(material.get("name", "").split(".")[0])
+        if not blade:
+            continue
+        slots = {slot: embed.texture(bitmap, _CLAMP if slot in _CLAMPED else _REPEAT) for slot, bitmap in sorted(blade["textures"].items())}
+        slots = {slot: index for slot, index in slots.items() if index is not None}
+        if not slots:
+            continue  # nothing to draw it with: the plain glow stays
+        material.setdefault("extensions", {})[ENERGY_SWORD_EXTENSION] = {"textures": slots, "values": blade["energy_sword"]}
+        used = True
+    if not used:
+        return data
+    binary = embed.binary + b"\0" * (-len(embed.binary) % 4)
+    doc["buffers"] = doc.get("buffers") or [{}]
+    doc["buffers"][0]["byteLength"] = len(binary)
+    if ENERGY_SWORD_EXTENSION not in doc.setdefault("extensionsUsed", []):
+        doc["extensionsUsed"].append(ENERGY_SWORD_EXTENSION)
+    return _glb(doc, bytes(binary))
+
+
+def blade_only(slots, blades):
+    # An object whose materials are all energy sword blades: it is not baked
+    mats = [s.material for s in slots if s.material]
+    return bool(mats) and all(m.name.split(".")[0] in blades for m in mats)
+
+
+def plain_blade_material(material):
+    # A blade is not baked (its look is the viewer's shader): its material becomes a see-through glow, for any viewer
+    # that does not know the extension, and keeps its name, which the extension is found by.
+    nt = material.node_tree
+    nt.nodes.clear()
+    out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Base Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    bsdf.inputs["Emission Color"].default_value = (0.55, 0.8, 1.0, 1.0)
+    bsdf.inputs["Emission Strength"].default_value = 1.0
+    bsdf.inputs["Alpha"].default_value = 0.6
+    nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
+    material.surface_render_method = "BLENDED"
+
+
+def fit_size(width, height, size):
+    # A texture no larger than size on its longer side, keeping its shape
+    longest = max(width, height)
+    if longest <= size:
+        return width, height
+    return max(1, width * size // longest), max(1, height * size // longest)
+
+
+def _principled(trees):
+    # Every Principled BSDF in these trees and the node groups they use, each tree once: (tree, node)
+    found, seen = [], set()
+
+    def visit(tree):
+        if id(tree) in seen:
+            return
+        seen.add(id(tree))
+        for node in tree.nodes:
+            if node.type == "GROUP" and getattr(node, "node_tree", None) is not None:
+                visit(node.node_tree)
+            elif node.type == "BSDF_PRINCIPLED":
+                found.append((tree, node))
+
+    for tree in trees:
+        visit(tree)
+    return found
+
+
+def _into(tree, socket):
+    # The links into a socket (== not is: Blender hands out a new Python object for the same socket on each access)
+    return [link for link in list(tree.links) if link.to_socket == socket]
+
+
+def metal_off(trees):
+    # A metal's diffuse colour is black, so a colour bake of a metal part comes out black: while it bakes, every
+    # Principled BSDF has Metallic 0 and no texture driving it. Returns the function that puts them back.
+    saved = []
+    for tree, node in _principled(trees):
+        socket = node.inputs["Metallic"]
+        links = _into(tree, socket)
+        saved.append((tree, socket, socket.default_value, [link.from_socket for link in links]))
+        for link in links:
+            tree.links.remove(link)
+        socket.default_value = 0.0
+
+    def restore():
+        for tree, socket, value, sources in saved:
+            socket.default_value = value
+            for source in sources:
+                tree.links.new(source, socket)
+
+    return restore
+
+
+def metallic_as_emission(trees):
+    # Blender bakes no metallic pass: for one EMIT bake, every Principled BSDF shows its Metallic (texture or value) as
+    # its emission, at strength 1. Returns the function that puts its own emission back.
+    saved = []
+    for tree, node in _principled(trees):
+        metallic, colour, strength = node.inputs["Metallic"], node.inputs["Emission Color"], node.inputs["Emission Strength"]
+        colour_links = _into(tree, colour)
+        saved.append((tree, colour, colour.default_value, [link.from_socket for link in colour_links], strength, strength.default_value))
+        for link in colour_links:
+            tree.links.remove(link)
+        sources = [link.from_socket for link in _into(tree, metallic)]
+        if sources:
+            tree.links.new(sources[0], colour)
+        else:
+            m = metallic.default_value
+            colour.default_value = (m, m, m, 1.0)
+        strength.default_value = 1.0
+
+    def restore():
+        for tree, colour, value, sources, strength, strength_value in saved:
+            for link in _into(tree, colour):
+                tree.links.remove(link)
+            colour.default_value = value
+            for source in sources:
+                tree.links.new(source, colour)
+            strength.default_value = strength_value
+
+    return restore
+
+
+def uv_tile_shift(points, eps=1e-4):
+    # The whole-tile shift that brings UVs lying in one tile other than 0..1 into it (a bake only writes inside 0..1;
+    # the material's textures repeat, so the shift changes nothing it shows). (0, 0) when they are in it already or
+    # span tiles.
+    if not points:
+        return (0, 0)
+    shift = []
+    for axis in (0, 1):
+        lo, hi = min(p[axis] for p in points), max(p[axis] for p in points)
+        tile = math.floor(lo + eps)
+        shift.append(-tile if math.floor(hi - eps) == tile else 0)
+    return tuple(shift)
+
+
+def shift_uvs_into_tile(uvs):
+    # Moves a UV layer's data (foreach_get/foreach_set) by uv_tile_shift, in place; whether it moved.
+    flat = [0.0] * (len(uvs) * 2)
+    uvs.foreach_get("uv", flat)
+    du, dv = uv_tile_shift(list(zip(flat[0::2], flat[1::2])))
+    if not (du or dv):
+        return False
+    flat[0::2] = [x + du for x in flat[0::2]]
+    flat[1::2] = [y + dv for y in flat[1::2]]
+    uvs.foreach_set("uv", flat)
+    return True
