@@ -1,5 +1,5 @@
 # The Ekur fork commit the image builds; the final stage writes it next to the scripts, for the render ids
-ARG EKUR_COMMIT=edfb2cc94b24f5706e1257bf180fa2c11522e098
+ARG EKUR_COMMIT=649abfda51b6978dd9a44a69edd350de469192ed
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY global.json InfiniteSpartanRender.slnx ./
