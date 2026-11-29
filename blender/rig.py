@@ -3,6 +3,7 @@
 import hashlib
 import json
 import math
+import os
 import re
 import struct
 from pathlib import Path
@@ -607,3 +608,41 @@ def part_texture_size(size, weapon, extent, body_height):
     if not weapon or (body_height > 0 and extent >= body_height / 2):
         return size
     return size // 2
+
+
+def bake_layer(layers, name):
+    # The UV layer a part is baked into and exported with, made active for the bake; the game's layer stays the render
+    # layer, which the part's materials read
+    layer = layers.get(name) or layers.new(name=name)
+    layers.active = layer
+    return layer
+
+
+def extent(points):
+    # The longest side of the points' bounding box
+    if not points:
+        return 0.0
+    return max(max(p[i] for p in points) - min(p[i] for p in points) for i in range(3))
+
+
+def unwrap_file(color):
+    # The cached unwrap beside a part's cached colour texture
+    return color.with_name(color.name.replace("_color.png", "_uv.bin"))
+
+
+def read_unwrap(path, uvs):
+    return path.exists() and load_uvs(uvs, path.read_bytes())
+
+
+def write_unwrap(path, uvs):
+    part = path.with_name(f"{path.name}.{os.getpid()}.part")
+    part.write_bytes(uvs_bytes(uvs))
+    os.replace(part, path)
+
+
+def smart_unwrap(ops):
+    # A fresh unwrap of the whole part (bpy.ops, the part active), islands apart, into the active UV layer
+    ops.object.mode_set(mode="EDIT")
+    ops.mesh.select_all(action="SELECT")
+    ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.02, scale_to_bounds=False)
+    ops.object.mode_set(mode="OBJECT")

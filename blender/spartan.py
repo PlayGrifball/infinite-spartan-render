@@ -3,7 +3,6 @@ import hashlib
 import importlib
 import os
 import json
-import math
 import re
 import shutil
 import sys
@@ -441,18 +440,8 @@ def bake_folder(size, obj):
 BAKE_UV = "bake"
 
 
-def bake_layer(obj):
-    # The UV layer the part is baked into and exported with; the game's own layers stay for the bake's materials to read
-    layers = obj.data.uv_layers
-    layer = layers.get(BAKE_UV) or layers.new(name=BAKE_UV)
-    layers.active = layer
-    return layer
-
-
 def extent(objs):
-    # The longest side of the objects' world bounding box
-    pts = [x.matrix_world @ mathutils.Vector(c) for x in objs for c in x.bound_box]
-    return max(max(p[i] for p in pts) - min(p[i] for p in pts) for i in range(3)) if pts else 0.0
+    return rig.extent([x.matrix_world @ mathutils.Vector(c) for x in objs for c in x.bound_box])
 
 
 def bake_object(obj, passes, size, images):
@@ -460,12 +449,8 @@ def bake_object(obj, passes, size, images):
         x.select_set(False)
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
-    # A fresh unwrap of the whole part, islands apart: the bake writes into it (the active layer) while the materials
-    # still read the game's UVs (the render layer)
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.02, scale_to_bounds=False)
-    bpy.ops.object.mode_set(mode="OBJECT")
+    # The bake writes into a fresh unwrap (the active layer) while the materials still read the game's UVs
+    rig.smart_unwrap(bpy.ops)
     mats = [s.material for s in obj.material_slots if s.material]
     for key, bake_type, space in passes:
         img = bpy.data.images.new(f"{obj.name}_{key}", size, size, alpha=False)
@@ -528,13 +513,13 @@ def bake_to_plain_materials(size):
         if rig.blade_only(obj.material_slots, blades):
             plain_blade(obj)
             continue
-        bake_uv = bake_layer(obj)
+        bake_uv = rig.bake_layer(obj.data.uv_layers, BAKE_UV)
         part_size = rig.part_texture_size(size, obj in weapon_of, extent([obj]), body_height)
         folder = bake_folder(part_size, obj)
         files = {key: folder / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', obj.name)}_{key}.png" for key, _, _ in passes} if folder else {}
-        unwrap = files["color"].with_name(files["color"].name.replace("_color.png", "_uv.bin")) if files else None
+        unwrap = rig.unwrap_file(files["color"]) if files else None
         images = {}
-        if files and all(f.exists() for f in [*files.values(), unwrap]) and rig.load_uvs(bake_uv.data, unwrap.read_bytes()):
+        if files and all(f.exists() for f in files.values()) and rig.read_unwrap(unwrap, bake_uv.data):
             for key, _, space in passes:
                 img = bpy.data.images.load(str(files[key]))
                 img.colorspace_settings.name = space
@@ -553,9 +538,7 @@ def bake_to_plain_materials(size):
                 os.replace(part, files[key])
                 img.filepath_raw = str(files[key])
             if folder:
-                part = unwrap.with_name(f"{unwrap.name}.{os.getpid()}.part")
-                part.write_bytes(rig.uvs_bytes(bake_uv.data))
-                os.replace(part, unwrap)
+                rig.write_unwrap(unwrap, bake_uv.data)
         plain = bpy.data.materials.new(obj.name)
         plain.use_nodes = True
         nt = plain.node_tree

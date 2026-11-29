@@ -843,3 +843,66 @@ def test_a_big_weapon_keeps_the_full_texture_size():
     assert rig.part_texture_size(512, weapon=True, extent=0.6, body_height=2.1) == 256, "a pistol stays light"
     assert rig.part_texture_size(512, weapon=False, extent=0.3, body_height=2.1) == 512, "armor is always full size"
     assert rig.part_texture_size(512, weapon=True, extent=1.4, body_height=0) == 256
+
+
+class FakeUvLayers(list):
+    # A mesh's uv_layers: get by name, new, and the active layer
+    active = None
+
+    def get(self, name):
+        return next((layer for layer in self if layer.name == name), None)
+
+    def new(self, name):
+        layer = FakeLayer(name)
+        self.append(layer)
+        return layer
+
+
+def test_a_part_bakes_into_its_own_layer_once_while_its_materials_render_with_the_games():
+    game = FakeLayer("UVMap")
+    game.active_render = True
+    layers = FakeUvLayers([game])
+
+    layer = rig.bake_layer(layers, "bake")
+    again = rig.bake_layer(layers, "bake")
+
+    assert again is layer and layers.active is layer
+    assert [x.name for x in layers] == ["UVMap", "bake"]
+    assert game.active_render is True and layer.active_render is False
+
+
+def test_the_extent_is_the_longest_side_of_the_bounding_box():
+    assert rig.extent([(0, 0, 0), (0.2, 1.5, 0.1), (-0.1, 0.4, 2.0)]) == pytest.approx(2.0)
+    assert rig.extent([]) == 0.0
+
+
+def test_an_unwrap_is_cached_beside_its_textures_and_read_back(tmp_path):
+    color = tmp_path / "helmet_color.png"
+    path = rig.unwrap_file(color)
+    baked = FakeUvs([(0.25, 0.5), (0.75, 1.0)])
+    later = FakeUvs([(0.0, 0.0), (0.0, 0.0)])
+
+    assert path == tmp_path / "helmet_uv.bin"
+    assert rig.read_unwrap(path, later) is False, "nothing cached yet"
+    rig.write_unwrap(path, baked)
+    assert rig.read_unwrap(path, later) is True
+    assert later.flat == baked.flat
+    assert list(tmp_path.iterdir()) == [path], "no partial file left"
+
+
+def test_the_unwrap_covers_the_whole_part_and_leaves_edit_mode():
+    calls = []
+
+    class Group:
+        def __init__(self, group):
+            self.group = group
+
+        def __getattr__(self, op):
+            return lambda **k: calls.append((self.group, op, k))
+
+    rig.smart_unwrap(SimpleNamespace(object=Group("object"), mesh=Group("mesh"), uv=Group("uv")))
+
+    assert [(g, o) for g, o, _ in calls] == [("object", "mode_set"), ("mesh", "select_all"), ("uv", "smart_project"), ("object", "mode_set")]
+    assert calls[0][2] == {"mode": "EDIT"} and calls[-1][2] == {"mode": "OBJECT"}
+    assert calls[1][2] == {"action": "SELECT"}
+    assert calls[2][2]["island_margin"] > 0 and calls[2][2]["scale_to_bounds"] is False
