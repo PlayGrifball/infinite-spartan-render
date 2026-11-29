@@ -602,6 +602,10 @@ scale = 3 if full else 1
 sc.render.resolution_x = 700 * scale
 sc.render.resolution_y = (700 if framing == "head" else 1000) * scale
 sc.render.film_transparent = True
+# Khronos PBR Neutral keeps saturated colours (the energy sword's blue, armour paint) where the default AgX washes
+# bright ones toward white
+sc.view_settings.view_transform = "Khronos PBR Neutral"
+sc.view_settings.look = "None"
 sc.render.image_settings.file_format = "PNG"
 sc.render.image_settings.color_mode = "RGBA"
 sc.render.use_file_extension = False
