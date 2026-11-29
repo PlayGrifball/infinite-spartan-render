@@ -675,3 +675,43 @@ def weld(points, faces, digits=5):
         shared = tuple(vertex(points[i]) for i in face)
         welded.append(shared if len(set(shared)) == len(shared) else tuple(vertex(points[i], shared=False) for i in face))
     return verts, welded
+
+
+def corners(mesh):
+    # A mesh's face corners as vertex positions, in loop order
+    co = [0.0] * (len(mesh.vertices) * 3)
+    mesh.vertices.foreach_get("co", co)
+    index = [0] * len(mesh.loops)
+    mesh.loops.foreach_get("vertex_index", index)
+    return [(co[3 * i], co[3 * i + 1], co[3 * i + 2]) for i in index]
+
+
+def unwrap_part(obj, layer, data, link, select, ops):
+    # Unwraps a part into its active UV layer (named layer) for the bake (bpy.data, a scene collection's link, a
+    # select-only, bpy.ops). The game's meshes are split nearly face by face, so unwrapped as they are every face is an
+    # island and the islands shrink to dots: a welded copy unwraps into whole islands and hands its UVs back corner by
+    # corner. Whether the copy was used.
+    co = [0.0] * (len(obj.data.vertices) * 3)
+    obj.data.vertices.foreach_get("co", co)
+    verts, faces = weld(list(zip(co[0::3], co[1::3], co[2::3])), [tuple(p.vertices) for p in obj.data.polygons])
+    mesh = data.meshes.new(f"{obj.name} unwrap")
+    mesh.from_pydata(verts, [], faces)
+    mesh.uv_layers.active = mesh.uv_layers.new(name=layer)
+    copy = data.objects.new(f"{obj.name} unwrap", mesh)
+    link(copy)
+    try:
+        select(copy)
+        smart_unwrap(ops)
+        welded = same_corners(corners(obj.data), corners(mesh))
+        if welded:
+            uvs = [0.0] * (len(mesh.loops) * 2)
+            mesh.uv_layers.get(layer).data.foreach_get("uv", uvs)
+            obj.data.uv_layers.get(layer).data.foreach_set("uv", uvs)
+    finally:
+        data.objects.remove(copy)
+        data.meshes.remove(mesh)
+    select(obj)
+    if not welded:
+        print("UNWRAP unwelded", obj.name, flush=True)
+        smart_unwrap(ops)
+    return welded

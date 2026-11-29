@@ -848,8 +848,7 @@ def test_the_export_carries_only_the_bake_unwrap_and_renders_with_it():
 
         def remove(self, layer):
             # Blender lists its edit-mode UV selection (.uv_select_vert, ...) among the layers, and cannot remove it
-            if layer.name.startswith("."):
-                raise RuntimeError(f"Error: UV map '{layer.name}' not found")
+            assert not layer.name.startswith(".")
             del self.names[layer.index]
 
     layers = Layers(["UV0", ".uv_select_vert", "UV1", "bake"])
@@ -952,4 +951,84 @@ def test_welding_shares_vertices_by_position_and_keeps_every_face_in_order():
 
     assert welded[0] == (0, 1, 2) and welded[1] == (1, 3, 2), "the two triangles now share an edge"
     assert len(set(welded[2])) == 3, "a face that would collapse keeps its own vertices"
-    assert [verts[i] for f in welded for i in f][:6] == pytest.approx([points[i] for f in faces for i in f][:6])
+    assert [c for f in welded[:2] for i in f for c in verts[i]] == pytest.approx([c for f in faces[:2] for i in f for c in points[i]])
+
+
+class Flat:
+    # A Blender collection read with foreach_get: a flat list
+    def __init__(self, values, width):
+        self.values, self.width = list(values), width
+
+    def __len__(self):
+        return len(self.values) // self.width
+
+    def foreach_get(self, name, out):
+        out[:] = self.values
+
+
+class FakeMesh:
+    def __init__(self, points=(), faces=(), drop_last_face=False):
+        self.uv_layers = FakeUvLayers()
+        self.drop_last_face = drop_last_face
+        self.from_pydata(points, [], faces)
+
+    def from_pydata(self, points, edges, faces):
+        # Blender can drop a face it finds degenerate; the copy then no longer lines up
+        faces = faces[:-1] if self.drop_last_face else faces
+        self.vertices = Flat([c for p in points for c in p], 3)
+        self.polygons = [SimpleNamespace(vertices=tuple(f)) for f in faces]
+        self.loops = Flat([i for f in faces for i in f], 1)
+
+
+class FakeUvLayer(FakeLayer):
+    def __init__(self, name, count):
+        super().__init__(name)
+        self.data = FakeUvs([(0.0, 0.0)] * count)
+
+
+def unwrap_setup(mesh_dropping=False):
+    split = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    part = SimpleNamespace(name="hammer", data=FakeMesh(split, [(0, 1, 2), (3, 4, 5)]))
+    part.data.uv_layers.append(FakeUvLayer("bake", 6))
+    part.data.uv_layers.active = part.data.uv_layers[0]
+    made, removed, selected = [], [], []
+
+    def new_mesh(name):
+        mesh = FakeMesh(drop_last_face=mesh_dropping)
+        mesh.uv_layers.new = lambda name: mesh.uv_layers.append(FakeUvLayer(name, len(mesh.loops))) or mesh.uv_layers[-1]
+        made.append(mesh)
+        return mesh
+
+    data = SimpleNamespace(
+        meshes=SimpleNamespace(new=new_mesh, remove=removed.append),
+        objects=SimpleNamespace(new=lambda name, mesh: SimpleNamespace(name=name, data=mesh), remove=removed.append))
+
+    def smart_project(**_):
+        # The unwrap fills the selected object's active layer: corner n at (n / 10, 0.5)
+        layer = selected[-1].data.uv_layers.active
+        layer.data.foreach_set("uv", [c for n in range(len(layer.data)) for c in (n / 10, 0.5)])
+
+    noop = lambda **_: None
+    ops = SimpleNamespace(object=SimpleNamespace(mode_set=noop), mesh=SimpleNamespace(select_all=noop),
+                          uv=SimpleNamespace(smart_project=smart_project, pack_islands=noop))
+    welded = rig.unwrap_part(part, "bake", data, lambda obj: None, selected.append, ops)
+    return part, made, removed, selected, welded
+
+
+def test_a_split_part_is_unwrapped_through_a_welded_copy_and_left_selected():
+    part, made, removed, selected, welded = unwrap_setup()
+
+    assert welded is True
+    assert len(made[0].vertices) == 4, "the two split triangles share their edge in the copy"
+    assert part.data.uv_layers.get("bake").data.flat == pytest.approx([c for n in range(6) for c in (n / 10, 0.5)])
+    assert len(removed) == 2, "the copy and its mesh are gone"
+    assert selected[-1] is part
+
+
+def test_a_copy_that_lost_a_face_leaves_the_part_to_be_unwrapped_as_it_is():
+    part, _, removed, selected, welded = unwrap_setup(mesh_dropping=True)
+
+    assert welded is False
+    assert len(removed) == 2
+    assert selected[-1] is part
+    assert part.data.uv_layers.get("bake").data.flat == pytest.approx([c for n in range(6) for c in (n / 10, 0.5)])
