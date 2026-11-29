@@ -269,6 +269,16 @@ def apply_materials(applied, unknown=None):
     rig.apply_materials(mo.get_materials(), DATA, mo, lambda p: ju.read_json_file(p, jd.CommonMaterial), applied, missing, problems, unknown)
 
 
+# The energy sword blades among the held weapons' materials: {name: Ekur material JSON}. The PNG render draws them with
+# Ekur's EnergySword material; a model carries them in its GLB for the viewer (rig.add_energy_sword).
+blades = {}
+
+
+def read_material_named(name):
+    path = Path(DATA) / "materials" / f"{name}.json"
+    return ju.read_json_file(path, jd.CommonMaterial) if path.exists() else None
+
+
 def glow(material):
     # A shader Ekur's dump lacks (energy blades, holograms) would render as an empty black material: draw it as a pale plasma glow
     tree = material.node_tree
@@ -319,6 +329,7 @@ def import_weapon(name, weapon_coating):
     for material in {s.material for x in objs for s in x.material_slots if s.material and s.material.name.split(".")[0] in unknown}:
         glow(material)
     done.update(applied)
+    blades.update(rig.energy_sword_materials(sorted(applied), read_material_named))
     # The parts stay separate meshes: each part's UVs span its own texture, so one bake image per part
     for x in objs:
         x.rotation_mode = "QUATERNION"
@@ -450,6 +461,45 @@ def bake_object(obj, passes, size, images):
             m.node_tree.nodes.remove(node)
 
 
+def blade_only(obj):
+    mats = [s.material for s in obj.material_slots if s.material]
+    return bool(mats) and all(m.name.split(".")[0] in blades for m in mats)
+
+
+def plain_blade(obj):
+    # A blade is not baked (its look is the viewer's shader): each of its materials becomes a see-through glow, for any
+    # viewer that does not know the extension, and keeps its name, which the extension is found by.
+    for m in {s.material for s in obj.material_slots if s.material}:
+        nt = m.node_tree
+        nt.nodes.clear()
+        out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        bsdf.inputs["Base Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+        bsdf.inputs["Emission Color"].default_value = (0.55, 0.8, 1.0, 1.0)
+        bsdf.inputs["Emission Strength"].default_value = 1.0
+        bsdf.inputs["Alpha"].default_value = 0.6
+        nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
+        m.surface_render_method = "BLENDED"
+    print("BLADE", obj.name, flush=True)
+
+
+def blade_png(bitmap, size, folder):
+    # A blade texture for the GLB, no larger than the model's textures
+    path = Path(DATA) / "bitmaps" / f"{bitmap}_0.png"
+    if not path.exists():
+        return None
+    img = bpy.data.images.load(str(path))
+    w, h = img.size
+    if max(w, h) <= size:
+        return path.read_bytes()
+    img.scale(max(1, w * size // max(w, h)), max(1, h * size // max(w, h)))
+    scaled = folder / f"blade-{bitmap}.png"
+    img.filepath_raw = str(scaled)
+    img.file_format = "PNG"
+    img.save()
+    return scaled.read_bytes()
+
+
 def bake_to_plain_materials(size):
     # Ekur's shader graph is not glTF-exportable: bake what it shows into plain textures on a Principled BSDF.
     sc.render.engine = "CYCLES"
@@ -458,6 +508,9 @@ def bake_to_plain_materials(size):
     sc.cycles.use_denoising = False
     passes = (("color", "DIFFUSE", "sRGB"), ("rough", "ROUGHNESS", "Non-Color"), ("normal", "NORMAL", "Non-Color"), ("emit", "EMIT", "sRGB"))
     for obj in keep:
+        if blade_only(obj):
+            plain_blade(obj)
+            continue
         # A weapon part is small on screen: half the texture size keeps a model with several weapons light
         part_size = size // 2 if obj in weapon_of else size
         folder = bake_folder(part_size, obj)
@@ -523,6 +576,9 @@ if output == "glb":
     bake_to_plain_materials(rig.texture_size(full))
     rig.mute_clips(weapon_of, False)
     rig.export_glb(bpy.ops.export_scene.gltf, out, keep, armature)
+    if blades:
+        glb = Path(out)
+        glb.write_bytes(rig.add_energy_sword(glb.read_bytes(), blades, lambda b: blade_png(b, rig.texture_size(full), glb.parent)))
     phase("export")
     sys.exit(0)
 

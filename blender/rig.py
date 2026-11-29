@@ -362,3 +362,96 @@ def pose_clips(poses, weapons):
         for tag in w["tags"]:
             by_tag.setdefault(tag, w["name"])
     return [(p["pose"], p["stance"], by_tag.get(p["weaponTag"])) for p in poses]
+
+
+ENERGY_SWORD_EXTENSION = "PLAYGRIFBALL_energy_sword"
+# The blade samples its palette and its reveal gradient clamped, its masks and flowing layers repeated
+_CLAMPED = {"Palette", "RevealGradient"}
+_REPEAT, _CLAMP = 10497, 33071
+
+
+def energy_sword_materials(names, read):
+    # The materials Ekur dumped as the energy sword blade, by name: {name: material JSON}. A blade without its values
+    # (an older dump) is left out, for the fallback glow.
+    found = {}
+    for name in names:
+        material = read(name)
+        if material and material.get("shader_type") == "EnergySword" and material.get("energy_sword"):
+            found[name] = material
+    return found
+
+
+def _glb_chunks(data):
+    import struct
+
+    length = struct.unpack_from("<I", data, 12)[0]
+    doc = json.loads(data[20:20 + length])
+    rest = 20 + length
+    binary = b""
+    if rest < len(data):
+        blen = struct.unpack_from("<I", data, rest)[0]
+        binary = data[rest + 8:rest + 8 + blen]
+    return doc, binary
+
+
+def _glb(doc, binary):
+    import struct
+
+    body = json.dumps(doc, separators=(",", ":")).encode()
+    body += b" " * (-len(body) % 4)
+    binary += b"\0" * (-len(binary) % 4)
+    chunks = struct.pack("<I4s", len(body), b"JSON") + body
+    if binary:
+        chunks += struct.pack("<I4s", len(binary), b"BIN\0") + binary
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
+
+
+def add_energy_sword(data, blades, image_bytes):
+    # The blade's shader is not glTF: its textures go into the GLB once each (PNG), and each blade material gets the
+    # PLAYGRIFBALL_energy_sword extension with its values and those textures by slot, for a viewer to draw it.
+    # blades: {material name: Ekur material JSON}; image_bytes(bitmap id) -> PNG bytes.
+    if not blades:
+        return data
+    doc, binary = _glb_chunks(data)
+    binary = bytearray(binary)
+    samplers = doc.setdefault("samplers", [])
+    sampler_of = {}
+    for wrap in (_REPEAT, _CLAMP):
+        sampler_of[wrap] = len(samplers)
+        samplers.append({"magFilter": 9729, "minFilter": 9987, "wrapS": wrap, "wrapT": wrap})
+    image_of, texture_of = {}, {}
+    used = False
+    for material in doc.get("materials", []):
+        blade = blades.get(material.get("name", "").split(".")[0])
+        if not blade:
+            continue
+        slots = {}
+        for slot, bitmap in sorted(blade["textures"].items()):
+            wrap = _CLAMP if slot in _CLAMPED else _REPEAT
+            if bitmap not in image_of:
+                png = image_bytes(bitmap)
+                if png is None:
+                    continue
+                binary += b"\0" * (-len(binary) % 4)
+                views = doc.setdefault("bufferViews", [])
+                views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(png)})
+                binary += png
+                images = doc.setdefault("images", [])
+                images.append({"bufferView": len(views) - 1, "mimeType": "image/png"})
+                image_of[bitmap] = len(images) - 1
+            if (bitmap, wrap) not in texture_of:
+                textures = doc.setdefault("textures", [])
+                textures.append({"source": image_of[bitmap], "sampler": sampler_of[wrap]})
+                texture_of[(bitmap, wrap)] = len(textures) - 1
+            slots[slot] = texture_of[(bitmap, wrap)]
+        material.setdefault("extensions", {})[ENERGY_SWORD_EXTENSION] = {"textures": slots, "values": blade["energy_sword"]}
+        used = True
+    if not used:
+        return data
+    binary += b"\0" * (-len(binary) % 4)
+    doc["buffers"] = doc.get("buffers") or [{}]
+    doc["buffers"][0]["byteLength"] = len(binary)
+    doc.setdefault("extensionsUsed", [])
+    if ENERGY_SWORD_EXTENSION not in doc["extensionsUsed"]:
+        doc["extensionsUsed"].append(ENERGY_SWORD_EXTENSION)
+    return _glb(doc, bytes(binary))
