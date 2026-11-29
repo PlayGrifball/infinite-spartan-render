@@ -456,10 +456,10 @@ def add_energy_sword(data, blades, image_bytes):
         if not blade:
             continue
         slots = {slot: embed.texture(bitmap, _CLAMP if slot in _CLAMPED else _REPEAT) for slot, bitmap in sorted(blade["textures"].items())}
-        material.setdefault("extensions", {})[ENERGY_SWORD_EXTENSION] = {
-            "textures": {slot: index for slot, index in slots.items() if index is not None},
-            "values": blade["energy_sword"],
-        }
+        slots = {slot: index for slot, index in slots.items() if index is not None}
+        if not slots:
+            continue  # nothing to draw it with: the plain glow stays
+        material.setdefault("extensions", {})[ENERGY_SWORD_EXTENSION] = {"textures": slots, "values": blade["energy_sword"]}
         used = True
     if not used:
         return data

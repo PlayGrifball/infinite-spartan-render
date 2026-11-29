@@ -1,3 +1,5 @@
+# The Ekur fork commit the image builds; the final stage writes it next to the scripts, for the render ids
+ARG EKUR_COMMIT=edfb2cc94b24f5706e1257bf180fa2c11522e098
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY global.json InfiniteSpartanRender.slnx ./
@@ -10,7 +12,7 @@ RUN dotnet publish src/InfiniteSpartanRender/InfiniteSpartanRender.csproj -c Rel
 # shader (upstream dumps it as an empty Unknown material).
 FROM debian:trixie-slim AS blender
 ARG BLENDER_SHA256=8019580ee1b7262e505f4196a00237ccf743c88d205b38d34201510676e60b09
-ARG EKUR_COMMIT=edfb2cc94b24f5706e1257bf180fa2c11522e098
+ARG EKUR_COMMIT
 RUN apt-get update && apt-get install -y --no-install-recommends curl xz-utils ca-certificates git libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libegl1 libx11-6 libxext6 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
 # download.blender.org is blocked from the cluster's network; this mirror carries the same release.
@@ -58,6 +60,9 @@ COPY --from=blender /opt/blenderhome /opt/blenderhome
 WORKDIR /app
 COPY --from=build /out .
 COPY blender/ blender/
+# The Ekur commit joins the render ids (RenderService): another Ekur renders everything again
+ARG EKUR_COMMIT
+RUN echo "${EKUR_COMMIT}" > blender/ekur.version
 # The extension lives in the HOME Blender is started with; the runner sets HOME to a work dir, so point
 # Blender at the installed copy through its user-resources variable instead.
 ENV BLENDER_USER_RESOURCES=/opt/blenderhome/.config/blender/5.0 \
