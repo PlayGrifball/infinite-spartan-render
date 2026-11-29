@@ -643,11 +643,15 @@ def write_unwrap(path, uvs):
 def smart_unwrap(ops):
     # A fresh unwrap of the whole part (bpy.ops, the part active), islands apart, into the active UV layer
     ops.object.mode_set(mode="EDIT")
-    ops.mesh.select_all(action="SELECT")
-    ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0, scale_to_bounds=False)
-    # Packed again with one margin for the whole square: a dense weapon has thousands of islands
-    ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=0.003, shape_method="AABB")
-    ops.object.mode_set(mode="OBJECT")
+    try:
+        ops.mesh.select_all(action="SELECT")
+        ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0, scale_to_bounds=False)
+        # Packed again with one margin for the whole square: a dense weapon has thousands of islands
+        ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=0.003, shape_method="AABB")
+    finally:
+        # Out of edit mode even on a failure: the welded copy is removed next, and removing it mid-edit can crash
+        # Blender
+        ops.object.mode_set(mode="OBJECT")
 
 
 def same_corners(a, b, eps=1e-4):

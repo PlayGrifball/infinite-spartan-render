@@ -1032,3 +1032,20 @@ def test_a_copy_that_lost_a_face_leaves_the_part_to_be_unwrapped_as_it_is():
     assert len(removed) == 2
     assert selected[-1] is part
     assert part.data.uv_layers.get("bake").data.flat == pytest.approx([c for n in range(6) for c in (n / 10, 0.5)])
+
+
+def test_a_failed_unwrap_still_leaves_edit_mode():
+    # Removing the welded copy while Blender still edits it is a known way to crash Blender
+    calls = []
+
+    def fail(**_):
+        raise RuntimeError("pack failed")
+
+    ops = SimpleNamespace(object=SimpleNamespace(mode_set=lambda **k: calls.append(k["mode"])),
+                          mesh=SimpleNamespace(select_all=lambda **_: None),
+                          uv=SimpleNamespace(smart_project=lambda **_: None, pack_islands=fail))
+
+    with pytest.raises(RuntimeError):
+        rig.smart_unwrap(ops)
+
+    assert calls == ["EDIT", "OBJECT"]
