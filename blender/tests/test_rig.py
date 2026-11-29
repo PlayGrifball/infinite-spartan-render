@@ -780,3 +780,15 @@ def test_the_metallic_pass_bakes_metallic_through_emission_then_puts_the_glow_ba
     assert plain_in["Emission Color"].default_value == (0.2, 0.4, 1.0, 1.0) and plain_in["Emission Strength"].default_value == 5.0
     assert [l.from_socket for l in links if l.to_socket is driven_in["Emission Color"]] == ["glow mask"]
     assert [l.from_socket for l in links if l.to_socket is driven_in["Metallic"]] == ["metal mask"]
+
+
+def test_uvs_a_whole_tile_away_are_shifted_into_the_bake_square():
+    # The energy sword hilt's UVs run V 1.01..1.98: a bake only writes inside 0..1, so it wrote nothing
+    assert rig.uv_tile_shift([(0.0, 1.01), (1.0, 1.98), (0.5, 1.5)]) == (0, -1)
+    assert rig.uv_tile_shift([(-1.9, 0.2), (-1.1, 0.9)]) == (2, 0)
+
+
+def test_uvs_in_the_bake_square_or_across_tiles_are_left_alone():
+    assert rig.uv_tile_shift([(0.0, 0.0), (1.0, 1.0), (0.3, 0.7)]) == (0, 0)
+    assert rig.uv_tile_shift([(0.5, 0.5), (1.5, 0.5)]) == (0, 0), "an island across tiles cannot be moved into one"
+    assert rig.uv_tile_shift([]) == (0, 0)
