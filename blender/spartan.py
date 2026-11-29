@@ -513,13 +513,13 @@ def bake_to_plain_materials(size):
         if rig.blade_only(obj.material_slots, blades):
             plain_blade(obj)
             continue
-        bake_uv = rig.bake_layer(obj.data.uv_layers, BAKE_UV)
+        rig.bake_layer(obj.data.uv_layers, BAKE_UV)
         part_size = rig.part_texture_size(size, obj in weapon_of, extent([obj]), body_height)
         folder = bake_folder(part_size, obj)
         files = {key: folder / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', obj.name)}_{key}.png" for key, _, _ in passes} if folder else {}
         unwrap = rig.unwrap_file(files["color"]) if files else None
         images = {}
-        if files and all(f.exists() for f in files.values()) and rig.read_unwrap(unwrap, bake_uv.data):
+        if files and all(f.exists() for f in files.values()) and rig.read_unwrap(unwrap, obj.data.uv_layers[BAKE_UV].data):
             for key, _, space in passes:
                 img = bpy.data.images.load(str(files[key]))
                 img.colorspace_settings.name = space
@@ -538,7 +538,9 @@ def bake_to_plain_materials(size):
                 os.replace(part, files[key])
                 img.filepath_raw = str(files[key])
             if folder:
-                rig.write_unwrap(unwrap, bake_uv.data)
+                # Looked up again: the unwrap's trip through edit mode rebuilt the layers, and an older reference
+                # crashes Blender
+                rig.write_unwrap(unwrap, obj.data.uv_layers[BAKE_UV].data)
         plain = bpy.data.materials.new(obj.name)
         plain.use_nodes = True
         nt = plain.node_tree
