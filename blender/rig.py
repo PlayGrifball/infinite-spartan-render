@@ -594,12 +594,12 @@ def load_uvs(uvs, data):
 
 
 def keep_only_uv(layers, name):
-    # The export carries one UV layer, the bake unwrap: TEXCOORD_0, which the baked textures are read through
+    # The export carries one UV layer, the bake unwrap: TEXCOORD_0, which the baked textures are read through. Blender
+    # lists its own edit-mode data (.uv_select_vert, ...) among the layers; that is not a UV map and stays.
     for layer in list(layers):
-        if layer.name != name:
+        if layer.name != name and not layer.name.startswith("."):
             layers.remove(layer)
-    for layer in layers:
-        layer.active_render = True
+    layers.get(name).active_render = True
 
 
 def part_texture_size(size, weapon, extent, body_height):

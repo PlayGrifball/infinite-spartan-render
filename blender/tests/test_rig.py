@@ -828,13 +828,23 @@ class FakeLayer:
 
 def test_the_export_carries_only_the_bake_unwrap_and_renders_with_it():
     # The game's own UVs would export as TEXCOORD_0 and the baked textures would be read through them
-    layers = [FakeLayer("UVMap"), FakeLayer("UVMap.001"), FakeLayer("bake")]
+    class Layers(list):
+        def remove(self, layer):
+            # Blender lists its edit-mode UV selection (.uv_select_vert, ...) among the layers, and cannot remove it
+            if layer.name.startswith("."):
+                raise RuntimeError(f"Error: UV map '{layer.name}' not found")
+            super().remove(layer)
+
+        def get(self, name):
+            return next(layer for layer in self if layer.name == name)
+
+    layers = Layers([FakeLayer("UVMap"), FakeLayer(".uv_select_vert"), FakeLayer("UVMap.001"), FakeLayer("bake")])
     layers[0].active_render = True
 
     rig.keep_only_uv(layers, "bake")
 
-    assert [layer.name for layer in layers] == ["bake"]
-    assert layers[0].active_render is True
+    assert [layer.name for layer in layers] == [".uv_select_vert", "bake"]
+    assert layers[-1].active_render is True
 
 
 def test_a_big_weapon_keeps_the_full_texture_size():
