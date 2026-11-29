@@ -437,12 +437,27 @@ def bake_folder(size, obj):
     return rig.bake_key(cache, SCRIPTS, "armor", [tool_version(), core, sorted(armor.items()), sorted(parts.items()), coating, visor, disable_damage, size])
 
 
-def bake_object(obj, passes, size, images):
+BAKE_UV = "bake"
+
+
+def extent(objs):
+    return rig.extent([x.matrix_world @ mathutils.Vector(c) for x in objs for c in x.bound_box])
+
+
+def select_only(obj):
     for x in bpy.data.objects:
         x.select_set(False)
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
-    obj.data.uv_layers.active_index = 0
+
+
+def unwrap(obj):
+    # The bake writes into a fresh unwrap (the active layer) while the materials still read the game's UVs
+    rig.unwrap_part(obj, BAKE_UV, bpy.data, sc.collection.objects.link, select_only, bpy.ops)
+
+
+def bake_object(obj, passes, size, images):
+    unwrap(obj)
     mats = [s.material for s in obj.material_slots if s.material]
     for key, bake_type, space in passes:
         img = bpy.data.images.new(f"{obj.name}_{key}", size, size, alpha=False)
@@ -500,18 +515,18 @@ def bake_to_plain_materials(size):
     sc.cycles.use_denoising = False
     passes = (("color", "DIFFUSE", "sRGB"), ("rough", "ROUGHNESS", "Non-Color"), ("normal", "NORMAL", "Non-Color"), ("emit", "EMIT", "sRGB"),
               ("metal", "EMIT", "Non-Color"))
+    body_height = extent([x for x in keep if x not in weapon_of])
     for obj in keep:
         if rig.blade_only(obj.material_slots, blades):
             plain_blade(obj)
             continue
-        # UVs a whole tile away (the energy sword hilt) move into the bake square, cached bake or not: the export matches
-        rig.shift_uvs_into_tile(obj.data.uv_layers[0].data)
-        # A weapon part is small on screen: half the texture size keeps a model with several weapons light
-        part_size = size // 2 if obj in weapon_of else size
+        rig.bake_layer(obj.data.uv_layers, BAKE_UV)
+        part_size = rig.part_texture_size(size, obj in weapon_of, extent([obj]), body_height)
         folder = bake_folder(part_size, obj)
         files = {key: folder / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', obj.name)}_{key}.png" for key, _, _ in passes} if folder else {}
+        unwrap = rig.unwrap_file(files["color"]) if files else None
         images = {}
-        if files and all(f.exists() for f in files.values()):
+        if files and all(f.exists() for f in files.values()) and rig.read_unwrap(unwrap, obj.data.uv_layers[BAKE_UV].data):
             for key, _, space in passes:
                 img = bpy.data.images.load(str(files[key]))
                 img.colorspace_settings.name = space
@@ -529,6 +544,10 @@ def bake_to_plain_materials(size):
                 img.save()
                 os.replace(part, files[key])
                 img.filepath_raw = str(files[key])
+            if folder:
+                # Looked up again: the unwrap's trip through edit mode rebuilt the layers, and an older reference
+                # crashes Blender
+                rig.write_unwrap(unwrap, obj.data.uv_layers[BAKE_UV].data)
         plain = bpy.data.materials.new(obj.name)
         plain.use_nodes = True
         nt = plain.node_tree
@@ -549,7 +568,7 @@ def bake_to_plain_materials(size):
         nt.links.new(tex["metal"].outputs["Color"], metal.inputs["Color"])
         nt.links.new(metal.outputs["Red"], bsdf.inputs["Metallic"])
         nmap = nt.nodes.new("ShaderNodeNormalMap")
-        nmap.uv_map = obj.data.uv_layers[0].name
+        nmap.uv_map = BAKE_UV
         nt.links.new(tex["normal"].outputs["Color"], nmap.inputs["Color"])
         nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
         pixels = [0.0] * len(images["emit"].pixels)
@@ -562,6 +581,7 @@ def bake_to_plain_materials(size):
         obj.data.materials.clear()
         obj.data.materials.append(plain)
         obj.data.polygons.foreach_set("material_index", [0] * len(obj.data.polygons))
+        rig.keep_only_uv(obj.data.uv_layers, BAKE_UV)
         print("BAKED", obj.name, flush=True)
 
 

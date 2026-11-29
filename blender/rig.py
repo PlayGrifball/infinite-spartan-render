@@ -3,7 +3,9 @@
 import hashlib
 import json
 import math
+import os
 import re
+import struct
 from pathlib import Path
 
 def find_stance(data, stance_id):
@@ -575,28 +577,145 @@ def metallic_as_emission(trees):
     return restore
 
 
-def uv_tile_shift(points, eps=1e-4):
-    # The whole-tile shift that brings UVs lying in one tile other than 0..1 into it (a bake only writes inside 0..1;
-    # the material's textures repeat, so the shift changes nothing it shows). (0, 0) when they are in it already or
-    # span tiles.
-    if not points:
-        return (0, 0)
-    shift = []
-    for axis in (0, 1):
-        lo, hi = min(p[axis] for p in points), max(p[axis] for p in points)
-        tile = math.floor(lo + eps)
-        shift.append(-tile if math.floor(hi - eps) == tile else 0)
-    return tuple(shift)
-
-
-def shift_uvs_into_tile(uvs):
-    # Moves a UV layer's data (foreach_get/foreach_set) by uv_tile_shift, in place; whether it moved.
+def uvs_bytes(uvs):
+    # A UV layer's data (foreach_get) as little-endian floats, to cache with the textures baked through it
     flat = [0.0] * (len(uvs) * 2)
     uvs.foreach_get("uv", flat)
-    du, dv = uv_tile_shift(list(zip(flat[0::2], flat[1::2])))
-    if not (du or dv):
+    return struct.pack(f"<{len(flat)}f", *flat)
+
+
+def load_uvs(uvs, data):
+    # Puts cached UVs back (foreach_set); False, leaving the layer alone, when they are not this mesh's
+    count = len(uvs) * 2
+    if len(data) != count * 4 or not count:
         return False
-    flat[0::2] = [x + du for x in flat[0::2]]
-    flat[1::2] = [y + dv for y in flat[1::2]]
-    uvs.foreach_set("uv", flat)
+    uvs.foreach_set("uv", list(struct.unpack(f"<{count}f", data)))
     return True
+
+
+def keep_only_uv(layers, name):
+    # The export carries one UV layer, the bake unwrap: TEXCOORD_0, which the baked textures are read through. Blender
+    # lists its own edit-mode data (.uv_select_vert, ...) among the layers; that is not a UV map and stays.
+    # A removal shifts the layers after it, so each one is looked up afresh.
+    while extra := next((x for x in layers if x.name != name and not x.name.startswith(".")), None):
+        layers.remove(extra)
+    layers.get(name).active_render = True
+
+
+def part_texture_size(size, weapon, extent, body_height):
+    # A weapon part is small on screen: half the texture size keeps a model with several weapons light. One at least
+    # half a Spartan's height (the gravity hammer) keeps the full size.
+    if not weapon or (body_height > 0 and extent >= body_height / 2):
+        return size
+    return size // 2
+
+
+def bake_layer(layers, name):
+    # The UV layer a part is baked into and exported with, made active for the bake; the game's layer stays the render
+    # layer, which the part's materials read
+    layer = layers.get(name) or layers.new(name=name)
+    layers.active = layer
+    return layer
+
+
+def extent(points):
+    # The longest side of the points' bounding box
+    if not points:
+        return 0.0
+    return max(max(p[i] for p in points) - min(p[i] for p in points) for i in range(3))
+
+
+def unwrap_file(color):
+    # The cached unwrap beside a part's cached colour texture
+    return color.with_name(color.name.replace("_color.png", "_uv.bin"))
+
+
+def read_unwrap(path, uvs):
+    return path.exists() and load_uvs(uvs, path.read_bytes())
+
+
+def write_unwrap(path, uvs):
+    part = path.with_name(f"{path.name}.{os.getpid()}.part")
+    part.write_bytes(uvs_bytes(uvs))
+    os.replace(part, path)
+
+
+def smart_unwrap(ops):
+    # A fresh unwrap of the whole part (bpy.ops, the part active), islands apart, into the active UV layer
+    ops.object.mode_set(mode="EDIT")
+    try:
+        ops.mesh.select_all(action="SELECT")
+        ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0, scale_to_bounds=False)
+        # Packed again with one margin for the whole square: a dense weapon has thousands of islands
+        ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=0.003, shape_method="AABB")
+    finally:
+        # Out of edit mode even on a failure: the welded copy is removed next, and removing it mid-edit can crash
+        # Blender
+        ops.object.mode_set(mode="OBJECT")
+
+
+def same_corners(a, b, eps=1e-4):
+    # Whether two meshes' face corners (their vertex positions, in loop order) are the same: a welded copy's UVs then
+    # belong to the part corner by corner
+    return len(a) == len(b) and all(abs(p - q) <= eps for u, v in zip(a, b) for p, q in zip(u, v))
+
+
+def weld(points, faces, digits=5):
+    # The game's meshes are split nearly face by face: a copy whose faces share vertices by position, every face kept
+    # and in order, so its corners match the part's one for one. A face that would collapse keeps its own vertices.
+    verts, index = [], {}
+
+    def vertex(p, shared=True):
+        key = tuple(round(c, digits) for c in p)
+        if shared and key in index:
+            return index[key]
+        verts.append(tuple(p))
+        if shared:
+            index[key] = len(verts) - 1
+        return len(verts) - 1
+
+    welded = []
+    for face in faces:
+        shared = tuple(vertex(points[i]) for i in face)
+        welded.append(shared if len(set(shared)) == len(shared) else tuple(vertex(points[i], shared=False) for i in face))
+    return verts, welded
+
+
+def corners(mesh):
+    # A mesh's face corners as vertex positions, in loop order
+    co = [0.0] * (len(mesh.vertices) * 3)
+    mesh.vertices.foreach_get("co", co)
+    index = [0] * len(mesh.loops)
+    mesh.loops.foreach_get("vertex_index", index)
+    return [(co[3 * i], co[3 * i + 1], co[3 * i + 2]) for i in index]
+
+
+def unwrap_part(obj, layer, data, link, select, ops):
+    # Unwraps a part into its active UV layer (named layer) for the bake (bpy.data, a scene collection's link, a
+    # select-only, bpy.ops). The game's meshes are split nearly face by face, so unwrapped as they are every face is an
+    # island and the islands shrink to dots: a welded copy unwraps into whole islands and hands its UVs back corner by
+    # corner. Whether the copy was used.
+    co = [0.0] * (len(obj.data.vertices) * 3)
+    obj.data.vertices.foreach_get("co", co)
+    verts, faces = weld(list(zip(co[0::3], co[1::3], co[2::3])), [tuple(p.vertices) for p in obj.data.polygons])
+    mesh = data.meshes.new(f"{obj.name} unwrap")
+    mesh.from_pydata(verts, [], faces)
+    mesh.uv_layers.active = mesh.uv_layers.new(name=layer)
+    copy = data.objects.new(f"{obj.name} unwrap", mesh)
+    link(copy)
+    try:
+        select(copy)
+        smart_unwrap(ops)
+        welded = same_corners(corners(obj.data), corners(mesh))
+        if welded:
+            uvs = [0.0] * (len(mesh.loops) * 2)
+            mesh.uv_layers.get(layer).data.foreach_get("uv", uvs)
+            obj.data.uv_layers.get(layer).data.foreach_set("uv", uvs)
+    finally:
+        data.objects.remove(copy)
+        data.meshes.remove(mesh)
+    select(obj)
+    if not welded:
+        print("UNWRAP unwelded", obj.name, flush=True)
+        smart_unwrap(ops)
+    return welded

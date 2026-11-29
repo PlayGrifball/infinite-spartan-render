@@ -785,22 +785,10 @@ def test_the_metallic_pass_bakes_metallic_through_emission_then_puts_the_glow_ba
     assert [l.from_socket for l in links if l.to_socket is driven_in["Metallic"]] == ["metal mask"]
 
 
-def test_uvs_a_whole_tile_away_are_shifted_into_the_bake_square():
-    # The energy sword hilt's UVs run V 1.01..1.98: a bake only writes inside 0..1, so it wrote nothing
-    assert rig.uv_tile_shift([(0.0, 1.01), (1.0, 1.98), (0.5, 1.5)]) == (0, -1)
-    assert rig.uv_tile_shift([(-1.9, 0.2), (-1.1, 0.9)]) == (2, 0)
-
-
-def test_uvs_in_the_bake_square_or_across_tiles_are_left_alone():
-    assert rig.uv_tile_shift([(0.0, 0.0), (1.0, 1.0), (0.3, 0.7)]) == (0, 0)
-    assert rig.uv_tile_shift([(0.5, 0.5), (1.5, 0.5)]) == (0, 0), "an island across tiles cannot be moved into one"
-    assert rig.uv_tile_shift([]) == (0, 0)
-
-
 class FakeUvs:
     # A UV layer's data as Blender hands it over: foreach_get and foreach_set on a flat u, v list
     def __init__(self, points):
-        self.flat = [c for p in points for c in p]
+        self.flat = [float(c) for p in points for c in p]
 
     def __len__(self):
         return len(self.flat) // 2
@@ -814,14 +802,250 @@ class FakeUvs:
         self.flat = list(values)
 
 
-def test_a_part_a_whole_tile_away_is_moved_into_the_bake_square_in_place():
-    # Run whether its bake is cached or not: the exported UVs must be the same either way
-    hilt = FakeUvs([(0.0, 1.01), (1.0, 1.98)])
-    assert rig.shift_uvs_into_tile(hilt) is True
-    assert hilt.flat == pytest.approx([0.0, 0.01, 1.0, 0.98])
+def test_a_bake_unwrap_round_trips_through_its_cached_bytes():
+    # A cached bake is only valid on the unwrap it was baked into: the cache keeps that unwrap with the textures
+    baked = FakeUvs([(0.0, 0.25), (0.5, 1.0), (0.125, 0.75)])
+    later = FakeUvs([(9.0, 9.0), (9.0, 9.0), (9.0, 9.0)])
+
+    assert rig.load_uvs(later, rig.uvs_bytes(baked)) is True
+    assert later.flat == baked.flat
 
 
-def test_a_part_already_in_the_bake_square_is_left_alone():
-    armor = FakeUvs([(0.1, 0.2), (0.9, 0.8)])
-    assert rig.shift_uvs_into_tile(armor) is False
-    assert armor.flat == [0.1, 0.2, 0.9, 0.8]
+def test_a_cached_unwrap_of_another_mesh_is_refused():
+    cached = rig.uvs_bytes(FakeUvs([(0.0, 0.0), (1.0, 1.0)]))
+    bigger = FakeUvs([(0.5, 0.5)] * 3)
+
+    assert rig.load_uvs(bigger, cached) is False
+    assert bigger.flat == [0.5] * 6, "left as it was, to be baked again"
+    assert rig.load_uvs(bigger, b"") is False
+
+
+class FakeLayer:
+    def __init__(self, name):
+        self.name = name
+        self.active_render = False
+
+
+def test_the_export_carries_only_the_bake_unwrap_and_renders_with_it():
+    # The game's own UVs would export as TEXCOORD_0 and the baked textures would be read through them
+    class Layer:
+        # Blender hands out a layer by its place in the list: after a removal an older one names another layer
+        def __init__(self, layers, index):
+            self.layers, self.index = layers, index
+
+        name = property(lambda self: self.layers.names[self.index])
+        active_render = property(lambda self: self.layers.render == self.name, lambda self, on: setattr(self.layers, "render", self.name))
+
+    class Layers:
+        def __init__(self, names):
+            self.names, self.render = names, names[0]
+
+        def __iter__(self):
+            return iter([Layer(self, i) for i in range(len(self.names))])
+
+        def get(self, name):
+            return next((layer for layer in self if layer.name == name), None)
+
+        def remove(self, layer):
+            # Blender lists its edit-mode UV selection (.uv_select_vert, ...) among the layers, and cannot remove it
+            assert not layer.name.startswith(".")
+            del self.names[layer.index]
+
+    layers = Layers(["UV0", ".uv_select_vert", "UV1", "bake"])
+
+    rig.keep_only_uv(layers, "bake")
+
+    assert layers.names == [".uv_select_vert", "bake"]
+    assert layers.render == "bake"
+
+
+def test_a_big_weapon_keeps_the_full_texture_size():
+    # The gravity hammer is big on screen: at half size its baked texture is a blur
+    assert rig.part_texture_size(512, weapon=True, extent=1.4, body_height=2.1) == 512
+    assert rig.part_texture_size(512, weapon=True, extent=0.6, body_height=2.1) == 256, "a pistol stays light"
+    assert rig.part_texture_size(512, weapon=False, extent=0.3, body_height=2.1) == 512, "armor is always full size"
+    assert rig.part_texture_size(512, weapon=True, extent=1.4, body_height=0) == 256
+
+
+class FakeUvLayers(list):
+    # A mesh's uv_layers: get by name, new, and the active layer
+    active = None
+
+    def get(self, name):
+        return next((layer for layer in self if layer.name == name), None)
+
+    def new(self, name):
+        layer = FakeLayer(name)
+        self.append(layer)
+        return layer
+
+
+def test_a_part_bakes_into_its_own_layer_once_while_its_materials_render_with_the_games():
+    game = FakeLayer("UVMap")
+    game.active_render = True
+    layers = FakeUvLayers([game])
+
+    layer = rig.bake_layer(layers, "bake")
+    again = rig.bake_layer(layers, "bake")
+
+    assert again is layer and layers.active is layer
+    assert [x.name for x in layers] == ["UVMap", "bake"]
+    assert game.active_render is True and layer.active_render is False
+
+
+def test_the_extent_is_the_longest_side_of_the_bounding_box():
+    assert rig.extent([(0, 0, 0), (0.2, 1.5, 0.1), (-0.1, 0.4, 2.0)]) == pytest.approx(2.0)
+    assert rig.extent([]) == pytest.approx(0.0)
+
+
+def test_an_unwrap_is_cached_beside_its_textures_and_read_back(tmp_path):
+    color = tmp_path / "helmet_color.png"
+    path = rig.unwrap_file(color)
+    baked = FakeUvs([(0.25, 0.5), (0.75, 1.0)])
+    later = FakeUvs([(0.0, 0.0), (0.0, 0.0)])
+
+    assert path == tmp_path / "helmet_uv.bin"
+    assert rig.read_unwrap(path, later) is False, "nothing cached yet"
+    rig.write_unwrap(path, baked)
+    assert rig.read_unwrap(path, later) is True
+    assert later.flat == baked.flat
+    assert list(tmp_path.iterdir()) == [path], "no partial file left"
+
+
+def test_the_unwrap_covers_the_whole_part_and_leaves_edit_mode():
+    calls = []
+
+    class Group:
+        def __init__(self, group):
+            self.group = group
+
+        def __getattr__(self, op):
+            return lambda **k: calls.append((self.group, op, k))
+
+    rig.smart_unwrap(SimpleNamespace(object=Group("object"), mesh=Group("mesh"), uv=Group("uv")))
+
+    assert [(g, o) for g, o, _ in calls] == [("object", "mode_set"), ("mesh", "select_all"), ("uv", "smart_project"), ("uv", "pack_islands"), ("object", "mode_set")]
+    assert calls[0][2] == {"mode": "EDIT"} and calls[-1][2] == {"mode": "OBJECT"}
+    assert calls[1][2] == {"action": "SELECT"}
+    # Thousands of small islands (a dense weapon): a margin per island would eat the texture, so one fixed margin
+    assert calls[2][2]["island_margin"] == 0
+    assert calls[3][2]["margin_method"] == "FRACTION" and 0 < calls[3][2]["margin"] < 0.01
+
+
+def test_a_welded_copy_unwraps_for_the_part_only_when_its_corners_line_up():
+    # Welding merges vertices but keeps every face and corner in order; a copy that lost a face cannot hand its UVs back
+    part = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    welded = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0.000001), (1, 1, 0), (0, 1, 0)]
+
+    assert rig.same_corners(part, welded) is True
+    assert rig.same_corners(part, welded[:3]) is False
+    assert rig.same_corners(part, [*welded[:4], (5, 5, 5), welded[5]]) is False
+
+
+def test_welding_shares_vertices_by_position_and_keeps_every_face_in_order():
+    # Two triangles split apart, as the game's meshes are, and a sliver that would collapse if welded
+    points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 0), (0, 0, 0.000001), (2, 2, 2)]
+    faces = [(0, 1, 2), (3, 4, 5), (6, 7, 8)]
+
+    verts, welded = rig.weld(points, faces)
+
+    assert welded[0] == (0, 1, 2) and welded[1] == (1, 3, 2), "the two triangles now share an edge"
+    assert len(set(welded[2])) == 3, "a face that would collapse keeps its own vertices"
+    assert [c for f in welded[:2] for i in f for c in verts[i]] == pytest.approx([c for f in faces[:2] for i in f for c in points[i]])
+
+
+class Flat:
+    # A Blender collection read with foreach_get: a flat list
+    def __init__(self, values, width):
+        self.values, self.width = list(values), width
+
+    def __len__(self):
+        return len(self.values) // self.width
+
+    def foreach_get(self, name, out):
+        out[:] = self.values
+
+
+class FakeMesh:
+    def __init__(self, points=(), faces=(), drop_last_face=False):
+        self.uv_layers = FakeUvLayers()
+        self.drop_last_face = drop_last_face
+        self.from_pydata(points, [], faces)
+
+    def from_pydata(self, points, edges, faces):
+        # Blender can drop a face it finds degenerate; the copy then no longer lines up
+        faces = faces[:-1] if self.drop_last_face else faces
+        self.vertices = Flat([c for p in points for c in p], 3)
+        self.polygons = [SimpleNamespace(vertices=tuple(f)) for f in faces]
+        self.loops = Flat([i for f in faces for i in f], 1)
+
+
+class FakeUvLayer(FakeLayer):
+    def __init__(self, name, count):
+        super().__init__(name)
+        self.data = FakeUvs([(0.0, 0.0)] * count)
+
+
+def unwrap_setup(mesh_dropping=False):
+    split = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    part = SimpleNamespace(name="hammer", data=FakeMesh(split, [(0, 1, 2), (3, 4, 5)]))
+    part.data.uv_layers.append(FakeUvLayer("bake", 6))
+    part.data.uv_layers.active = part.data.uv_layers[0]
+    made, removed, selected = [], [], []
+
+    def new_mesh(name):
+        mesh = FakeMesh(drop_last_face=mesh_dropping)
+        mesh.uv_layers.new = lambda name: mesh.uv_layers.append(FakeUvLayer(name, len(mesh.loops))) or mesh.uv_layers[-1]
+        made.append(mesh)
+        return mesh
+
+    data = SimpleNamespace(
+        meshes=SimpleNamespace(new=new_mesh, remove=removed.append),
+        objects=SimpleNamespace(new=lambda name, mesh: SimpleNamespace(name=name, data=mesh), remove=removed.append))
+
+    def smart_project(**_):
+        # The unwrap fills the selected object's active layer: corner n at (n / 10, 0.5)
+        layer = selected[-1].data.uv_layers.active
+        layer.data.foreach_set("uv", [c for n in range(len(layer.data)) for c in (n / 10, 0.5)])
+
+    noop = lambda **_: None
+    ops = SimpleNamespace(object=SimpleNamespace(mode_set=noop), mesh=SimpleNamespace(select_all=noop),
+                          uv=SimpleNamespace(smart_project=smart_project, pack_islands=noop))
+    welded = rig.unwrap_part(part, "bake", data, lambda obj: None, selected.append, ops)
+    return part, made, removed, selected, welded
+
+
+def test_a_split_part_is_unwrapped_through_a_welded_copy_and_left_selected():
+    part, made, removed, selected, welded = unwrap_setup()
+
+    assert welded is True
+    assert len(made[0].vertices) == 4, "the two split triangles share their edge in the copy"
+    assert part.data.uv_layers.get("bake").data.flat == pytest.approx([c for n in range(6) for c in (n / 10, 0.5)])
+    assert len(removed) == 2, "the copy and its mesh are gone"
+    assert selected[-1] is part
+
+
+def test_a_copy_that_lost_a_face_leaves_the_part_to_be_unwrapped_as_it_is():
+    part, _, removed, selected, welded = unwrap_setup(mesh_dropping=True)
+
+    assert welded is False
+    assert len(removed) == 2
+    assert selected[-1] is part
+    assert part.data.uv_layers.get("bake").data.flat == pytest.approx([c for n in range(6) for c in (n / 10, 0.5)])
+
+
+def test_a_failed_unwrap_still_leaves_edit_mode():
+    # Removing the welded copy while Blender still edits it is a known way to crash Blender
+    calls = []
+
+    def fail(**_):
+        raise RuntimeError("pack failed")
+
+    ops = SimpleNamespace(object=SimpleNamespace(mode_set=lambda **k: calls.append(k["mode"])),
+                          mesh=SimpleNamespace(select_all=lambda **_: None),
+                          uv=SimpleNamespace(smart_project=lambda **_: None, pack_islands=fail))
+
+    with pytest.raises(RuntimeError):
+        rig.smart_unwrap(ops)
+
+    assert calls == ["EDIT", "OBJECT"]
