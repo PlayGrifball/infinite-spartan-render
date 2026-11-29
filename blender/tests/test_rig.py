@@ -696,3 +696,50 @@ def test_a_blade_whose_textures_are_all_missing_gets_no_extension_and_keeps_the_
     blades = {"-516629453": {"textures": {"Palette": 7}, "energy_sword": {"emissive_strength": 30.0}}}
 
     assert rig.add_energy_sword(data, blades, lambda _: None) == data
+
+
+class FakeLinks(list):
+    def remove(self, link):
+        super().remove(link)
+
+    def new(self, a, b):
+        self.append(SimpleNamespace(from_socket=a, to_socket=b))
+
+
+def principled(metallic, linked_from=None):
+    socket = SimpleNamespace(default_value=metallic, is_linked=linked_from is not None)
+    return SimpleNamespace(type="BSDF_PRINCIPLED", inputs={"Metallic": socket}), socket
+
+
+def test_metal_is_off_while_the_colour_bakes_then_back_as_it_was():
+    # A metal's diffuse colour is black: the colour pass must see its base colour. Ekur's Principled nodes sit inside
+    # node groups, some with a texture driving Metallic.
+    plain, plain_socket = principled(1.0)
+    driven, driven_socket = principled(0.0, linked_from="mask")
+    links = FakeLinks()
+    links.new("mask", driven_socket)
+    group_tree = SimpleNamespace(nodes=[driven], links=links)
+    group = SimpleNamespace(type="GROUP", node_tree=group_tree, inputs={})
+    top = SimpleNamespace(nodes=[plain, group], links=FakeLinks())
+
+    restore = rig.metal_off([top])
+
+    assert plain_socket.default_value == 0.0
+    assert driven_socket.default_value == 0.0 and not [l for l in links if l.to_socket is driven_socket]
+
+    restore()
+
+    assert plain_socket.default_value == 1.0
+    assert [l.from_socket for l in links if l.to_socket is driven_socket] == ["mask"]
+
+
+def test_metal_off_visits_a_shared_node_group_once():
+    node, socket = principled(1.0)
+    shared = SimpleNamespace(nodes=[node], links=FakeLinks())
+    a = SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", node_tree=shared, inputs={})], links=FakeLinks())
+    b = SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", node_tree=shared, inputs={})], links=FakeLinks())
+
+    restore = rig.metal_off([a, b])
+    restore()
+
+    assert socket.default_value == 1.0, "restored to its own value, not the zero a second visit would have saved"
