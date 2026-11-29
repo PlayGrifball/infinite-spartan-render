@@ -730,12 +730,13 @@ def test_metal_is_off_while_the_colour_bakes_then_back_as_it_was():
 
     restore = rig.metal_off([top])
 
-    assert plain_socket.default_value == 0.0
-    assert driven_socket.default_value == 0.0 and not [l for l in links if l.to_socket is driven_socket]
+    assert plain_socket.default_value == pytest.approx(0.0)
+    assert driven_socket.default_value == pytest.approx(0.0)
+    assert not [l for l in links if l.to_socket is driven_socket]
 
     restore()
 
-    assert plain_socket.default_value == 1.0
+    assert plain_socket.default_value == pytest.approx(1.0)
     assert [l.from_socket for l in links if l.to_socket is driven_socket] == ["mask"]
 
 
@@ -748,7 +749,7 @@ def test_metal_off_visits_a_shared_node_group_once():
     restore = rig.metal_off([a, b])
     restore()
 
-    assert socket.default_value == 1.0, "restored to its own value, not the zero a second visit would have saved"
+    assert socket.default_value == pytest.approx(1.0), "restored to its own value, not the zero a second visit would have saved"
 
 
 def emissive_principled(metallic, emission=(0.0, 0.0, 0.0, 1.0), strength=0.0):
@@ -772,12 +773,14 @@ def test_the_metallic_pass_bakes_metallic_through_emission_then_puts_the_glow_ba
 
     restore = rig.metallic_as_emission([top])
 
-    assert plain_in["Emission Color"].default_value == (1.0, 1.0, 1.0, 1.0) and plain_in["Emission Strength"].default_value == 1.0
+    assert plain_in["Emission Color"].default_value == pytest.approx((1.0, 1.0, 1.0, 1.0))
+    assert plain_in["Emission Strength"].default_value == pytest.approx(1.0)
     assert [l.from_socket for l in links if l.to_socket is driven_in["Emission Color"]] == ["metal mask"]
 
     restore()
 
-    assert plain_in["Emission Color"].default_value == (0.2, 0.4, 1.0, 1.0) and plain_in["Emission Strength"].default_value == 5.0
+    assert plain_in["Emission Color"].default_value == pytest.approx((0.2, 0.4, 1.0, 1.0))
+    assert plain_in["Emission Strength"].default_value == pytest.approx(5.0)
     assert [l.from_socket for l in links if l.to_socket is driven_in["Emission Color"]] == ["glow mask"]
     assert [l.from_socket for l in links if l.to_socket is driven_in["Metallic"]] == ["metal mask"]
 
