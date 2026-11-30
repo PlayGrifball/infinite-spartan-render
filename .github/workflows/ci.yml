@@ -38,6 +38,20 @@ jobs:
       ISR_ARTIFACTS: ${{ github.workspace }}/renders
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The runner image is built from main, with main's Ekur: install the add-on at the commit this one pins, into a
+      # writable copy of Blender's user folder, so a change of EKUR_COMMIT is tested before it ships
+      - name: Ekur add-on at the pinned commit
+        run: |
+          commit="$(sed -n 's/^ARG EKUR_COMMIT=//p' Dockerfile)"
+          git clone --quiet https://github.com/PlayGrifball/ekur "$RUNNER_TEMP/ekur"
+          git -C "$RUNNER_TEMP/ekur" checkout --quiet "$commit"
+          git -C "$RUNNER_TEMP/ekur" submodule update --init --recursive --quiet
+          cp -r "$BLENDER_USER_RESOURCES" "$RUNNER_TEMP/blender-user"
+          export BLENDER_USER_RESOURCES="$RUNNER_TEMP/blender-user"
+          (cd "$RUNNER_TEMP/ekur/addon" && HOME="$RUNNER_TEMP/h" /opt/blender/blender --command extension build --output-dir "$RUNNER_TEMP")
+          HOME="$RUNNER_TEMP/h" /opt/blender/blender --command extension install-file -r user_default "$RUNNER_TEMP"/ekur-*.zip
+          echo "BLENDER_USER_RESOURCES=$BLENDER_USER_RESOURCES" >> "$GITHUB_ENV"
+          echo "Ekur add-on at $commit"
       - run: dotnet test InfiniteSpartanRender.slnx -c Release --filter "TestCategory=Integration"
       # Blender writes a backtrace to /tmp when it crashes; keep them to read
       - if: failure()
@@ -53,6 +67,13 @@ jobs:
         if: ${{ !cancelled() && hashFiles('renders/mark-vii.png') != '' }}
         with:
           path: renders/mark-vii.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/energy-sword.png') != '' }}
+        with:
+          path: renders/energy-sword.png
           archive: false
           retention-days: 30
           overwrite: true
@@ -127,6 +148,7 @@ jobs:
           while IFS=$'\t' read -r name id; do
             case "$name" in
               mark-vii.png) label='Mark VII (PNG)' ;;
+              energy-sword.png) label='Mark VII with an energy sword (PNG)' ;;
               yoroi.glb) label='Yoroi (GLB, download)' ;;
               mark-vii-stance.glb) label='Mark VII in a stance (GLB, download)' ;;
               mark-vii-head.png) label='Mark VII headshot in a stance (PNG)' ;;

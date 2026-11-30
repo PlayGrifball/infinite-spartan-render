@@ -1049,3 +1049,18 @@ def test_a_failed_unwrap_still_leaves_edit_mode():
         rig.smart_unwrap(ops)
 
     assert calls == ["EDIT", "OBJECT"]
+
+
+def test_an_energy_sword_palette_read_as_data_is_a_material_problem():
+    # Read as Non-Color, the palette's sRGB values come out lighter and greyer than in game: fail loudly, not pale
+    def image(space):
+        return SimpleNamespace(colorspace_settings=SimpleNamespace(name=space))
+
+    images = {"-1961547419": image("Non-Color"), "-151766846": image("sRGB")}
+    blades = {"-516629453": {"textures": {"Palette": -1961547419}}, "-689489181": {"textures": {"Palette": -151766846}},
+              "-281267878": {"textures": {}}, "-1": {"textures": {"Palette": 404}}}
+
+    problems = rig.blade_palette_problems(blades, images.get)
+
+    assert problems == ["energy sword palette 404 (material -1) was not loaded: the blade material was not built",
+                        "energy sword palette -1961547419 (material -516629453) is read as Non-Color, not sRGB"]

@@ -344,6 +344,7 @@ if missing_poses:
 for name in dict.fromkeys(([weapon] if weapon else []) + [w for _, _, w in pose_list if w]):
     held[name] = import_weapon(name, weapon_coating if name == weapon else weapon_coatings.get(name, ""))
 weapon_of = {x: (name, e["coating"]) for name, e in held.items() for x in e["objs"]}
+problems += rig.blade_palette_problems(blades, bpy.data.images.get)
 print("MATS", len(done), "missing", sorted(missing))
 phase("materials")
 if problems:
