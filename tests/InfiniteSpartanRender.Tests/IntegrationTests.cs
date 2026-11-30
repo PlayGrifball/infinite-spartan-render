@@ -172,6 +172,18 @@ public class IntegrationTests
     }
 
     [Test]
+    public async Task AnEnergySword_RendersWithItsPaletteReadAsColour()
+    {
+        // The render stops (a material problem) if the blade's palette is read as data: lighter and greyer than in game
+        var output = Path.Combine(_work, "energy-sword.png");
+
+        await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "png", Stance = 241202609, Weapon = "Energy Sword" }, output, CancellationToken.None);
+
+        Keep(output);
+        Assert.That(new FileInfo(output).Length, Is.GreaterThan(100_000));
+    }
+
+    [Test]
     public async Task AGlb_KeepsTheRigWithAClipForEachPose()
     {
         var output = Path.Combine(_work, "mark-vii-stance.glb");

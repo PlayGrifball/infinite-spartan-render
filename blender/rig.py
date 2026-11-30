@@ -719,3 +719,14 @@ def unwrap_part(obj, layer, data, link, select, ops):
         print("UNWRAP unwelded", obj.name, flush=True)
         smart_unwrap(ops)
     return welded
+
+
+def blade_palette_problems(blades, image_named):
+    # The energy sword palettes not read as colour: {material: Ekur JSON}, image_named(name) -> image or None
+    problems = []
+    for material, info in sorted(blades.items()):
+        palette = info["textures"].get("Palette")
+        image = image_named(str(palette)) if palette is not None else None
+        if image is not None and image.colorspace_settings.name != "sRGB":
+            problems.append(f"energy sword palette {palette} (material {material}) is read as {image.colorspace_settings.name}, not sRGB")
+    return problems
