@@ -1062,4 +1062,5 @@ def test_an_energy_sword_palette_read_as_data_is_a_material_problem():
 
     problems = rig.blade_palette_problems(blades, images.get)
 
-    assert problems == ["energy sword palette -1961547419 (material -516629453) is read as Non-Color, not sRGB"]
+    assert problems == ["energy sword palette 404 (material -1) was not loaded: the blade material was not built",
+                        "energy sword palette -1961547419 (material -516629453) is read as Non-Color, not sRGB"]

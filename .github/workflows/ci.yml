@@ -38,6 +38,20 @@ jobs:
       ISR_ARTIFACTS: ${{ github.workspace }}/renders
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The runner image is built from main, with main's Ekur: install the add-on at the commit this one pins, into a
+      # writable copy of Blender's user folder, so a change of EKUR_COMMIT is tested before it ships
+      - name: Ekur add-on at the pinned commit
+        run: |
+          commit="$(sed -n 's/^ARG EKUR_COMMIT=//p' Dockerfile)"
+          git clone --quiet https://github.com/PlayGrifball/ekur "$RUNNER_TEMP/ekur"
+          git -C "$RUNNER_TEMP/ekur" checkout --quiet "$commit"
+          git -C "$RUNNER_TEMP/ekur" submodule update --init --recursive --quiet
+          cp -r "$BLENDER_USER_RESOURCES" "$RUNNER_TEMP/blender-user"
+          export BLENDER_USER_RESOURCES="$RUNNER_TEMP/blender-user"
+          (cd "$RUNNER_TEMP/ekur/addon" && HOME="$RUNNER_TEMP/h" /opt/blender/blender --command extension build --output-dir "$RUNNER_TEMP")
+          HOME="$RUNNER_TEMP/h" /opt/blender/blender --command extension install-file -r user_default "$RUNNER_TEMP"/ekur-*.zip
+          echo "BLENDER_USER_RESOURCES=$BLENDER_USER_RESOURCES" >> "$GITHUB_ENV"
+          echo "Ekur add-on at $commit"
       - run: dotnet test InfiniteSpartanRender.slnx -c Release --filter "TestCategory=Integration"
       # Blender writes a backtrace to /tmp when it crashes; keep them to read
       - if: failure()
