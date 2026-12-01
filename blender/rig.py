@@ -51,6 +51,14 @@ def show_armature_modifiers(objects):
             if modifier.type == "ARMATURE":
                 modifier.show_viewport = True
 
+def remove_all_but(objects, kept, remove):
+    # The exporter evaluates the whole scene for every frame of every clip, and an imported core brings thousands of
+    # marker empties: with them gone an animated model exports in a third of the time.
+    keep = {id(x) for x in kept}
+    for x in list(objects):
+        if id(x) not in keep:
+            remove(x)
+
 def export_glb(gltf_export, path, objects, armature):
     for obj in objects:
         obj.select_set(True)
@@ -65,6 +73,8 @@ def export_glb(gltf_export, path, objects, armature):
         export_animation_mode="NLA_TRACKS",
         # Keys start at frame 1: without this a looping clip holds its first pose a frame longer
         export_anim_slide_to_zero=True,
+        # While a clip's bones are sampled the meshes are hidden, so they are not deformed on every frame
+        export_optimize_disable_viewport=True,
         # A weapon's visibility clip is one constant key; the exporter drops constant object channels unless told to keep them.
         export_optimize_animation_keep_anim_object=True,
         export_image_format="JPEG",

@@ -594,6 +594,7 @@ if output == "glb":
     phase("mesh")
     bake_to_plain_materials(rig.texture_size(full))
     rig.mute_clips(weapon_of, False)
+    rig.remove_all_but(bpy.data.objects, [*keep, armature], bpy.data.objects.remove)
     rig.export_glb(bpy.ops.export_scene.gltf, out, keep, armature)
     if blades:
         # NOSONAR below: out is the render job's own output path, given by the service, which the exporter just wrote
