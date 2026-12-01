@@ -46,7 +46,8 @@ def test_each_pose_becomes_a_named_track_and_the_rig_is_left_at_rest():
     assert all(b.location == (0, 0, 0) and b.rotation_quaternion == (1, 0, 0, 0) and b.scale == (1, 1, 1) for b in bones)
 
 
-def test_read_clip_keeps_only_the_first_frame(tmp_path):
+@pytest.mark.parametrize("still, frames", [(False, ["a", "b", "c"]), (True, ["a"])])
+def test_read_clip_keeps_every_frame_for_a_model_and_the_first_for_a_picture(tmp_path, still, frames):
     path = tmp_path / "pose.ekuranim"
     path.write_bytes(b"data")
     seen = {}
@@ -60,9 +61,17 @@ def test_read_clip_keeps_only_the_first_frame(tmp_path):
     anim_data = SimpleNamespace(AnimationData=Clip)
     anim_import = SimpleNamespace(import_animation=lambda armature, clip, name: imported.append((armature, clip.frames, clip.total_frames, name)) or "action")
 
-    assert rig.read_clip(anim_data, anim_import, "arm", str(path), "stance") == "action"
+    assert rig.read_clip(anim_data, anim_import, "arm", str(path), "stance", still=still) == "action"
     assert seen["bytes"] == b"data"
-    assert imported == [("arm", ["a"], 1, "stance")]
+    assert imported == [("arm", frames, len(frames), "stance")]
+
+
+def test_the_clips_play_at_the_games_frame_rate():
+    scene = SimpleNamespace(render=SimpleNamespace(fps=24, fps_base=1.001))
+
+    rig.set_frame_rate(scene)
+
+    assert scene.render.fps / scene.render.fps_base == 30
 
 
 def test_only_armature_modifiers_are_shown():

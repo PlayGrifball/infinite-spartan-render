@@ -11,11 +11,19 @@ from pathlib import Path
 def find_stance(data, stance_id):
     return next(iter(sorted((Path(data) / "stances").glob(f"anim_{stance_id}_*.ekuranim"))), None)
 
-def read_clip(anim_data, anim_import, armature, path, name):
+# The frames a second the game's animations are played at; Blender's own default is 24.
+FRAME_RATE = 30
+
+def set_frame_rate(scene):
+    scene.render.fps, scene.render.fps_base = FRAME_RATE, 1
+
+def read_clip(anim_data, anim_import, armature, path, name, still=False):
+    # still: only the first frame, all a picture needs (every frame is keyed on every bone, which takes a while)
     clip = anim_data.AnimationData()
     with open(path, "rb") as fh:
         clip.read(fh)
-    clip.frames, clip.total_frames = clip.frames[:1], 1
+    if still:
+        clip.frames, clip.total_frames = clip.frames[:1], 1
     return anim_import.import_animation(armature, clip, name)
 
 def add_pose_clips(armature, clips, load, posed=None):
