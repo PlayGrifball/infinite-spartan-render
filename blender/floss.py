@@ -26,7 +26,7 @@ YAW = 8.0  # degrees the pelvis turns with the hips
 EASE = 0.6  # below 1 the arms snap through the middle of a swing and settle at the ends
 SWITCH = 0.5  # the share of a swing an arm takes to change from in front to behind, centred on the end
 PAULDRON_HELD = 0.6  # how much of an arm's swing the shoulder armour stays out of
-STANCE = 0.03  # metres the feet are set further apart than the neutral stance has them
+STANCE = 0.03  # metres the feet are set further apart than the rig's rest pose has them (the legs are not taken from the neutral stance)
 # The bones the neutral stance's pose is kept for, so the shoulder armour and the helper bones sit as the game puts them
 UPPER = ("clav", "scap", "shoulder", "upperarm", "forearm", "elbow", "hand", "index", "middle", "ring", "pinky", "thumb", "grip")
 FINGERS = ("index", "middle", "ring", "pinky", "thumb")
@@ -131,8 +131,11 @@ def make_fists(skeleton, s, upper):
 
 
 def curl_joint(skeleton, bone, after, before, palm, degrees):
+    neighbour = after if skeleton.has(after) else before
+    if not skeleton.has(neighbour):
+        return
     here = head(skeleton, bone)
-    along = sub(head(skeleton, after), here) if skeleton.has(after) else sub(here, head(skeleton, before))
+    along = sub(head(skeleton, after), here) if neighbour == after else sub(here, head(skeleton, before))
     axis = cross(along, palm)
     if length(axis) > 1e-6:
         skeleton.turn(bone, q_axis_angle(axis, math.radians(degrees)))
@@ -196,7 +199,8 @@ class MathutilsPose:
 
 
 class BlenderSkeleton:
-    """The pose bones of an armature, to key a clip: a bone moves with everything on it. pose says where a bone is."""
+    """The pose bones of an armature, to key a clip: a bone moves with everything on it. pose says where a bone is. A bone
+    is placed at unit scale: the game's bones are all at scale 1 in the neutral stance."""
 
     def __init__(self, bpy, armature, base, action, pose):
         self.bpy, self.armature, self.base, self.action, self.pose = bpy, armature, base, action, pose

@@ -299,6 +299,26 @@ public class ApiTests
         }
     }
 
+    [TestCase("rig.py")]
+    [TestCase("floss.py")]
+    [TestCase("vecmath.py")]
+    public async Task AChangedScriptBesideTheRenderScript_ChangesTheId_SoOldFilesAreNotServed(string file)
+    {
+        // The floss and the maths under it decide what every GLB holds, as the rig helpers do
+        var folder = Scratch();
+        await File.WriteAllTextAsync(Path.Combine(folder, "spartan.py"), "print(1)");
+        await File.WriteAllTextAsync(Path.Combine(folder, file), "a = 1");
+        _settings["Render:ScriptPath"] = Path.Combine(folder, "spartan.py");
+        Start();
+        var before = (await (await _client.PostAsJsonAsync("/spartans", Body())).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+
+        await File.WriteAllTextAsync(Path.Combine(folder, file), "a = 2");
+        Start();
+        var after = (await (await _client.PostAsJsonAsync("/spartans", Body())).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+
+        Assert.That(after, Is.Not.EqualTo(before));
+    }
+
     [Test]
     public async Task AnotherEkur_ChangesTheId_SoOldFilesAreNotServed()
     {

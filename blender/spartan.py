@@ -344,6 +344,8 @@ pose_list = [p for p in rig.pose_clips(json.loads(POSES.read_text()), json.loads
 missing_poses = sorted(extra_poses - {stance for _, stance, _ in pose_list})
 if missing_poses:
     sys.exit(f"Extra poses not in the pose list: {missing_poses}")
+if any(title == FLOSS for title, _, _ in pose_list):
+    sys.exit(f"A pose cannot be titled {FLOSS}: the model's own clip has that name")
 for name in dict.fromkeys(([weapon] if weapon else []) + [w for _, _, w in pose_list if w]):
     held[name] = import_weapon(name, weapon_coating if name == weapon else weapon_coatings.get(name, ""))
 weapon_of = {x: (name, e["coating"]) for name, e in held.items() for x in e["objs"]}
@@ -370,8 +372,8 @@ neutral_pose = {}
 
 
 def load_clip(path, name):
-    if name == FLOSS:
-        # Ours, not the game's: keyed from the neutral stance's arms and hands
+    if path is None:
+        # Ours, not the game's (the floss): keyed from the neutral stance's arms and hands
         return floss.make(armature, neutral_pose, FLOSS)
     action = rig.read_clip(anim_data, anim_import, armature, path, name, still=output != "glb")
     if name == "neutral":

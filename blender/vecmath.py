@@ -30,7 +30,7 @@ def length(a):
 
 def unit(a):
     n = length(a)
-    return scale(a, 1.0 / n)
+    return scale(a, 1.0 / n) if n > 0 else (0.0, 0.0, 0.0)
 
 
 def q_mul(a, b):

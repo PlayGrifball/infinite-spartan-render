@@ -91,7 +91,7 @@ def test_the_feet_stay_where_they_were_put_and_flat(keyed):
         for frame in range(floss.FRAMES + 1):
             q, position = at(keyed, frame, f"b_{s}_foot")
             assert position == pytest.approx(wanted, abs=1e-6), f"foot {s} in frame {frame}"
-            assert q_angle(q) == pytest.approx(0, abs=1e-6), "flat, as in the neutral pose"
+            assert q_angle(q) == pytest.approx(0, abs=1e-6), "flat, as the rig's rest pose has them"
 
 
 def test_the_legs_keep_their_lengths(keyed):
@@ -158,8 +158,18 @@ def test_a_bone_the_skeleton_lacks_is_left_alone():
 
 def test_the_end_of_the_leg_is_taken_as_far_as_it_reaches_when_the_ankle_is_out_of_reach():
     knee = floss.knee_for((0.0, 0.0, 1.0), (0.0, 0.0, -1.0), 0.5, 0.5)
-    assert knee[2] == pytest.approx(0.0 + 0.0, abs=0.6), "the leg is straightened towards it"
+    assert knee[2] == pytest.approx(0.5, abs=0.01), "the leg is straightened towards it, the knee half way"
     assert knee[0] >= 0, "and the knee still bends forward"
+
+
+def test_a_finger_joint_with_no_neighbours_is_left_alone():
+    skeleton = FakeSkeleton()
+    for name in ("b_l_index2", "b_l_index3"):
+        del skeleton.pose[name], skeleton.parent[name]
+
+    floss.curl_joint(skeleton, "b_l_index1", "b_l_index2", "b_l_index0", (0.0, -1.0, 0.0), 45)
+
+    assert skeleton.world("b_l_index1") == FakeSkeleton().world("b_l_index1")
 
 
 # The Blender end: pose bones through a pose that says where they are, and make()

@@ -34,7 +34,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     {
         var script = options.Value.ScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return File.Exists(script) ? FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "ekur.version")) : "";
+        return File.Exists(script) ? FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version")) : "";
     });
 
     public Catalog Catalog() => catalog.Get(_renderer.Value);

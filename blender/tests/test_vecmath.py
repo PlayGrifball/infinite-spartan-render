@@ -19,6 +19,11 @@ def test_plain_vector_maths():
     assert close(v.unit((0, 0, 5)), (0, 0, 1))
 
 
+def test_a_vector_of_no_length_has_no_direction_and_no_turn():
+    assert v.unit((0, 0, 0)) == (0, 0, 0)
+    assert v.q_between((0, 0, 0), (1, 0, 0)) == v.IDENTITY
+
+
 def test_a_turn_about_z_takes_x_to_y():
     q = v.q_axis_angle((0, 0, 1), math.pi / 2)
     assert close(v.q_rotate(q, (1, 0, 0)), (0, 1, 0))
