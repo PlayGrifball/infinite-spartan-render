@@ -4,8 +4,13 @@ It works from joint positions in the world, so the bones' own axes do not matter
 +Y. Four swings make a loop of 40 frames (30 a second), the hips going the other way to the arms. An arm can only change
 from in front of the body to behind it on its own side (anywhere else it would pass through the body), so the arms
 change over in turn: (right, left) = (front, back), (back, back), (back, front), (front, front).
+
+The motion is written against a skeleton that can say where a bone is and turn it (Skeleton in this module's
+BlenderSkeleton, and a stand-in in the tests); make() is the Blender end of it.
 """
 import math
+
+from vecmath import add, cross, length, q_axis_angle, q_between, q_conj, q_mul, q_part, q_rotate, scale, sub, unit
 
 SWING = 10  # frames a swing
 FRAMES = SWING * 4
@@ -21,8 +26,12 @@ YAW = 8.0  # degrees the pelvis turns with the hips
 EASE = 0.6  # below 1 the arms snap through the middle of a swing and settle at the ends
 SWITCH = 0.5  # the share of a swing an arm takes to change from in front to behind, centred on the end
 PAULDRON_HELD = 0.6  # how much of an arm's swing the shoulder armour stays out of
+STANCE = 0.03  # metres the feet are set further apart than the neutral stance has them
 # The bones the neutral stance's pose is kept for, so the shoulder armour and the helper bones sit as the game puts them
 UPPER = ("clav", "scap", "shoulder", "upperarm", "forearm", "elbow", "hand", "index", "middle", "ring", "pinky", "thumb", "grip")
+FINGERS = ("index", "middle", "ring", "pinky", "thumb")
+CURL = {"thumb": (20, 30, 25), "other": (45, 65, 45)}  # degrees, per joint
+UP = (0.0, 0.0, 1.0)
 
 
 def across_at(frame):
@@ -43,12 +52,204 @@ def depths_at(frame):
     return tuple(PLANES[k % 4][i] * (1 - u) + PLANES[(k + 1) % 4][i] * u for i in range(2))
 
 
+def is_upper(name):
+    return any(part in name for part in UPPER)
+
+
+def head(skeleton, bone):
+    return skeleton.world(bone)[1]
+
+
+def aim(skeleton, bone, child, direction):
+    """Turns a bone about its own head so that it points at the child's head along the direction; the turn."""
+    rotation = q_between(sub(head(skeleton, child), head(skeleton, bone)), direction)
+    skeleton.turn(bone, rotation)
+    return rotation
+
+
+def move_hips(skeleton, body):
+    """The hips to the other side from the arms and down, the chest leaning the arms' way."""
+    skeleton.shift("b_pelvis", (0.0, -HIPS * body, -DIP - BOUNCE * abs(body)))
+    skeleton.turn("b_pelvis", q_between(UP, (0.0, -0.10 * body, 1.0)))
+    skeleton.turn("b_pelvis", q_axis_angle(UP, math.radians(YAW) * body))
+    skeleton.turn("b_spine1", q_between(UP, (0.0, 0.13 * body, 1.0)))
+
+
+def plant_feet(skeleton):
+    """Where each ankle stays, and how each foot lies."""
+    ankles = {}
+    for s, side in (("l", 1), ("r", -1)):
+        ankle = head(skeleton, f"b_{s}_foot")
+        ankles[s] = (add(ankle, (0.0, side * STANCE, 0.0)), skeleton.world(f"b_{s}_foot")[0])
+    return ankles
+
+
+def knee_for(hip, ankle, upper_leg, lower_leg):
+    """Where the knee goes for two bones from the hip to the ankle, bending forward (+X)."""
+    line = sub(ankle, hip)
+    d = min(length(line), (upper_leg + lower_leg) * 0.999)
+    line = unit(line)
+    along = (upper_leg * upper_leg - lower_leg * lower_leg + d * d) / (2 * d)
+    forward = sub((1.0, 0.0, 0.0), scale(line, line[0]))
+    out = math.sqrt(max(upper_leg * upper_leg - along * along, 0.0))
+    return add(add(hip, scale(line, along)), scale(unit(forward), out))
+
+
+def reach_leg(skeleton, s, ankle, foot_rotation):
+    thigh, calf, foot = f"b_{s}_thigh", f"b_{s}_calf", f"b_{s}_foot"
+    hip = head(skeleton, thigh)
+    upper_leg = length(sub(head(skeleton, calf), hip))
+    lower_leg = length(sub(head(skeleton, foot), head(skeleton, calf)))
+    knee = knee_for(hip, ankle, upper_leg, lower_leg)
+    aim(skeleton, thigh, calf, sub(knee, hip))
+    aim(skeleton, calf, foot, sub(ankle, head(skeleton, calf)))
+    skeleton.turn(foot, q_mul(foot_rotation, q_conj(skeleton.world(foot)[0])))
+
+
+def arm_direction(s, across, depth):
+    """Which way a straight arm points from the shoulder."""
+    forward = depth * (DEPTH_FRONT if depth > 0 else DEPTH_BACK)
+    outward = 1 if s == "l" else -1
+    # The arm on its own side reaches a little further out than the one that has to cross the body
+    own = (1 + across * outward) / 2  # 1 at its own side, 0 across the body
+    reach = ACROSS + (OUT - ACROSS) * own
+    # Kept just clear of its own hip when it hangs
+    return unit((forward, reach * across + 0.16 * outward * (1 - abs(across)), -1.0))
+
+
+def make_fists(skeleton, s, upper):
+    """Curls every finger joint of a hand towards its palm."""
+    outward = 1 if s == "l" else -1
+    swing = q_mul(skeleton.world(upper)[0], q_conj(skeleton.rest_rotation(upper)))
+    palm = q_rotate(swing, (0.0, -outward, 0.0))
+    for finger in FINGERS:
+        degrees = CURL["thumb" if finger == "thumb" else "other"]
+        for joint in (1, 2, 3):
+            bone = f"b_{s}_{finger}{joint}"
+            if skeleton.has(bone):
+                curl_joint(skeleton, bone, f"b_{s}_{finger}{joint + 1}", f"b_{s}_{finger}{joint - 1}", palm, degrees[joint - 1] * (0.35 if finger == "thumb" else 1))
+
+
+def curl_joint(skeleton, bone, after, before, palm, degrees):
+    here = head(skeleton, bone)
+    along = sub(head(skeleton, after), here) if skeleton.has(after) else sub(here, head(skeleton, before))
+    axis = cross(along, palm)
+    if length(axis) > 1e-6:
+        skeleton.turn(bone, q_axis_angle(axis, math.radians(degrees)))
+
+
+def swing_arm(skeleton, s, across, depth):
+    """One straight arm, shoulder to fist; the shoulder armour follows part of the swing."""
+    upper, fore, hand = f"b_{s}_upperarm", f"b_{s}_forearm", f"b_{s}_hand"
+    direction = arm_direction(s, across, depth)
+    swung = aim(skeleton, upper, fore, direction)
+    if skeleton.has(f"{upper}_fixup"):
+        skeleton.turn(f"{upper}_fixup", q_part(q_conj(swung), PAULDRON_HELD))
+    aim(skeleton, fore, hand, direction)
+    make_fists(skeleton, s, upper)
+
+
+def pose_frame(skeleton, frame, ankles):
+    across, body, depth = across_at(frame), across_at(frame + LEAD), depths_at(frame)
+    move_hips(skeleton, body)
+    for s in "lr":
+        reach_leg(skeleton, s, *ankles[s])
+    for i, s in enumerate("rl"):
+        swing_arm(skeleton, s, across, depth[i])
+
+
+def key_floss(skeleton):
+    """Poses and keys every frame of the loop, the last being the first."""
+    skeleton.reset(is_upper)
+    ankles = plant_feet(skeleton)
+    for frame in range(FRAMES + 1):
+        skeleton.reset(is_upper)
+        pose_frame(skeleton, frame, ankles)
+        skeleton.key(frame + 1)
+
+
+class MathutilsPose:
+    """A pose bone's place in the world, in metres, through Blender's own matrices (the armature's scale is taken out
+    of the rotations)."""
+
+    def __init__(self, armature):
+        from mathutils import Matrix, Quaternion, Vector
+
+        self.Matrix, self.Quaternion, self.Vector = Matrix, Quaternion, Vector
+        self.world_matrix = armature.matrix_world
+        self.to_local = self.world_matrix.inverted()
+        self.size = self.world_matrix.median_scale
+
+    def world(self, bone):
+        m = self.world_matrix @ bone.matrix
+        return tuple(m.to_quaternion()), tuple(m.translation)
+
+    def rest_rotation(self, bone):
+        return tuple((self.world_matrix @ bone.bone.matrix_local).to_quaternion())
+
+    def place(self, bone, rotation, position):
+        m = self.Matrix.LocRotScale(self.Vector(position), self.Quaternion(rotation), (self.size,) * 3)
+        bone.matrix = self.to_local @ m
+
+    def identity(self):
+        return self.Matrix.Identity(4)
+
+
+class BlenderSkeleton:
+    """The pose bones of an armature, to key a clip: a bone moves with everything on it. pose says where a bone is."""
+
+    def __init__(self, bpy, armature, base, action, pose):
+        self.bpy, self.armature, self.base, self.action, self.pose = bpy, armature, base, action, pose
+        self.bones = {b.name.lower(): b for b in armature.pose.bones}
+        self.previous = {}
+
+    def update(self):
+        self.bpy.context.view_layer.update()
+
+    def has(self, name):
+        return name in self.bones
+
+    def world(self, name):
+        return self.pose.world(self.bones[name])
+
+    def rest_rotation(self, name):
+        return self.pose.rest_rotation(self.bones[name])
+
+    def place(self, name, rotation, position):
+        self.pose.place(self.bones[name], rotation, position)
+        self.update()
+
+    def turn(self, name, rotation):
+        current, position = self.world(name)
+        self.place(name, q_mul(rotation, current), position)
+
+    def shift(self, name, offset):
+        current, position = self.world(name)
+        self.place(name, current, add(position, offset))
+
+    def reset(self, keep):
+        for b in self.bones.values():
+            b.matrix_basis = self.base[b.name] if b.name in self.base and keep(b.name.lower()) else self.pose.identity()
+        self.update()
+
+    def key(self, frame):
+        self.armature.animation_data.action = self.action
+        for b in self.bones.values():
+            q = b.rotation_quaternion.copy()
+            if b.name in self.previous and q.dot(self.previous[b.name]) < 0:
+                q.negate()
+                b.rotation_quaternion = q
+            self.previous[b.name] = q
+            for path in ("location", "rotation_quaternion", "scale"):
+                b.keyframe_insert(path, frame=frame, group=b.name)
+        self.armature.animation_data.action = None
+
+
 def make(armature, base=None, name="Floss"):
     """The action, one key a frame over FRAMES + 1 frames (the last is the first, to loop). base is the neutral pose,
     {bone name: matrix_basis}. The bones and the armature's other clips are left as they were found."""
     import bpy
 
-    base = base or {}
     animation = armature.animation_data_create()
     # The other clips would pull the bones back to their poses as the scene updates
     muted = [(track, track.mute) for track in animation.nla_tracks]
@@ -61,130 +262,17 @@ def make(armature, base=None, name="Floss"):
     hidden = [(x, x.hide_viewport) for x in bpy.data.objects if x is not armature]
     for x, _ in hidden:
         x.hide_viewport = True
+    action = bpy.data.actions.new(name)
     try:
-        action = _key(bpy, armature, animation, base, name)
+        for b in armature.pose.bones:
+            b.rotation_mode = "QUATERNION"
+        skeleton = BlenderSkeleton(bpy, armature, base or {}, action, MathutilsPose(armature))
+        key_floss(skeleton)
+        skeleton.reset(lambda _: False)
     finally:
         for x, was in hidden:
             x.hide_viewport = was
         animation.action = kept_action
         for track, was in muted:
             track.mute = was
-    return action
-
-
-def _key(bpy, armature, animation, base, name):
-    from mathutils import Matrix, Quaternion, Vector
-
-    world = armature.matrix_world
-    to_local = world.inverted()
-    bones = armature.pose.bones
-    get = {b.name.lower(): b for b in bones}
-
-    def update():
-        bpy.context.view_layer.update()
-
-    def head(bone):
-        return world @ get[bone].head
-
-    def turn(bone, rotation, pivot=None):
-        # Turns a bone (and what hangs on it) about a point given in the world, by a world rotation
-        b = get[bone]
-        m = world @ b.matrix
-        p = m.translation if pivot is None else pivot
-        b.matrix = to_local @ (Matrix.Translation(p) @ rotation.to_matrix().to_4x4() @ Matrix.Translation(-p) @ m)
-        update()
-
-    def aim(bone, child, direction):
-        rotation = (head(child) - head(bone)).rotation_difference(direction)
-        turn(bone, rotation)
-        return rotation
-
-    for b in bones:
-        b.matrix_basis = Matrix.Identity(4)
-        b.rotation_mode = "QUATERNION"
-    update()
-    ankles = {s: head(f"b_{s}_foot") for s in "lr"}
-    feet = {s: (world @ get[f"b_{s}_foot"].matrix).to_quaternion() for s in "lr"}
-    for s, side in (("l", 1), ("r", -1)):
-        ankles[s].y += side * 0.03
-
-    action = bpy.data.actions.new(name)
-    previous = {}
-    for frame in range(FRAMES + 1):
-        for b in bones:
-            kept = b.name in base and any(part in b.name.lower() for part in UPPER)
-            b.matrix_basis = base[b.name] if kept else Matrix.Identity(4)
-        update()
-        across = across_at(frame)
-        body = across_at(frame + LEAD)
-        depth = depths_at(frame)
-
-        # Hips to the other side from the arms, the chest leaning back a little the arms' way
-        pelvis = get["b_pelvis"]
-        m = world @ pelvis.matrix
-        m.translation += Vector((0, -HIPS * body, -DIP - BOUNCE * abs(body)))
-        pelvis.matrix = to_local @ m
-        update()
-        turn("b_pelvis", Vector((0, 0, 1)).rotation_difference(Vector((0, -0.10 * body, 1))))
-        turn("b_pelvis", Quaternion((0, 0, 1), math.radians(YAW) * body))
-        turn("b_spine1", Vector((0, 0, 1)).rotation_difference(Vector((0, 0.13 * body, 1))))
-
-        # Legs: two bones from the hip to where the ankle stays, knees forward; the feet stay flat
-        for s in "lr":
-            thigh, calf, foot = f"b_{s}_thigh", f"b_{s}_calf", f"b_{s}_foot"
-            hip, target = head(thigh), ankles[s]
-            upper_leg, lower_leg = (head(calf) - hip).length, (head(foot) - head(calf)).length
-            line = target - hip
-            d = min(line.length, (upper_leg + lower_leg) * 0.999)
-            line.normalize()
-            along = (upper_leg * upper_leg - lower_leg * lower_leg + d * d) / (2 * d)
-            forward = Vector((1, 0, 0)) - line * line.x
-            knee = hip + line * along + forward.normalized() * math.sqrt(max(upper_leg * upper_leg - along * along, 0))
-            aim(thigh, calf, knee - hip)
-            aim(calf, foot, target - head(calf))
-            turn(foot, feet[s] @ (world @ get[foot].matrix).to_quaternion().inverted())
-
-        # Arms: straight, from the shoulder
-        for i, s in enumerate("rl"):
-            front = depth[i]
-            forward = front * (DEPTH_FRONT if front > 0 else DEPTH_BACK)
-            outward = 1 if s == "l" else -1
-            # The arm on its own side reaches a little further out than the one that has to cross the body
-            own = (1 + across * outward) / 2  # 1 at its own side, 0 across the body
-            reach = ACROSS + (OUT - ACROSS) * own
-            # Kept just clear of its own hip when it hangs
-            direction = Vector((forward, reach * across + 0.16 * outward * (1 - abs(across)), -1)).normalized()
-            upper, fore, hand = f"b_{s}_upperarm", f"b_{s}_forearm", f"b_{s}_hand"
-            swung = aim(upper, fore, direction)
-            # The pauldron (on the upper arm's fixup bone) takes only part of the swing, or it flips up off the shoulder
-            if f"{upper}_fixup" in get:
-                turn(f"{upper}_fixup", Quaternion().slerp(swung.inverted(), PAULDRON_HELD))
-            aim(fore, hand, direction)
-            # Fists
-            for finger in ("index", "middle", "ring", "pinky", "thumb"):
-                for joint in (1, 2, 3):
-                    bone = f"b_{s}_{finger}{joint}"
-                    if bone not in get:
-                        continue
-                    next_one = f"b_{s}_{finger}{joint + 1}"
-                    along = head(next_one) - head(bone) if next_one in get else head(bone) - head(f"b_{s}_{finger}{joint - 1}")
-                    palm = (world @ get[upper].matrix).to_quaternion() @ (world @ get[upper].bone.matrix_local).to_quaternion().inverted() @ Vector((0, -outward, 0))
-                    axis = along.cross(palm)
-                    if axis.length > 1e-6:
-                        angle = math.radians((20, 30, 25)[joint - 1] if finger == "thumb" else (45, 65, 45)[joint - 1])
-                        turn(bone, Matrix.Rotation(angle * (0.35 if finger == "thumb" else 1), 4, axis.normalized()).to_quaternion())
-
-        animation.action = action
-        for b in bones:
-            q = b.rotation_quaternion.copy()
-            if b.name in previous and q.dot(previous[b.name]) < 0:
-                q.negate()
-                b.rotation_quaternion = q
-            previous[b.name] = q
-            for path in ("location", "rotation_quaternion", "scale"):
-                b.keyframe_insert(path, frame=frame + 1, group=b.name)
-        animation.action = None
-
-    for b in bones:
-        b.matrix_basis = Matrix.Identity(4)
     return action
