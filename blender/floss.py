@@ -16,16 +16,17 @@ SWING = 10  # frames a swing
 FRAMES = SWING * 4
 # Per swing: the right arm, the left arm; 1 in front of the body, -1 behind it
 PLANES = [(1, -1), (-1, -1), (-1, 1), (1, 1)]
-ACROSS, OUT = 1.50, 0.82  # sideways reach at each end: of the arm crossing the body, and of the one on its own side
+ACROSS, OUT = 2.80, 1.00  # sideways reach at each end: of the arm crossing the body, and of the one on its own side
 DEPTH_FRONT, DEPTH_BACK = 0.95, 0.80
-HIPS = 0.20  # metres to the side
+HIPS = 0.16  # metres to the side
 DIP = 0.045  # metres the hips sit down, so the legs can reach out
 BOUNCE = 0.035  # metres lower again at the ends of a swing
 LEAD = 1.5  # frames the hips (and chest) go ahead of the arms
 YAW = 8.0  # degrees the pelvis turns with the hips
 EASE = 0.6  # below 1 the arms snap through the middle of a swing and settle at the ends
 SWITCH = 0.5  # the share of a swing an arm takes to change from in front to behind, centred on the end
-PAULDRON_HELD = 0.6  # how much of an arm's swing the shoulder armour stays out of
+LEAN = 0.26  # how far the chest leans the arms' way
+PAULDRON_HELD = 0.8  # how much of an arm's swing the shoulder armour stays out of
 STANCE = 0.03  # metres the feet are set further apart than the rig's rest pose has them (the legs are not taken from the neutral stance)
 # The bones the neutral stance's pose is kept for, so the shoulder armour and the helper bones sit as the game puts them
 UPPER = ("clav", "scap", "shoulder", "upperarm", "forearm", "elbow", "hand", "index", "middle", "ring", "pinky", "thumb", "grip")
@@ -72,7 +73,7 @@ def move_hips(skeleton, body):
     skeleton.shift("b_pelvis", (0.0, -HIPS * body, -DIP - BOUNCE * abs(body)))
     skeleton.turn("b_pelvis", q_between(UP, (0.0, -0.10 * body, 1.0)))
     skeleton.turn("b_pelvis", q_axis_angle(UP, math.radians(YAW) * body))
-    skeleton.turn("b_spine1", q_between(UP, (0.0, 0.13 * body, 1.0)))
+    skeleton.turn("b_spine1", q_between(UP, (0.0, LEAN * body, 1.0)))
 
 
 def plant_feet(skeleton):
