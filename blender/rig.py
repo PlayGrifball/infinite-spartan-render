@@ -11,11 +11,19 @@ from pathlib import Path
 def find_stance(data, stance_id):
     return next(iter(sorted((Path(data) / "stances").glob(f"anim_{stance_id}_*.ekuranim"))), None)
 
-def read_clip(anim_data, anim_import, armature, path, name):
+# The frames a second the game's animations are played at; Blender's own default is 24.
+FRAME_RATE = 30
+
+def set_frame_rate(scene):
+    scene.render.fps, scene.render.fps_base = FRAME_RATE, 1
+
+def read_clip(anim_data, anim_import, armature, path, name, still=False):
+    # still: only the first frame, all a picture needs (every frame is keyed on every bone, which takes a while)
     clip = anim_data.AnimationData()
     with open(path, "rb") as fh:
         clip.read(fh)
-    clip.frames, clip.total_frames = clip.frames[:1], 1
+    if still:
+        clip.frames, clip.total_frames = clip.frames[:1], 1
     return anim_import.import_animation(armature, clip, name)
 
 def add_pose_clips(armature, clips, load, posed=None):
@@ -43,6 +51,14 @@ def show_armature_modifiers(objects):
             if modifier.type == "ARMATURE":
                 modifier.show_viewport = True
 
+def remove_all_but(objects, kept, remove):
+    # The exporter evaluates the whole scene for every frame of every clip, and an imported core brings thousands of
+    # marker empties: with them gone an animated model exports in a third of the time.
+    keep = {id(x) for x in kept}
+    for x in list(objects):
+        if id(x) not in keep:
+            remove(x)
+
 def export_glb(gltf_export, path, objects, armature):
     for obj in objects:
         obj.select_set(True)
@@ -55,6 +71,10 @@ def export_glb(gltf_export, path, objects, armature):
         export_skins=True,
         export_animations=True,
         export_animation_mode="NLA_TRACKS",
+        # Keys start at frame 1: without this a looping clip holds its first pose a frame longer
+        export_anim_slide_to_zero=True,
+        # While a clip's bones are sampled the meshes are hidden, so they are not deformed on every frame
+        export_optimize_disable_viewport=True,
         # A weapon's visibility clip is one constant key; the exporter drops constant object channels unless told to keep them.
         export_optimize_animation_keep_anim_object=True,
         export_image_format="JPEG",

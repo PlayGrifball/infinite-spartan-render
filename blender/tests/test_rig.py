@@ -46,7 +46,8 @@ def test_each_pose_becomes_a_named_track_and_the_rig_is_left_at_rest():
     assert all(b.location == (0, 0, 0) and b.rotation_quaternion == (1, 0, 0, 0) and b.scale == (1, 1, 1) for b in bones)
 
 
-def test_read_clip_keeps_only_the_first_frame(tmp_path):
+@pytest.mark.parametrize("still, frames", [(False, ["a", "b", "c"]), (True, ["a"])])
+def test_read_clip_keeps_every_frame_for_a_model_and_the_first_for_a_picture(tmp_path, still, frames):
     path = tmp_path / "pose.ekuranim"
     path.write_bytes(b"data")
     seen = {}
@@ -60,9 +61,17 @@ def test_read_clip_keeps_only_the_first_frame(tmp_path):
     anim_data = SimpleNamespace(AnimationData=Clip)
     anim_import = SimpleNamespace(import_animation=lambda armature, clip, name: imported.append((armature, clip.frames, clip.total_frames, name)) or "action")
 
-    assert rig.read_clip(anim_data, anim_import, "arm", str(path), "stance") == "action"
+    assert rig.read_clip(anim_data, anim_import, "arm", str(path), "stance", still=still) == "action"
     assert seen["bytes"] == b"data"
-    assert imported == [("arm", ["a"], 1, "stance")]
+    assert imported == [("arm", frames, len(frames), "stance")]
+
+
+def test_the_clips_play_at_the_games_frame_rate():
+    scene = SimpleNamespace(render=SimpleNamespace(fps=24, fps_base=1.001))
+
+    rig.set_frame_rate(scene)
+
+    assert scene.render.fps / scene.render.fps_base == 30
 
 
 def test_only_armature_modifiers_are_shown():
@@ -89,7 +98,18 @@ def test_export_selects_everything_and_writes_a_rigged_glb_with_nla_clips():
     assert options["export_skins"] is True
     assert options["export_animations"] is True
     assert options["export_animation_mode"] == "NLA_TRACKS"
+    assert options["export_anim_slide_to_zero"] is True, "keys start at frame 1: a looping clip would hold its first pose a frame longer"
+    assert options["export_optimize_disable_viewport"] is True, "sampling a clip's bones need not deform the meshes on every frame"
     assert options["export_optimize_animation_keep_anim_object"] is True, "a weapon's one-key visibility clips are constant, and dropped otherwise"
+
+
+def test_only_what_is_exported_stays_in_the_scene():
+    mesh, armature, marker, camera = (SimpleNamespace(name=n) for n in ("mesh", "armature", "marker", "camera"))
+    scene = [mesh, marker, armature, camera]
+
+    rig.remove_all_but(scene, [mesh, armature], scene.remove)
+
+    assert scene == [mesh, armature]
 
 
 def test_find_stance_returns_the_first_matching_file_and_none_when_there_is_none(tmp_path):

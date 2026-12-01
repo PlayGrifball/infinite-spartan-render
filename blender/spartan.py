@@ -364,7 +364,7 @@ anim_import = importlib.import_module(MOD + ".src.model.importer.animation.impor
 
 
 def load_clip(path, name):
-    return rig.read_clip(anim_data, anim_import, armature, path, name)
+    return rig.read_clip(anim_data, anim_import, armature, path, name, still=output != "glb")
 
 
 def in_hand(entry):
@@ -413,6 +413,7 @@ if output == "glb":
     for x in weapon_of:
         x.parent, x.parent_type, x.parent_bone = armature, "BONE", rig.WEAPON_BONE
     bpy.context.view_layer.update()
+    rig.set_frame_rate(sc)
     rig.add_pose_clips(armature, [("neutral", neutral_path), ("stance", stance_path), *pose_paths], load_clip, posed)
 else:
     load_clip(stance_path, "stance")
@@ -593,6 +594,7 @@ if output == "glb":
     phase("mesh")
     bake_to_plain_materials(rig.texture_size(full))
     rig.mute_clips(weapon_of, False)
+    rig.remove_all_but(bpy.data.objects, [*keep, armature], bpy.data.objects.remove)
     rig.export_glb(bpy.ops.export_scene.gltf, out, keep, armature)
     if blades:
         # NOSONAR below: out is the render job's own output path, given by the service, which the exporter just wrote

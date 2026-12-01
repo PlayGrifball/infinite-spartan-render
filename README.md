@@ -41,7 +41,7 @@ POST /spartan-sets
 GET /spartan-sets/{id}    -> the same; state is the worst of the five: failed, else done when all are, else running or queued
 ```
 
-The five items are `glb`, `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and two animation clips, `neutral` and `stance`, so anyone can pose it or add their own animations; each
+The five items are `glb`, `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and two animation clips, `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame), so anyone can pose it or add their own animations; each
 `url` is a `/spartans/{id}/file`. They are ordinary jobs (the same cache, queue and limits), so a set whose pieces were
 rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not survive a restart: post again.
 
@@ -72,7 +72,9 @@ a weapon is in the catalog once its model is in the data folder.
 
 A `glb` (or a set's GLB) can carry more clips: `extraPoses` lists stance ids from the catalog's `poses` (`blender/poses.json`), and each
 clip is named after its pose and holds that pose's weapon, in the coating `weaponCoatings` (weapon name to coating id) gives it, else its
-default. Each weapon is baked once per coating and reused, so a few extra poses cost seconds once their weapons are baked.
+default. Each weapon is baked once per coating and reused. Every clip is a whole animation, so each extra pose
+adds time to a model even with its weapon baked: with the stance and seven extra poses, keying and exporting take about
+a minute.
 
 | size  | png                    | glb                       |
 |-------|------------------------|---------------------------|
@@ -122,5 +124,5 @@ for a core does not wait for its import (a core already saved is only touched, w
 `CacheDays` are swept.
 
 The stance is a Halo animation: a player's `actionPosePath` item (gateway `gamecms/item`) carries a `StanceId`, and
-the file `anim_<StanceId>_*.ekuranim` must be in `<data folder>/stances/`. A GLB is the posed mesh baked
-to a static model (no skeleton).
+the file `anim_<StanceId>_*.ekuranim` must be in `<data folder>/stances/`. A GLB keeps the
+skeleton and the whole animation; its textures are baked.
