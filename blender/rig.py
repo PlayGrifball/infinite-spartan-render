@@ -63,6 +63,8 @@ def export_glb(gltf_export, path, objects, armature):
         export_skins=True,
         export_animations=True,
         export_animation_mode="NLA_TRACKS",
+        # Keys start at frame 1: without this a looping clip holds its first pose a frame longer
+        export_anim_slide_to_zero=True,
         # A weapon's visibility clip is one constant key; the exporter drops constant object channels unless told to keep them.
         export_optimize_animation_keep_anim_object=True,
         export_image_format="JPEG",

@@ -98,6 +98,7 @@ def test_export_selects_everything_and_writes_a_rigged_glb_with_nla_clips():
     assert options["export_skins"] is True
     assert options["export_animations"] is True
     assert options["export_animation_mode"] == "NLA_TRACKS"
+    assert options["export_anim_slide_to_zero"] is True, "keys start at frame 1: a looping clip would hold its first pose a frame longer"
     assert options["export_optimize_animation_keep_anim_object"] is True, "a weapon's one-key visibility clips are constant, and dropped otherwise"
 
 

@@ -72,7 +72,9 @@ a weapon is in the catalog once its model is in the data folder.
 
 A `glb` (or a set's GLB) can carry more clips: `extraPoses` lists stance ids from the catalog's `poses` (`blender/poses.json`), and each
 clip is named after its pose and holds that pose's weapon, in the coating `weaponCoatings` (weapon name to coating id) gives it, else its
-default. Each weapon is baked once per coating and reused, so a few extra poses cost seconds once their weapons are baked.
+default. Each weapon is baked once per coating and reused. Every clip is a whole animation, so each extra pose
+adds time to a model even with its weapon baked: with the stance and seven extra poses, keying and exporting took about
+200 s of a 690 s render from an empty cache.
 
 | size  | png                    | glb                       |
 |-------|------------------------|---------------------------|
