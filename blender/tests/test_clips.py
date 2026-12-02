@@ -5,7 +5,7 @@ import pytest
 import clips
 import floss
 from fake_skeleton import FakeSkeleton
-from vecmath import length, q_angle, q_axis_angle, q_rotate, sub
+from vecmath import length, q_angle, q_axis_angle, q_rotate, sub, unit
 
 
 @pytest.fixture(scope="module")
@@ -150,8 +150,9 @@ def test_impatient_crosses_the_arms_and_taps_the_right_foot_only(keyed):
 def test_a_forearm_can_be_rolled_about_its_own_length_carrying_the_hand():
     plain, rolled = FakeSkeleton(), FakeSkeleton()
     ankles = floss.plant_feet(plain)
-    clips.apply_pose(plain, clips.SALUTE_POSE, ankles)
-    clips.apply_pose(rolled, {**clips.SALUTE_POSE, "r_roll": (90.0,)}, ankles)
+    reach = clips.pose(r=clips.SALUTE_POSE["r"], r_elbow=clips.SALUTE_POSE["r_elbow"])
+    clips.apply_pose(plain, reach, ankles)
+    clips.apply_pose(rolled, {**reach, "r_roll": (90.0,)}, ankles)
 
     assert rolled.world("b_r_hand")[1] == pytest.approx(plain.world("b_r_hand")[1], abs=1e-6), "the hand stays put"
     assert q_angle(q_axis_angle((1.0, 0.0, 0.0), 0.0)) == 0
@@ -217,10 +218,67 @@ def test_a_hand_is_open_for_a_salute_a_wave_and_a_clap_relaxed_at_rest_and_a_fis
     assert bent("Salute", 30, "l") == pytest.approx(bent("Salute", 0, "l")), "the other hand stays relaxed"
 
 
-def test_the_claps_forearms_are_turned_so_the_palms_face_each_other(keyed):
-    for s, way in (("l", 1), ("r", -1)):
-        assert clips.CLAP_TOGETHER[f"{s}_roll"] == (90.0 * way,)
-    plain = FakeSkeleton()
-    clips.apply_pose(plain, {**clips.CLAP_TOGETHER, "l_roll": (0.0,), "r_roll": (0.0,)}, floss.plant_feet(FakeSkeleton()))
-    turned = floss.q_mul(at(keyed, "Clap", 5, "b_l_hand")[0], floss.q_conj(plain.world("b_l_hand")[0]))
-    assert q_angle(turned) == pytest.approx(math.radians(90), abs=1e-6)
+def fingers_of(skeleton, s):
+    return unit(sub(skeleton.world(f"b_{s}_middle1")[1], skeleton.world(f"b_{s}_hand")[1]))
+
+
+def posed(pose):
+    skeleton = FakeSkeleton()
+    clips.apply_pose(skeleton, pose, floss.plant_feet(FakeSkeleton()))
+    return skeleton
+
+
+def test_a_salutes_palm_faces_the_ground_and_its_fingers_point_in_to_the_brow():
+    skeleton = posed(clips.SALUTE_POSE)
+    palm = clips.palm_of(skeleton, "r")
+    assert palm[2] < -0.8 and abs(palm[0]) < 0.2, "to the ground (tipped a little, as the fingers rise to the brow), not forward"
+    assert fingers_of(skeleton, "r")[1] > 0.7, "across to the head"
+
+
+def test_a_waves_palm_faces_forward_and_the_hand_tips_from_side_to_side():
+    out, back = posed(clips.WAVE_OUT), posed(clips.WAVE_IN)
+    for skeleton in (out, back):
+        assert clips.palm_of(skeleton, "r")[0] > 0.9
+        assert fingers_of(skeleton, "r")[2] > 0.8, "fingers up"
+    assert fingers_of(out, "r")[1] < -0.3 and fingers_of(back, "r")[1] > 0.3
+
+
+def test_a_claps_palms_face_each_other_with_the_fingers_forward_and_meet():
+    together, apart = posed(clips.CLAP_TOGETHER), posed(clips.CLAP_APART)
+    for skeleton in (together, apart):
+        assert clips.palm_of(skeleton, "l")[1] < -0.9 and clips.palm_of(skeleton, "r")[1] > 0.9
+        for s in "lr":
+            assert fingers_of(skeleton, s)[0] > 0.8 and abs(fingers_of(skeleton, s)[1]) < 0.05, "side by side, not crossing"
+    gap = lambda skeleton: skeleton.world("b_l_middle1")[1][1] - skeleton.world("b_r_middle1")[1][1]
+    assert 0 < gap(together) < 0.08 < 0.3 < gap(apart)
+
+
+def test_a_hand_with_no_palm_or_fingers_asked_for_is_left_as_the_forearm_carries_it():
+    plain = clips.pose(r=clips.SALUTE_POSE["r"], r_elbow=clips.SALUTE_POSE["r_elbow"])
+    skeleton = posed(plain)
+    assert skeleton.world("b_r_hand")[0] == pytest.approx(skeleton.world("b_r_forearm")[0])
+
+
+def test_a_shorter_arrow_turns_the_palm_and_the_fingers_part_of_the_way():
+    plain = clips.pose(r=clips.SALUTE_POSE["r"], r_elbow=clips.SALUTE_POSE["r_elbow"])
+    def half(pose):
+        return {**pose, "r_palm": tuple(v / 2 for v in pose["r_palm"]), "r_fingers": tuple(v * 0.5 / math.sqrt(sum(c * c for c in pose["r_fingers"])) for v in pose["r_fingers"])}
+    none, some, full = (clips.palm_of(posed(p), "r")[2] for p in (plain, half(clips.SALUTE_POSE), clips.SALUTE_POSE))
+    assert full < some < none
+
+
+def test_fingers_are_not_pointed_on_a_hand_with_no_knuckle_bone():
+    skeleton = FakeSkeleton()
+    del skeleton.pose["b_r_middle1"], skeleton.parent["b_r_middle1"]
+    for bone in ("b_r_middle2", "b_r_middle3"):
+        del skeleton.pose[bone], skeleton.parent[bone]
+    clips.apply_pose(skeleton, clips.SALUTE_POSE, floss.plant_feet(FakeSkeleton()))
+    assert clips.palm_of(skeleton, "r")[2] < 0, "the forearm still turns the palm"
+
+
+def test_a_palm_is_read_off_the_knuckles_and_mirrors_from_one_hand_to_the_other():
+    skeleton = FakeSkeleton()
+    left, right = clips.palm_of(skeleton, "l"), clips.palm_of(skeleton, "r")
+    assert left == pytest.approx((right[0], -right[1], right[2])), "the stand-in's hands are mirror images"
+    fingers = fingers_of(skeleton, "l")
+    assert sum(a * b for a, b in zip(left, fingers)) == pytest.approx(0, abs=1e-9), "square to the fingers"
