@@ -37,9 +37,9 @@ TWIST = 32.0
 EASE = 0.6  # below 1 the arms snap through the middle of a swing and settle at the ends
 LEAN = 0.22  # how far the chest leans the arms' way
 HEAD_HELD = 0.8  # how much of the chest's lean and turn the head stays out of
-# The shoulder armour goes with its arm, covering the joint; behind the back it stays out of this share of the arm's swing,
-# or it tips up like a bowl
-PAULDRON_HELD_BEHIND = 0.45
+# The shoulder armour goes with its arm, covering the joint. On an arm across the back it is rolled this many degrees
+# about the arm (towards the back of the shoulder), or it hangs under the arm like a bowl
+PAD_ROLL_BEHIND = 100.0
 STANCE = 0.03  # metres the feet are set further apart than the rig's rest pose has them (the legs are not taken from the neutral stance)
 # The bones the neutral stance's pose is kept for, so the shoulder armour and the helper bones sit as the game puts them
 UPPER = ("clav", "scap", "shoulder", "upperarm", "forearm", "elbow", "hand", "index", "middle", "ring", "pinky", "thumb", "grip")
@@ -212,12 +212,13 @@ def untwist_shoulder(skeleton, s):
 
 
 def swing_arm(skeleton, s, across, depth):
-    """One straight arm, from the shoulder; the shoulder armour follows part of the swing."""
+    """One straight arm, from the shoulder; the shoulder armour goes with it."""
     upper, fore, hand = f"b_{s}_upperarm", f"b_{s}_forearm", f"b_{s}_hand"
     direction = arm_direction(s, across, depth)
     swung = aim(skeleton, upper, fore, direction)
     if skeleton.has(f"{upper}_fixup"):
-        skeleton.turn(f"{upper}_fixup", q_part(q_conj(swung), PAULDRON_HELD_BEHIND * (1 - depth) / 2))
+        roll = math.radians(PAD_ROLL_BEHIND) * (-1 if s == "l" else 1) * (1 - depth) / 2
+        skeleton.turn(f"{upper}_fixup", q_axis_angle(direction, roll))
     untwist_shoulder(skeleton, s)
     aim(skeleton, fore, hand, direction)
     make_fists(skeleton, s, upper)

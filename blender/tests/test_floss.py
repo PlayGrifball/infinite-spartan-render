@@ -202,13 +202,20 @@ def test_the_fingers_are_curled_into_fists(keyed):
         assert q_angle(at(keyed, 5, bone)[0]) > 0.1, bone
 
 
-def test_the_shoulder_armour_goes_with_its_arm_in_front_and_only_part_of_the_way_behind(keyed):
+def test_the_shoulder_armour_goes_with_its_arm_and_is_rolled_about_it_only_across_the_back(keyed):
     def apart(frame, arm):
-        return q_angle(q_mul(at(keyed, frame, f"b_{arm}_upperarm_fixup")[0], q_conj(at(keyed, frame, f"b_{arm}_upperarm")[0])))
+        return q_mul(at(keyed, frame, f"b_{arm}_upperarm_fixup")[0], q_conj(at(keyed, frame, f"b_{arm}_upperarm")[0]))
 
-    assert apart(0, "l") == pytest.approx(0, abs=1e-6) and apart(0, "r") == pytest.approx(0, abs=1e-6), "both in front"
-    assert apart(floss.SWING, "l") > 0.15, "the left arm is across the back at the end of the first swing"
-    assert apart(floss.SWING, "r") == pytest.approx(0, abs=1e-6)
+    assert q_angle(apart(0, "l")) == pytest.approx(0, abs=1e-6) and q_angle(apart(0, "r")) == pytest.approx(0, abs=1e-6), "both in front"
+    # The left arm is across the back at the end of the first swing: its armour is rolled about the arm's own length
+    rolled = apart(floss.SWING, "l")
+    assert q_angle(rolled) == pytest.approx(math.radians(floss.PAD_ROLL_BEHIND), abs=1e-6)
+    arm = unit(sub(at(keyed, floss.SWING, "b_l_hand")[1], at(keyed, floss.SWING, "b_l_upperarm")[1]))
+    assert abs(dot(unit(rolled[1:]), arm)) == pytest.approx(1, abs=1e-6)
+    assert q_angle(apart(floss.SWING, "r")) == pytest.approx(0, abs=1e-6)
+    # Mirrored for the right arm, the other way round
+    mirrored = apart(4 * floss.SWING, "r")
+    assert q_angle(mirrored) == pytest.approx(math.radians(floss.PAD_ROLL_BEHIND), abs=1e-6)
 
 
 def test_the_chest_turns_towards_the_arms_in_front_and_stays_turned_that_way_while_one_goes_across_the_back():
