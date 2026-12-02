@@ -64,32 +64,32 @@ def test_in_every_clip_the_ankles_stay_put_and_the_limbs_keep_their_lengths(keye
 
 def test_at_rest_the_arms_hang_and_the_body_is_upright(keyed):
     for s, side in (("l", 1), ("r", -1)):
-        reach = hand_from_shoulder(keyed, "Salute", 0, s)
+        reach = hand_from_shoulder(keyed, "Nod", 0, s)
         assert reach[2] < -0.4 and reach[1] * side > 0
-    assert q_angle(at(keyed, "Salute", 0, "b_spine1")[0]) == 0
+    assert q_angle(at(keyed, "Nod", 0, "b_spine1")[0]) == 0
     standing = FakeSkeleton().world("b_pelvis")[1]
-    assert at(keyed, "Salute", 0, "b_pelvis")[1] == pytest.approx((standing[0], standing[1], standing[2] - clips.REST["hips"][1]))
+    assert at(keyed, "Nod", 0, "b_pelvis")[1] == pytest.approx((standing[0], standing[1], standing[2] - clips.REST["hips"][1]))
 
 
 def test_a_hand_goes_where_its_pose_puts_it_from_the_middle_of_the_shoulders(keyed):
     chest = (0.0, 0.0, 1.5 - clips.REST["hips"][1])  # the stand-in's shoulders: y -0.22 and 0.22, z 1.5, less the dip
     target = tuple(c + o for c, o in zip(chest, clips.SALUTE_POSE["r"]))
-    assert at(keyed, "Salute", 30, "b_r_hand")[1] == pytest.approx(target, abs=1e-6)
+    assert at(keyed, "Salute", 0, "b_r_hand")[1] == pytest.approx(target, abs=1e-6)
 
 
 def test_the_elbow_bends_the_way_the_pose_says(keyed):
-    shoulder, elbow, hand = (at(keyed, "Salute", 30, f"b_r_{bone}")[1] for bone in ("upperarm", "forearm", "hand"))
+    shoulder, elbow, hand = (at(keyed, "Salute", 0, f"b_r_{bone}")[1] for bone in ("upperarm", "forearm", "hand"))
     middle = tuple((a + b) / 2 for a, b in zip(shoulder, hand))
     assert elbow[1] < middle[1] - 0.05, "out to the right"
 
 
-def test_the_salute_brings_the_right_hand_up_by_the_head_holds_it_and_puts_it_back(keyed):
-    assert hand_from_shoulder(keyed, "Salute", 6, "r")[2] < -0.4, "still at rest"
-    for frame in (12, 30, 60):
-        reach = hand_from_shoulder(keyed, "Salute", frame, "r")
-        assert reach[2] > 0.25 and reach[0] > 0.1, f"frame {frame}"
-        assert hand_from_shoulder(keyed, "Salute", frame, "l")[2] < -0.4, "the left arm stays down"
-    assert hand_from_shoulder(keyed, "Salute", 68, "r")[2] < -0.4
+def test_the_salute_holds_the_right_hand_up_by_the_head_and_does_not_move(keyed):
+    assert [frame for frame, _ in keyed["Salute"].keys] == [1, 2]
+    for bone in keyed["Salute"].pose:
+        assert at(keyed, "Salute", 0, bone) == at(keyed, "Salute", 1, bone), bone
+    reach = hand_from_shoulder(keyed, "Salute", 0, "r")
+    assert reach[2] > 0.25 and reach[0] > 0.1
+    assert hand_from_shoulder(keyed, "Salute", 0, "l")[2] < -0.4, "the left arm stays down"
 
 
 def test_the_dab_throws_the_left_arm_up_and_out_and_bows_the_head_into_the_right_arm(keyed):
@@ -108,16 +108,6 @@ def test_the_wave_holds_the_right_hand_up_and_swings_it_from_side_to_side(keyed)
     assert max(sides) - min(sides) > 0.2
     assert sides[0] == pytest.approx(sides[12]) and sides[6] == pytest.approx(sides[18]), "to and fro"
     assert sides[6] > sides[0], "in towards the head, then out again"
-
-
-def test_the_flex_holds_both_fists_up_beside_the_head_and_leans_to_each_side_in_turn(keyed):
-    for frame in (0, 12, 40, 72):
-        for s, side in (("l", 1), ("r", -1)):
-            reach = hand_from_shoulder(keyed, "Flex", frame, s)
-            assert reach[2] > 0.15 and reach[1] * side > 0, f"frame {frame}, arm {s}"
-    assert q_rotate(at(keyed, "Flex", 40, "b_spine1")[0], (0.0, 0.0, 1.0))[1] > 0.1, "leaning left"
-    assert q_rotate(at(keyed, "Flex", 72, "b_spine1")[0], (0.0, 0.0, 1.0))[1] < -0.1, "then right"
-    assert q_angle(at(keyed, "Flex", 0, "b_spine1")[0]) == 0
 
 
 def test_the_nod_bows_the_head_twice_and_leaves_the_arms_hanging(keyed):
@@ -205,17 +195,16 @@ def test_the_fingers_start_from_an_open_hand_not_from_the_neutral_stances_fists(
     assert not clips.is_held("b_l_index1") and not clips.is_held("b_r_thumb3") and not clips.is_held("b_pelvis")
 
 
-def test_a_hand_is_open_for_a_salute_a_wave_and_a_clap_relaxed_at_rest_and_a_fist_for_a_dab_and_a_flex(keyed):
+def test_a_hand_is_open_for_a_salute_a_wave_and_a_clap_relaxed_at_rest_and_a_fist_for_a_dab(keyed):
     def bent(name, frame, arm="r"):
         # How far a finger joint is turned against its hand
         finger, hand = at(keyed, name, frame, f"b_{arm}_index2")[0], at(keyed, name, frame, f"b_{arm}_hand")[0]
         return q_angle(floss.q_mul(finger, floss.q_conj(hand)))
 
-    for name, frame in (("Salute", 30), ("Wave", 0), ("Clap", 5)):
+    for name, frame in (("Salute", 0), ("Wave", 0), ("Clap", 5)):
         assert bent(name, frame) == pytest.approx(0, abs=1e-6), f"{name}: open"
-    assert 0.1 < bent("Salute", 0) < bent("Dab", 30), "relaxed at rest, less than a fist"
-    assert bent("Flex", 0) == pytest.approx(bent("Dab", 30)) and bent("Flex", 0, "l") > 0.5
-    assert bent("Salute", 30, "l") == pytest.approx(bent("Salute", 0, "l")), "the other hand stays relaxed"
+    assert 0.1 < bent("Nod", 0) < bent("Dab", 30), "relaxed at rest, less than a fist"
+    assert bent("Salute", 0, "l") == pytest.approx(bent("Nod", 0, "l")), "the other hand stays relaxed"
 
 
 def fingers_of(skeleton, s):
