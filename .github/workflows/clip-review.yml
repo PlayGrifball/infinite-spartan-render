@@ -37,7 +37,7 @@ jobs:
       - name: Render the clips
         run: |
           /opt/blender/blender -b --factory-startup --python-use-system-env --python-exit-code 1 \
-            --python blender/clip_review.py -- "$RUNNER_TEMP/model.glb" clip-review
+            --python blender/clip_review.py -- "$RUNNER_TEMP/model.glb"
           {
             echo "### Clip review (${GITHUB_SHA:0:7})"
             echo

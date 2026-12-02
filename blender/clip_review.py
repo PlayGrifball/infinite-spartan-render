@@ -1,6 +1,7 @@
-# Run by Blender: blender -b --factory-startup --python-use-system-env --python clip_review.py -- model.glb out-folder [clip ...]
+# Run by Blender: blender -b --factory-startup --python-use-system-env --python clip_review.py -- model.glb [clip ...]
+# (writes clip-review/ at the repository root)
 # To check our own clips (floss.py, clips.py) by eye before they ship. Takes a GLB the service made (any Spartan), keys
-# each clip onto its skeleton from the scripts beside this one, and writes one sheet a clip (<clip>.png): a row for each
+# each clip onto its skeleton from the scripts beside this one, and writes one sheet a clip (clip-review/<clip>.png): a row for each
 # view (front, back, the Spartan's left, its right, top) and a column for each of a few frames spread over the clip.
 # Each arm and the shoulder armour are painted a flat colour (right arm red, left arm blue, armour green), so an arm
 # passing through the body, or armour sitting off its shoulder, shows at a glance. Where a colour's edge looks jagged
@@ -8,7 +9,9 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+OUT = HERE.parent / "clip-review"
+sys.path.insert(0, str(HERE))
 import clips  # noqa: E402
 
 FRAMES = 6
@@ -60,15 +63,29 @@ def paint(obj, materials):
 
 
 def arguments(argv):
-    """model.glb, the folder to write to, and the clips asked for (all of ours when none is named)."""
+    """model.glb and the clips asked for (all of ours when none is named)."""
     rest = argv[argv.index("--") + 1:]
-    if len(rest) < 2:
-        raise SystemExit("usage: blender -b --python clip_review.py -- model.glb out-folder [clip ...]")
+    if not rest:
+        raise SystemExit("usage: blender -b --python clip_review.py -- model.glb [clip ...]")
     own = clips.own_clips()
-    unknown = [name for name in rest[2:] if name not in own]
+    unknown = [name for name in rest[1:] if name not in own]
     if unknown:
         raise SystemExit(f"Not clips of ours: {unknown}; they are {sorted(own)}")
-    return rest[0], Path(rest[1]), rest[2:] or list(own)
+    return rest[0], rest[1:] or list(own)
+
+
+def neutral_base(armature, show_first_frame):
+    """The neutral stance's pose, {bone: matrix_basis}, which our clips start from; the model's own clips are then
+    dropped. show_first_frame() puts the scene on frame 1 with only what is unmuted playing."""
+    animation = armature.animation_data
+    for track in animation.nla_tracks:
+        track.mute = track.name != "neutral"
+    animation.action = None
+    show_first_frame()
+    base = {bone.name: bone.matrix_basis.copy() for bone in armature.pose.bones}
+    for track in list(animation.nla_tracks):
+        animation.nla_tracks.remove(track)
+    return base
 
 
 def main():
@@ -78,23 +95,21 @@ def main():
 
     import floss
 
-    glb, out, names = arguments(sys.argv)
+    glb, names = arguments(sys.argv)
+    out = OUT
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     bpy.ops.import_scene.gltf(filepath=glb)
     armature = next(o for o in scene.objects if o.type == "ARMATURE")
     for obj in [o for o in scene.objects if o.type == "MESH" and o.parent_type == "BONE"]:
         bpy.data.objects.remove(obj)  # held weapons: our clips hold none
-    # The neutral stance is what the clips start from; then the model's own clips are dropped
     animation = armature.animation_data
-    for track in animation.nla_tracks:
-        track.mute = track.name != "neutral"
-    animation.action = None
-    scene.frame_set(1)
-    bpy.context.view_layer.update()
-    base = {bone.name: bone.matrix_basis.copy() for bone in armature.pose.bones}
-    for track in list(animation.nla_tracks):
-        animation.nla_tracks.remove(track)
+
+    def show_first_frame():
+        scene.frame_set(1)
+        bpy.context.view_layer.update()
+
+    base = neutral_base(armature, show_first_frame)
 
     materials = {}
     for part, colour in PAINT.items():

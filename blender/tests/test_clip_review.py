@@ -53,15 +53,33 @@ def test_a_mesh_with_no_arm_in_it_is_left_alone():
     assert obj.data.materials == ["its own"]
 
 
-def test_the_arguments_are_the_model_the_folder_and_the_clips_all_of_ours_when_none_is_named():
-    glb, out, names = clip_review.arguments(["blender", "-b", "--", "m.glb", "out"])
-    assert (glb, str(out)) == ("m.glb", "out")
+def test_the_arguments_are_the_model_and_the_clips_all_of_ours_when_none_is_named():
+    glb, names = clip_review.arguments(["blender", "-b", "--", "m.glb"])
+    assert glb == "m.glb"
     assert names == ["Floss", *clips.CLIPS]
-    assert clip_review.arguments(["--", "m.glb", "out", "Dab", "Floss"])[2] == ["Dab", "Floss"]
+    assert clip_review.arguments(["--", "m.glb", "Dab", "Floss"])[1] == ["Dab", "Floss"]
+    assert clip_review.OUT.name == "clip-review" and clip_review.OUT.parent == clip_review.HERE.parent
 
 
-@pytest.mark.parametrize("argv", [["--", "m.glb"], ["--", "m.glb", "out", "Moonwalk"]])
-def test_a_missing_folder_or_a_clip_that_is_not_ours_stops_it(argv):
+def test_the_neutral_stance_is_read_with_only_its_track_playing_and_then_the_models_clips_are_dropped():
+    class Tracks(list):
+        pass
+
+    tracks = Tracks(SimpleNamespace(name=name, mute=False) for name in ("neutral", "stance", "Floss"))
+    animation = SimpleNamespace(nla_tracks=tracks, action="something")
+    bone = SimpleNamespace(name="b_pelvis", matrix_basis=SimpleNamespace(copy=lambda: "the neutral pelvis"))
+    armature = SimpleNamespace(animation_data=animation, pose=SimpleNamespace(bones=[bone]))
+    seen = []
+
+    base = clip_review.neutral_base(armature, lambda: seen.append(([t.mute for t in tracks], animation.action)))
+
+    assert seen == [([False, True, True], None)], "frame 1 is shown with only neutral playing and no action"
+    assert base == {"b_pelvis": "the neutral pelvis"}
+    assert list(tracks) == []
+
+
+@pytest.mark.parametrize("argv", [["--"], ["--", "m.glb", "Moonwalk"]])
+def test_a_missing_model_or_a_clip_that_is_not_ours_stops_it(argv):
     with pytest.raises(SystemExit):
         clip_review.arguments(argv)
 
