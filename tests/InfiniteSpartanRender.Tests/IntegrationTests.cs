@@ -203,8 +203,8 @@ public class IntegrationTests
         }
     }
 
-    private static readonly string[] Clips = ["neutral", "stance"];
-    private static readonly string[] HammerAndSwordClips = ["neutral", "stance", "Ruthless War Club", "Captain's Pride"];
+    private static readonly string[] Clips = ["neutral", "stance", "Floss"];
+    private static readonly string[] HammerAndSwordClips = ["neutral", "stance", "Ruthless War Club", "Captain's Pride", "Floss"];
 
     [Test]
     public async Task AGlbWithExtraPoses_HasAClipNamedAfterEachPose_AndTheirWeapons()

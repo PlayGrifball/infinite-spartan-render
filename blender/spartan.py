@@ -14,6 +14,7 @@ import bpy
 import mathutils
 
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
+import floss  # noqa: E402
 import rig  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
@@ -21,6 +22,8 @@ WEAPONS = Path(os.environ.get("ISR_WEAPONS") or Path(sys.argv[sys.argv.index("--
 POSES = Path(os.environ.get("ISR_POSES") or Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent / "poses.json")
 EKUR_ASSETS = "/opt/ekur/assets"
 DEFAULT_STANCE = -1258174396
+# A clip of the model that is not a game animation (blender/floss.py); no weapon is held in it
+FLOSS = "Floss"
 MOD = "bl_ext.user_default.ekur"
 HASHED = re.compile(r"-?\d+_-?\d+_-?\d+(\.\d+)?")
 
@@ -341,6 +344,8 @@ pose_list = [p for p in rig.pose_clips(json.loads(POSES.read_text()), json.loads
 missing_poses = sorted(extra_poses - {stance for _, stance, _ in pose_list})
 if missing_poses:
     sys.exit(f"Extra poses not in the pose list: {missing_poses}")
+if any(title == FLOSS for title, _, _ in pose_list):
+    sys.exit(f"A pose cannot be titled {FLOSS}: the model's own clip has that name")
 for name in dict.fromkeys(([weapon] if weapon else []) + [w for _, _, w in pose_list if w]):
     held[name] = import_weapon(name, weapon_coating if name == weapon else weapon_coatings.get(name, ""))
 weapon_of = {x: (name, e["coating"]) for name, e in held.items() for x in e["objs"]}
@@ -363,8 +368,19 @@ anim_data = importlib.import_module(MOD + ".src.model.importer.animation.anim_da
 anim_import = importlib.import_module(MOD + ".src.model.importer.animation.importer")
 
 
+neutral_pose = {}
+
+
 def load_clip(path, name):
-    return rig.read_clip(anim_data, anim_import, armature, path, name, still=output != "glb")
+    if path is None:
+        # Ours, not the game's (the floss): keyed from the neutral stance's arms and hands
+        return floss.make(armature, neutral_pose, FLOSS)
+    action = rig.read_clip(anim_data, anim_import, armature, path, name, still=output != "glb")
+    if name == "neutral":
+        sc.frame_set(1)
+        bpy.context.view_layer.update()
+        neutral_pose.update({b.name: b.matrix_basis.copy() for b in armature.pose.bones})
+    return action
 
 
 def in_hand(entry):
@@ -414,7 +430,7 @@ if output == "glb":
         x.parent, x.parent_type, x.parent_bone = armature, "BONE", rig.WEAPON_BONE
     bpy.context.view_layer.update()
     rig.set_frame_rate(sc)
-    rig.add_pose_clips(armature, [("neutral", neutral_path), ("stance", stance_path), *pose_paths], load_clip, posed)
+    rig.add_pose_clips(armature, [("neutral", neutral_path), ("stance", stance_path), *pose_paths, (FLOSS, None)], load_clip, posed)
 else:
     load_clip(stance_path, "stance")
     sc.frame_set(1)
