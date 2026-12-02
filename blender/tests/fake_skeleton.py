@@ -29,7 +29,7 @@ def build():
             parent = f"b_{s}_hand"
             for joint in (1, 2, 3):
                 name = f"b_{s}_{finger}{joint}"
-                add_bone(name, parent, (0.02 * (k - 2), side * 0.22 + 0.01 * k, 0.93 - 0.03 * joint))
+                add_bone(name, parent, (0.02 * (k - 2), side * (0.22 + 0.01 * k), 0.93 - 0.03 * joint))
                 parent = name
     return bones
 

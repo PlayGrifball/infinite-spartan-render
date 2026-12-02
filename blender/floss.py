@@ -133,13 +133,20 @@ def plant_feet(skeleton):
 
 def knee_for(hip, ankle, upper_leg, lower_leg):
     """Where the knee goes for two bones from the hip to the ankle, bending forward (+X)."""
-    line = sub(ankle, hip)
-    d = min(length(line), (upper_leg + lower_leg) * 0.999)
+    return bend_for(hip, ankle, (upper_leg, lower_leg), (1.0, 0.0, 0.0))
+
+
+def bend_for(root, end, lengths, towards):
+    """Where the middle joint goes for two bones of these lengths from root to end (a knee, an elbow), bending
+    towards a direction. An end out of reach is reached for, the limb all but straight."""
+    first, second = lengths
+    line = sub(end, root)
+    d = min(length(line), (first + second) * 0.999)
     line = unit(line)
-    along = (upper_leg * upper_leg - lower_leg * lower_leg + d * d) / (2 * d)
-    forward = sub((1.0, 0.0, 0.0), scale(line, line[0]))
-    out = math.sqrt(max(upper_leg * upper_leg - along * along, 0.0))
-    return add(add(hip, scale(line, along)), scale(unit(forward), out))
+    along = (first * first - second * second + d * d) / (2 * d)
+    side = sub(towards, scale(line, towards[0] * line[0] + towards[1] * line[1] + towards[2] * line[2]))
+    out = math.sqrt(max(first * first - along * along, 0.0))
+    return add(add(root, scale(line, along)), scale(unit(side), out))
 
 
 def reach_leg(skeleton, s, ankle, foot_rotation):
@@ -165,8 +172,9 @@ def arm_direction(s, across, depth):
     return unit((forward, side, -1.0))
 
 
-def make_fists(skeleton, s, upper):
-    """Curls every finger joint of a hand towards its palm."""
+def make_fists(skeleton, s, upper, amount=1.0):
+    """Curls every finger joint of a hand towards its palm (which way that is, is read from upper: the upper arm of a
+    straight arm, else the hand); amount 1 is a fist."""
     outward = 1 if s == "l" else -1
     swing = q_mul(skeleton.world(upper)[0], q_conj(skeleton.rest_rotation(upper)))
     palm = q_rotate(swing, (0.0, -outward, 0.0))
@@ -175,7 +183,7 @@ def make_fists(skeleton, s, upper):
         for joint in (1, 2, 3):
             bone = f"b_{s}_{finger}{joint}"
             if skeleton.has(bone):
-                curl_joint(skeleton, bone, f"b_{s}_{finger}{joint + 1}", f"b_{s}_{finger}{joint - 1}", palm, degrees[joint - 1] * (0.35 if finger == "thumb" else 1))
+                curl_joint(skeleton, bone, f"b_{s}_{finger}{joint + 1}", f"b_{s}_{finger}{joint - 1}", palm, amount * degrees[joint - 1] * (0.35 if finger == "thumb" else 1))
 
 
 def curl_joint(skeleton, bone, after, before, palm, degrees):
@@ -323,9 +331,10 @@ class BlenderSkeleton:
         self.armature.animation_data.action = None
 
 
-def make(armature, base=None, name="Floss"):
-    """The action, one key a frame over FRAMES + 1 frames (the last is the first, to loop). base is the neutral pose,
-    {bone name: matrix_basis}. The bones and the armature's other clips are left as they were found."""
+def make(armature, base=None, name="Floss", key=None):
+    """The action of a clip, one key a frame (the last is the first, to loop): key(skeleton) poses and keys it, the
+    floss when left out. base is the neutral pose, {bone name: matrix_basis}. The bones and the armature's other clips
+    are left as they were found."""
     import bpy
 
     animation = armature.animation_data_create()
@@ -345,7 +354,7 @@ def make(armature, base=None, name="Floss"):
         for b in armature.pose.bones:
             b.rotation_mode = "QUATERNION"
         skeleton = BlenderSkeleton(bpy, armature, base or {}, action, MathutilsPose(armature))
-        key_floss(skeleton)
+        (key or key_floss)(skeleton)
         skeleton.reset(lambda _: False)
     finally:
         for x, was in hidden:

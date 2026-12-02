@@ -1,0 +1,52 @@
+# Renders our own clips (blender/floss.py, blender/clips.py) from the front, the back, both sides and above, with each
+# arm and the shoulder armour painted a flat colour, one sheet a clip (blender/clip_review.py), to check by eye that
+# nothing passes through the body before a change to a clip merges. About a quarter of an hour on the in-cluster runner,
+# so it runs only when asked: add the clip-review label to a PR (each new label adds a run), or Actions > Clip review >
+# Run workflow once this file is on main.
+name: Clip review
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clip-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clips:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'clip-review' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: infinite-spartan-render-k8s
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A model to pose
+        run: |
+          echo '{"Core": "Mark VII", "Output": "glb", "Size": "small"}' > "$RUNNER_TEMP/loadout.json"
+          ISR_IMPORT_CACHE="$RUNNER_TEMP/imports" ISR_BAKE_CACHE="$RUNNER_TEMP/bakes" \
+            /opt/blender/blender -b --factory-startup --python-use-system-env --python-exit-code 1 \
+            --python blender/spartan.py -- "$RUNNER_TEMP/loadout.json" "$RUNNER_TEMP/model.glb"
+      - name: Render the clips
+        run: |
+          /opt/blender/blender -b --factory-startup --python-use-system-env --python-exit-code 1 \
+            --python blender/clip_review.py -- "$RUNNER_TEMP/model.glb"
+          {
+            echo "### Clip review (${GITHUB_SHA:0:7})"
+            echo
+            echo "One sheet a clip in the \`clip-review\` artifact: rows are the front, back, left, right and top views; columns are frames spread over the clip. Right arm red, left arm blue, shoulder armour green."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('clip-review/*.png') != '' }}
+        with:
+          name: clip-review
+          path: clip-review/*.png
+          retention-days: 30
+          overwrite: true

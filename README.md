@@ -41,7 +41,7 @@ POST /spartan-sets
 GET /spartan-sets/{id}    -> the same; state is the worst of the five: failed, else done when all are, else running or queued
 ```
 
-The five items are `glb`, `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and `Floss` (ours, scripted in `blender/floss.py`, 40 frames), so anyone can pose it or add their own animations; each
+The five items are `glb`, `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and our own, scripted here: `Floss` (`blender/floss.py`) and `Dab`, `Salute`, `Wave`, `Flex`, `Nod`, `Clap` and `Impatient` (`blender/clips.py`, a table of key poses each), so anyone can pose it or add their own animations; each
 `url` is a `/spartans/{id}/file`. They are ordinary jobs (the same cache, queue and limits), so a set whose pieces were
 rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not survive a restart: post again.
 
@@ -64,6 +64,8 @@ warm-up from its saved import, so right after a start some cores are in `pending
 The id is a hash of the loadout and of the Blender script, so asking again returns the cached file, and a changed script never serves files an older one made. `parts` addresses a piece by the game's model region id and permutation id, for pieces that have no name (some kits). One
 entry per region; it wins over `armor` for that region, and a part that matches no mesh fails the render. A region left out of `armor` gets the core's
 default piece; `coating` left out gets the default coating; `visor` left out gets the core's default visor, and a title not in the catalog's `visors` is refused.
+
+Before a clip of ours changes, look at it from every side: `blender/clip_review.py` takes a GLB the service made and writes one sheet a clip (front, back, left, right and top views of frames spread over it, each arm and the shoulder armour painted a flat colour), and the `clip-review` label on a PR runs it in CI (`clip-review.yml`).
 
 A stance holds a weapon: the action pose item's `weaponTagId` is one of a catalog weapon's `tags`, and that weapon's `coreType` names the
 player's Halo weapon core whose equipped theme gives its coating (null for weapons with no customization). `weapon` puts it in the right hand;

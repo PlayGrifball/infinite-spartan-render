@@ -14,6 +14,7 @@ import bpy
 import mathutils
 
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
+import clips  # noqa: E402
 import floss  # noqa: E402
 import rig  # noqa: E402
 
@@ -22,8 +23,9 @@ WEAPONS = Path(os.environ.get("ISR_WEAPONS") or Path(sys.argv[sys.argv.index("--
 POSES = Path(os.environ.get("ISR_POSES") or Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent / "poses.json")
 EKUR_ASSETS = "/opt/ekur/assets"
 DEFAULT_STANCE = -1258174396
-# A clip of the model that is not a game animation (blender/floss.py); no weapon is held in it
-FLOSS = "Floss"
+# The clips of the model that are not game animations (blender/floss.py, blender/clips.py), each with what keys it
+# (None: the floss); no weapon is held in them
+OWN_CLIPS = clips.own_clips()
 MOD = "bl_ext.user_default.ekur"
 HASHED = re.compile(r"-?\d+_-?\d+_-?\d+(\.\d+)?")
 
@@ -344,8 +346,9 @@ pose_list = [p for p in rig.pose_clips(json.loads(POSES.read_text()), json.loads
 missing_poses = sorted(extra_poses - {stance for _, stance, _ in pose_list})
 if missing_poses:
     sys.exit(f"Extra poses not in the pose list: {missing_poses}")
-if any(title == FLOSS for title, _, _ in pose_list):
-    sys.exit(f"A pose cannot be titled {FLOSS}: the model's own clip has that name")
+taken = sorted(title for title, _, _ in pose_list if title in OWN_CLIPS)
+if taken:
+    sys.exit(f"A pose cannot be titled {taken}: the model's own clips have those names")
 for name in dict.fromkeys(([weapon] if weapon else []) + [w for _, _, w in pose_list if w]):
     held[name] = import_weapon(name, weapon_coating if name == weapon else weapon_coatings.get(name, ""))
 weapon_of = {x: (name, e["coating"]) for name, e in held.items() for x in e["objs"]}
@@ -374,7 +377,7 @@ neutral_pose = {}
 def load_clip(path, name):
     if path is None:
         # Ours, not the game's (the floss): keyed from the neutral stance's arms and hands
-        return floss.make(armature, neutral_pose, FLOSS)
+        return floss.make(armature, neutral_pose, name, OWN_CLIPS[name])
     action = rig.read_clip(anim_data, anim_import, armature, path, name, still=output != "glb")
     if name == "neutral":
         sc.frame_set(1)
@@ -430,7 +433,7 @@ if output == "glb":
         x.parent, x.parent_type, x.parent_bone = armature, "BONE", rig.WEAPON_BONE
     bpy.context.view_layer.update()
     rig.set_frame_rate(sc)
-    rig.add_pose_clips(armature, [("neutral", neutral_path), ("stance", stance_path), *pose_paths, (FLOSS, None)], load_clip, posed)
+    rig.add_pose_clips(armature, [("neutral", neutral_path), ("stance", stance_path), *pose_paths, *[(name, None) for name in OWN_CLIPS]], load_clip, posed)
 else:
     load_clip(stance_path, "stance")
     sc.frame_set(1)
