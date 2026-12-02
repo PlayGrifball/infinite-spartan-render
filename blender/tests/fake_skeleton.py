@@ -13,6 +13,7 @@ def build():
 
     add_bone("b_pelvis", None, (0.0, 0.0, 1.2))
     add_bone("b_spine1", "b_pelvis", (0.0, 0.0, 1.3))
+    add_bone("b_head", "b_spine1", (0.0, 0.0, 1.75))
     for s, side in (("l", 1), ("r", -1)):
         add_bone(f"b_{s}_thigh", "b_pelvis", (0.0, side * 0.1, 1.15))
         add_bone(f"b_{s}_calf", f"b_{s}_thigh", (0.0, side * 0.1, 0.65))

@@ -4,54 +4,76 @@ import pytest
 
 import floss
 
+ENDS = range(len(floss.ENDS))
+
 
 def test_the_arms_swing_from_side_to_side_and_the_loop_closes():
-    starts = [floss.across_at(i * floss.SWING) for i in range(4)]
+    starts = [floss.across_at(i * floss.SWING) for i in ENDS]
 
-    assert starts == pytest.approx([1, -1, 1, -1]), "each swing ends where the next one starts"
+    assert starts == pytest.approx([1, -1, 1, -1, 1, -1]), "each swing ends where the next one starts"
     assert floss.across_at(floss.FRAMES) == pytest.approx(floss.across_at(0)), "the last frame is the first"
-    assert floss.across_at(floss.SWING // 2) == pytest.approx(0, abs=1e-9), "through the middle at the centre"
+    assert floss.across_at(floss.SWING / 2) == pytest.approx(0, abs=1e-9), "through the middle at the centre"
 
 
 def test_the_arms_snap_through_the_middle_and_stay_out_at_the_ends():
-    # Against a plain cosine: further out two frames in, and across the middle (frames 4 to 6) in a bigger step
-    assert floss.across_at(2) > math.cos(math.pi * 0.2)
-    assert floss.across_at(4) - floss.across_at(6) > math.cos(math.pi * 0.4) - math.cos(math.pi * 0.6)
+    # Against a plain cosine: further out a quarter of a swing in, and across the middle in a bigger step
+    quarter = floss.SWING / 4
+    assert floss.across_at(quarter) > math.cos(math.pi / 4)
+    assert floss.across_at(quarter) - floss.across_at(3 * quarter) > 2 * math.cos(math.pi / 4)
 
 
-def test_each_arm_is_in_its_own_swings_plane_at_the_middle_of_it():
-    for swing, planes in enumerate(floss.PLANES):
-        assert floss.depths_at(swing * floss.SWING + floss.SWING / 2) == pytest.approx(planes)
+def test_an_arm_only_goes_behind_the_body_on_its_own_side():
+    # Anywhere else it would have to pass through the body, or reach across the back
+    for side, arm in floss.ENDS:
+        assert arm in (None, "l" if side > 0 else "r")
 
 
-def test_an_arm_only_changes_plane_on_its_own_side():
-    # At the end between two swings the arms are to one side; only the arm on that side may be going from in front to behind
-    for swing in range(4):
-        end = (swing + 1) * floss.SWING
-        side = floss.across_at(end - 1)  # +1 the Spartan's left, -1 its right
-        own_arm = 1 if side > 0 else 0  # depths are (right, left)
-        crossing_arm = 1 - own_arm
-        now, then = floss.PLANES[swing], floss.PLANES[(swing + 1) % 4]
-        assert now[crossing_arm] == then[crossing_arm], f"the arm across the body keeps its plane through swing {swing}'s end"
+def test_the_arms_take_turns_behind_the_body_with_two_ends_in_front_between():
+    assert [arm for _, arm in floss.ENDS] == [None, "r", None, None, "l", None]
+    assert [side for side, _ in floss.ENDS] == [1, -1, 1, -1, 1, -1], "a swing goes to the other side"
 
 
-def test_the_switch_happens_only_close_to_the_end_of_a_swing():
-    # With SWITCH at 0.5 the arm that changes sits in one plane until a quarter of a swing before the end, and in the
-    # next from a quarter after it
-    swing = 0  # the right arm changes at its end
-    before = floss.depths_at(swing * floss.SWING + floss.SWING * 0.7)
-    after = floss.depths_at((swing + 1) * floss.SWING + floss.SWING * 0.3)
-    assert before[0] == pytest.approx(floss.PLANES[0][0])
-    assert after[0] == pytest.approx(floss.PLANES[1][0])
+def test_an_arm_is_behind_at_its_end_and_in_front_by_the_middle_of_the_swings_either_side():
+    for end, (_, arm) in enumerate(floss.ENDS):
+        frame = end * floss.SWING
+        assert floss.behind_at(frame) == pytest.approx((float(arm == "r"), float(arm == "l")))
+        assert floss.behind_at(frame + floss.SWING / 2) == pytest.approx((0, 0))
+        assert floss.behind_at(frame - floss.SWING / 2) == pytest.approx((0, 0))
+    part = floss.behind_at(floss.SWING * (1 - floss.SWITCH / 2))
+    assert part[0] == pytest.approx(0.5) and part[1] == 0, "half way there half way through the switch"
 
 
-def test_the_depths_loop_like_the_swings():
-    assert floss.depths_at(floss.FRAMES) == pytest.approx(floss.depths_at(0))
+def test_the_arms_are_never_both_behind_the_body_and_it_loops():
+    assert all(min(floss.behind_at(frame)) == 0 for frame in range(floss.FRAMES))
+    assert floss.behind_at(floss.FRAMES) == pytest.approx(floss.behind_at(0))
+
+
+def test_in_front_both_fists_are_to_the_side_of_the_swing_the_arm_of_that_side_further_out():
+    for across in (1, -1):
+        left, right = floss.fist_target("l", across, 0.0), floss.fist_target("r", across, 0.0)
+        own, crossing = (left, right) if across > 0 else (right, left)
+        assert own[0] > 0.1 and crossing[0] > 0.1, "in front of the hips"
+        assert own[1] * across > crossing[1] * across > 0.2, "the crossing fist beyond the hip, the other further out"
+
+
+def test_the_fists_pass_the_middle_apart_each_on_its_own_side():
+    assert floss.fist_target("l", 0.0, 0.0)[1] == pytest.approx(floss.HANG)
+    assert floss.fist_target("r", 0.0, 0.0)[1] == pytest.approx(-floss.HANG)
+
+
+def test_a_fist_goes_behind_round_its_own_hip():
+    back, out, up = floss.BEHIND
+    assert floss.fist_target("r", -1.0, 1.0) == pytest.approx((back, -out, up))
+    assert floss.fist_target("l", 1.0, 1.0) == pytest.approx((back, out, up))
+    assert back < -0.1
+    # Half way, beside the hip, it is further out than a straight line between the two ends would have it
+    front, behind, half = floss.fist_target("r", -1.0, 0.0), floss.fist_target("r", -1.0, 1.0), floss.fist_target("r", -1.0, 0.5)
+    assert half[1] == pytest.approx((front[1] + behind[1]) / 2 - floss.CLEAR)
 
 
 # The motion against a stand-in skeleton: where the bones are in each keyed frame
 from fake_skeleton import FakeSkeleton  # noqa: E402
-from vecmath import dot, length, q_angle, q_conj, q_mul, sub, unit  # noqa: E402
+from vecmath import dot, length, q_angle, q_conj, q_mul, q_rotate, sub, unit  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -110,31 +132,45 @@ def test_the_arms_are_straight_and_keep_their_lengths(keyed):
             assert length(sub(elbow, shoulder)) == pytest.approx(0.3, abs=1e-6)
             assert length(sub(hand, elbow)) == pytest.approx(0.25, abs=1e-6)
 
-
 def test_the_hips_go_the_other_way_to_the_arms_at_the_end_of_a_swing(keyed):
-    for frame in (0, 10, 20, 30):
-        arms = at(keyed, frame, "b_l_hand")[1][1] + at(keyed, frame, "b_r_hand")[1][1]
-        hips = at(keyed, frame, "b_pelvis")[1][1]
-        assert arms * hips < 0, f"in frame {frame}"
-    assert at(keyed, 0, "b_pelvis")[1][1] < -0.1, "hips to the right as the arms go left"
+    for end, (side, _) in enumerate(floss.ENDS):
+        hips = at(keyed, end * floss.SWING, "b_pelvis")[1][1]
+        assert hips * side < -0.1, f"at end {end}"
 
 
 def test_the_hips_sit_lower_than_standing(keyed):
     assert all(at(keyed, frame, "b_pelvis")[1][2] < 1.2 - floss.DIP + 1e-9 for frame in range(floss.FRAMES + 1))
 
 
-def test_an_arm_is_in_front_of_the_body_or_behind_it_as_its_swing_says(keyed):
-    # At the middle of each swing (frames 5, 15, 25, 35 from 0)
-    for swing, planes in enumerate(floss.PLANES):
-        for arm, plane in zip("rl", planes):
-            shoulder, hand = (at(keyed, swing * floss.SWING + 5, f"b_{arm}_{bone}")[1] for bone in ("upperarm", "hand"))
-            assert (hand[0] - shoulder[0]) * plane > 0.1, f"swing {swing}, arm {arm}"
+def from_hips(keyed, frame, bone):
+    return sub(at(keyed, frame, bone)[1], at(keyed, frame, "b_pelvis")[1])
 
 
-def test_the_arms_end_on_the_side_they_swing_to(keyed):
-    for frame, side in ((0, 1), (10, -1), (20, 1), (30, -1)):
-        assert at(keyed, frame, "b_l_hand")[1][1] * side > 0.1 or at(keyed, frame, "b_r_hand")[1][1] * side > 0.1
-        assert at(keyed, frame, "b_l_hand")[1][1] * side > at(keyed, frame, "b_l_upperarm")[1][1] * side - 0.1
+def test_at_each_end_an_arm_is_in_front_of_the_hips_or_behind_them_as_the_end_says(keyed):
+    for end, (_, behind) in enumerate(floss.ENDS):
+        for arm in "rl":
+            forward = from_hips(keyed, end * floss.SWING, f"b_{arm}_hand")[0]
+            assert (forward < -0.1) if arm == behind else (forward > 0.1), f"end {end}, arm {arm}"
+
+
+def test_both_arms_are_in_front_through_the_middle_of_every_swing(keyed):
+    for swing in ENDS:
+        for arm in "rl":
+            assert from_hips(keyed, swing * floss.SWING + floss.SWING // 2, f"b_{arm}_hand")[0] > 0.1
+
+
+def test_both_fists_end_on_the_side_they_swing_to_past_the_middle_of_the_hips(keyed):
+    for end, (side, _) in enumerate(floss.ENDS):
+        for arm in "rl":
+            assert from_hips(keyed, end * floss.SWING, f"b_{arm}_hand")[1] * side > 0.1, f"end {end}, arm {arm}"
+
+
+def test_the_fists_stay_about_level_with_the_hips(keyed):
+    # Arms hanging down and across, not held out at the chest
+    for frame in range(floss.FRAMES + 1):
+        for arm in "rl":
+            hand, shoulder = (from_hips(keyed, frame, f"b_{arm}_{bone}") for bone in ("hand", "upperarm"))
+            assert hand[2] < shoulder[2] - 0.2, f"frame {frame}, arm {arm}"
 
 
 def test_the_fingers_are_curled_into_fists(keyed):
@@ -143,11 +179,36 @@ def test_the_fingers_are_curled_into_fists(keyed):
 
 
 def test_the_shoulder_armour_follows_only_part_of_the_arm_swing(keyed):
-    for frame in (0, 5, 12, 25):
-        arm = q_angle(at(keyed, frame, "b_l_upperarm")[0])
-        armour = q_angle(at(keyed, frame, "b_l_upperarm_fixup")[0])
+    for end in ENDS:
+        arm = q_angle(at(keyed, end * floss.SWING, "b_l_upperarm")[0])
+        armour = q_angle(at(keyed, end * floss.SWING, "b_l_upperarm_fixup")[0])
         # The chest and hips turn it a little too, so a share and not an exact one
-        assert 0 < armour < arm * 0.5, f"frame {frame}"
+        assert 0 < armour < arm * 0.6, f"end {end}"
+
+
+def test_the_chest_leans_and_turns_the_arms_way_and_the_head_stays_out_of_most_of_it(keyed):
+    for end, (side, _) in enumerate(floss.ENDS):
+        frame = end * floss.SWING
+        chest, head_ = at(keyed, frame, "b_spine1")[0], at(keyed, frame, "b_head")[0]
+        assert (at(keyed, frame, "b_head")[1][1] - at(keyed, frame, "b_spine1")[1][1]) * side > 0, "leaning the arms' way"
+        assert q_rotate(chest, (1.0, 0.0, 0.0))[1] * side > 0.1, "turned the arms' way"
+        assert q_angle(chest) > 0.2 and q_angle(head_) < q_angle(chest) * 0.4
+
+
+def test_the_chest_turns_further_when_an_arm_is_behind(keyed):
+    def turn(end):
+        return abs(q_rotate(at(keyed, end * floss.SWING, "b_spine1")[0], (1.0, 0.0, 0.0))[1])
+
+    assert turn(1) > turn(0) + 0.05 and turn(4) > turn(3) + 0.05
+
+
+def test_a_skeleton_with_no_head_is_keyed_all_the_same():
+    skeleton = FakeSkeleton()
+    del skeleton.rest["b_head"], skeleton.pose["b_head"], skeleton.parent["b_head"]
+
+    floss.key_floss(skeleton)
+
+    assert len(skeleton.keys) == floss.FRAMES + 1 and not skeleton.has("b_head")
 
 
 def test_a_bone_the_skeleton_lacks_is_left_alone():
