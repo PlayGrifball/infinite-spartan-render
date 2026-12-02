@@ -301,6 +301,7 @@ public class ApiTests
 
     [TestCase("rig.py")]
     [TestCase("floss.py")]
+    [TestCase("clips.py")]
     [TestCase("vecmath.py")]
     public async Task AChangedScriptBesideTheRenderScript_ChangesTheId_SoOldFilesAreNotServed(string file)
     {

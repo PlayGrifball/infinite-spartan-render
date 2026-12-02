@@ -1,0 +1,131 @@
+"""More clips of our own for the model, beside the floss: each is a short table of key poses, eased from one to the next.
+
+A pose says where the hips, chest and head are and where each hand is, from the middle of the shoulders (metres: forward,
+to the Spartan's left, up; the Spartan faces +X). The arms bend at the elbow to reach, the feet stay planted, and what a
+pose leaves out is as in REST: standing, arms hanging. A clip's last key is its first, so it loops.
+"""
+import math
+
+from floss import aim, bend_for, head, is_upper, make_fists, plant_feet, reach_leg, untwist_shoulder
+from vecmath import add, length, q_axis_angle, scale, sub
+
+REST = {
+    "hips": (0.0, 0.015),  # metres: to the left, down (a little, so the knees are never locked)
+    "chest": (0.0, 0.0, 0.0),  # degrees: leaning to the left, bent forward, turned to the left
+    "head": (0.0, 0.0),  # degrees: turned to the left, bowed
+    "l": (0.05, 0.33, -0.52), "r": (0.05, -0.33, -0.52),  # the hands
+    "l_elbow": (-1.0, 0.4, 0.0), "r_elbow": (-1.0, -0.4, 0.0),  # the way each elbow bends
+    "l_roll": (0.0,), "r_roll": (0.0,),  # degrees each forearm is turned about its own length
+    "l_fist": (0.0,), "r_fist": (0.0,),  # 1 a fist, 0 the neutral stance's open hand
+    "l_toe": (0.0,), "r_toe": (0.0,),  # degrees each foot's toes are lifted
+}
+
+
+def pose(**changes):
+    return {**REST, **changes}
+
+
+DAB_POSE = pose(l=(0.05, 0.62, 0.42), l_elbow=(0.0, 0.0, -1.0), r=(0.24, 0.26, 0.30), r_elbow=(0.6, -0.5, 0.2),
+                l_fist=(1.0,), r_fist=(1.0,), head=(10.0, 32.0), chest=(12.0, 4.0, 10.0), hips=(-0.04, 0.03))
+SALUTE_POSE = pose(r=(0.20, -0.15, 0.36), r_elbow=(0.2, -1.0, 0.0))
+WAVE_OUT = pose(r=(0.12, -0.54, 0.42), r_elbow=(0.1, -1.0, -0.5))
+WAVE_IN = pose(r=(0.12, -0.30, 0.46), r_elbow=(0.1, -1.0, -0.5))
+FLEX_POSE = pose(l=(0.02, 0.40, 0.26), r=(0.02, -0.40, 0.26), l_elbow=(0.0, 1.0, 0.05), r_elbow=(0.0, -1.0, 0.05),
+                 l_fist=(1.0,), r_fist=(1.0,))
+FLEX_SQUEEZE = {**FLEX_POSE, "l": (0.02, 0.33, 0.31), "r": (0.02, -0.33, 0.31)}
+NOD_POSE = pose(head=(0.0, 16.0), chest=(0.0, 3.0, 0.0))
+CLAP_ELBOWS = {"l_elbow": (-0.2, 0.8, -0.6), "r_elbow": (-0.2, -0.8, -0.6)}
+CLAP_APART = pose(l=(0.40, 0.25, -0.10), r=(0.40, -0.25, -0.10), **CLAP_ELBOWS)
+CLAP_TOGETHER = pose(l=(0.40, 0.035, -0.10), r=(0.40, -0.035, -0.10), **CLAP_ELBOWS)
+CROSSED = pose(r=(0.25, 0.10, -0.22), l=(0.29, -0.10, -0.26), r_elbow=(0.2, -0.8, -0.6), l_elbow=(0.2, 0.8, -0.6),
+               hips=(0.05, 0.03), chest=(-3.0, 0.0, 0.0), head=(-8.0, 4.0))
+TAPPING = {**CROSSED, "r_toe": (16.0,)}
+
+# Each clip: (frame, pose) keys, 30 frames a second, the first at frame 0
+CLIPS = {
+    "Dab": [(0, REST), (8, REST), (14, DAB_POSE), (44, DAB_POSE), (52, REST), (60, REST)],
+    "Salute": [(0, REST), (6, REST), (12, SALUTE_POSE), (60, SALUTE_POSE), (68, REST), (80, REST)],
+    "Wave": [(6 * i, WAVE_IN if i % 2 else WAVE_OUT) for i in range(9)],
+    "Flex": [(0, FLEX_POSE), (12, FLEX_SQUEEZE), (24, FLEX_POSE),
+             (40, {**FLEX_SQUEEZE, "chest": (14.0, 0.0, 12.0)}), (56, FLEX_POSE),
+             (72, {**FLEX_SQUEEZE, "chest": (-14.0, 0.0, -12.0)}), (88, FLEX_POSE), (96, FLEX_POSE)],
+    "Nod": [(0, REST), (7, NOD_POSE), (15, REST), (22, NOD_POSE), (30, REST)],
+    "Clap": [(5 * i, CLAP_TOGETHER if i % 2 else CLAP_APART) for i in range(5)],
+    "Impatient": [(5 * i, TAPPING if i % 2 else CROSSED) for i in range(9)],
+}
+
+
+def mix(a, b, u):
+    return tuple(x + (y - x) * u for x, y in zip(a, b))
+
+
+def pose_at(keys, frame):
+    """The pose at a frame: eased between the keys either side of it."""
+    after = next(i for i, (at, _) in enumerate(keys) if at >= frame)
+    if after == 0:
+        return keys[0][1]
+    (start, a), (end, b) = keys[after - 1], keys[after]
+    u = (frame - start) / (end - start)
+    u = u * u * (3 - 2 * u)
+    return {part: mix(a[part], b[part], u) for part in REST}
+
+
+def turn_degrees(skeleton, bone, axis, degrees):
+    if degrees:
+        skeleton.turn(bone, q_axis_angle(axis, math.radians(degrees)))
+
+
+def move_body(skeleton, at):
+    """The hips, then the chest and the head on them."""
+    left, down = at["hips"]
+    skeleton.shift("b_pelvis", (0.0, left, -down))
+    lean, bend, twist = at["chest"]
+    turn_degrees(skeleton, "b_spine1", (1.0, 0.0, 0.0), -lean)
+    turn_degrees(skeleton, "b_spine1", (0.0, 1.0, 0.0), bend)
+    turn_degrees(skeleton, "b_spine1", (0.0, 0.0, 1.0), twist)
+    if skeleton.has("b_head"):
+        turned, bowed = at["head"]
+        turn_degrees(skeleton, "b_head", (0.0, 0.0, 1.0), turned)
+        yaw = math.radians(turned + twist)
+        turn_degrees(skeleton, "b_head", (-math.sin(yaw), math.cos(yaw), 0.0), bowed)
+
+
+def place_arm(skeleton, s, at, chest):
+    """One arm, bent at the elbow so the hand is where the pose has it."""
+    upper, fore, hand = f"b_{s}_upperarm", f"b_{s}_forearm", f"b_{s}_hand"
+    shoulder, elbow = head(skeleton, upper), head(skeleton, fore)
+    lengths = (length(sub(elbow, shoulder)), length(sub(head(skeleton, hand), elbow)))
+    target = add(chest, at[s])
+    aim(skeleton, upper, fore, sub(bend_for(shoulder, target, lengths, at[f"{s}_elbow"]), shoulder))
+    untwist_shoulder(skeleton, s)
+    along = sub(target, head(skeleton, fore))
+    aim(skeleton, fore, hand, along)
+    turn_degrees(skeleton, fore, along, at[f"{s}_roll"][0])
+    if at[f"{s}_fist"][0] > 0:
+        make_fists(skeleton, s, hand, at[f"{s}_fist"][0])
+
+
+def apply_pose(skeleton, at, ankles):
+    move_body(skeleton, at)
+    for s in "lr":
+        reach_leg(skeleton, s, *ankles[s])
+        # Toes up: the foot turns about the ankle, the heel staying down
+        turn_degrees(skeleton, f"b_{s}_foot", (0.0, 1.0, 0.0), -at[f"{s}_toe"][0])
+    chest = scale(add(head(skeleton, "b_l_upperarm"), head(skeleton, "b_r_upperarm")), 0.5)
+    for s in "lr":
+        place_arm(skeleton, s, at, chest)
+
+
+def key_clip(skeleton, keys):
+    """Poses and keys every frame of a clip, from its first key to its last."""
+    skeleton.reset(is_upper)
+    ankles = plant_feet(skeleton)
+    for frame in range(keys[-1][0] + 1):
+        skeleton.reset(is_upper)
+        apply_pose(skeleton, pose_at(keys, frame), ankles)
+        skeleton.key(frame + 1)
+
+
+def keyer(name):
+    """What keys the clip of that name onto a skeleton, for floss.make."""
+    return lambda skeleton: key_clip(skeleton, CLIPS[name])

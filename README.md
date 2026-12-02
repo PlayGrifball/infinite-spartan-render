@@ -41,7 +41,7 @@ POST /spartan-sets
 GET /spartan-sets/{id}    -> the same; state is the worst of the five: failed, else done when all are, else running or queued
 ```
 
-The five items are `glb`, `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and `Floss` (ours, scripted in `blender/floss.py`, 40 frames), so anyone can pose it or add their own animations; each
+The five items are `glb`, `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and our own, scripted here: `Floss` (`blender/floss.py`) and `Dab`, `Salute`, `Wave`, `Flex`, `Nod`, `Clap` and `Impatient` (`blender/clips.py`, a table of key poses each), so anyone can pose it or add their own animations; each
 `url` is a `/spartans/{id}/file`. They are ordinary jobs (the same cache, queue and limits), so a set whose pieces were
 rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not survive a restart: post again.
 
