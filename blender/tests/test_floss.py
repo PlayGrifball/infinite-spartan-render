@@ -83,7 +83,7 @@ def test_an_arm_behind_points_back_and_across_to_the_far_side_and_beside_its_hip
 
 # The motion against a stand-in skeleton: where the bones are in each keyed frame
 from fake_skeleton import FakeSkeleton  # noqa: E402
-from vecmath import dot, length, q_angle, q_conj, q_mul, q_rotate, sub, unit  # noqa: E402
+from vecmath import dot, length, q_angle, q_axis_angle, q_conj, q_mul, q_rotate, sub, unit  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -202,12 +202,13 @@ def test_the_fingers_are_curled_into_fists(keyed):
         assert q_angle(at(keyed, 5, bone)[0]) > 0.1, bone
 
 
-def test_the_shoulder_armour_follows_only_part_of_the_arm_swing(keyed):
-    for end in ENDS:
-        arm = q_angle(at(keyed, end * floss.SWING, "b_l_upperarm")[0])
-        armour = q_angle(at(keyed, end * floss.SWING, "b_l_upperarm_fixup")[0])
-        # The chest and hips turn it too (the chest by up to TWIST), so less than the arm, not an exact share
-        assert 0 < armour < arm - 0.2, f"end {end}"
+def test_the_shoulder_armour_goes_with_its_arm_in_front_and_only_part_of_the_way_behind(keyed):
+    def apart(frame, arm):
+        return q_angle(q_mul(at(keyed, frame, f"b_{arm}_upperarm_fixup")[0], q_conj(at(keyed, frame, f"b_{arm}_upperarm")[0])))
+
+    assert apart(0, "l") == pytest.approx(0, abs=1e-6) and apart(0, "r") == pytest.approx(0, abs=1e-6), "both in front"
+    assert apart(floss.SWING, "l") > 0.15, "the left arm is across the back at the end of the first swing"
+    assert apart(floss.SWING, "r") == pytest.approx(0, abs=1e-6)
 
 
 def test_the_chest_turns_towards_the_arms_in_front_and_stays_turned_that_way_while_one_goes_across_the_back():
@@ -227,6 +228,32 @@ def test_the_chest_leans_the_arms_way_and_turns_as_the_end_says_and_the_head_sta
         assert (at(keyed, frame, "b_head")[1][1] - at(keyed, frame, "b_spine1")[1][1]) * side > 0, "leaning the arms' way"
         assert q_rotate(chest, (1.0, 0.0, 0.0))[1] * floss.end_twist(end) > 0.3, "turned as the end says"
         assert q_angle(chest) > 0.2 and q_angle(head_) < q_angle(chest) * 0.4
+
+
+def test_the_shoulders_twist_bones_take_back_out_the_upper_arms_turn_about_its_own_length():
+    skeleton = FakeSkeleton()
+    skeleton.turn("b_l_upperarm", q_axis_angle((0.0, 1.0, 0.0), math.radians(40)))
+
+    floss.untwist_shoulder(skeleton, "l")
+
+    assert q_angle(skeleton.world("b_l_shoulder_helper1")[0]) == pytest.approx(0, abs=1e-6), "all of it at the shoulder"
+    assert q_angle(skeleton.world("b_l_shoulder_helper4")[0]) == pytest.approx(math.radians(30)), "a quarter towards the elbow"
+    assert q_angle(skeleton.world("b_r_shoulder_helper1")[0]) == 0, "the other arm's are left alone"
+
+
+def test_a_swing_with_no_twist_carries_the_twist_bones_along_and_a_missing_collar_bone_leaves_them():
+    swing = q_axis_angle((1.0, 0.0, 0.0), math.radians(30))
+    skeleton = FakeSkeleton()
+    skeleton.turn("b_l_upperarm", swing)
+    floss.untwist_shoulder(skeleton, "l")
+    assert skeleton.world("b_l_shoulder_helper4")[0] == pytest.approx(swing)
+    assert floss.twist_of(skeleton, "b_l_upperarm", "b_l_clav") == pytest.approx(0, abs=1e-9)
+
+    bare = FakeSkeleton()
+    del bare.pose["b_l_clav"]
+    bare.pose["b_l_shoulder_helper1"] = (swing, bare.pose["b_l_shoulder_helper1"][1])
+    floss.untwist_shoulder(bare, "l")
+    assert bare.world("b_l_shoulder_helper1")[0] == swing
 
 
 def test_a_skeleton_with_no_head_is_keyed_all_the_same():

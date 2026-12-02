@@ -37,10 +37,17 @@ TWIST = 32.0
 EASE = 0.6  # below 1 the arms snap through the middle of a swing and settle at the ends
 LEAN = 0.22  # how far the chest leans the arms' way
 HEAD_HELD = 0.8  # how much of the chest's lean and turn the head stays out of
-PAULDRON_HELD = 0.8  # how much of an arm's swing the shoulder armour stays out of
+# The shoulder armour goes with its arm, covering the joint; behind the back it stays out of this share of the arm's swing,
+# or it tips up like a bowl
+PAULDRON_HELD_BEHIND = 0.45
 STANCE = 0.03  # metres the feet are set further apart than the rig's rest pose has them (the legs are not taken from the neutral stance)
 # The bones the neutral stance's pose is kept for, so the shoulder armour and the helper bones sit as the game puts them
 UPPER = ("clav", "scap", "shoulder", "upperarm", "forearm", "elbow", "hand", "index", "middle", "ring", "pinky", "thumb", "grip")
+# The shoulder's twist bones, children of the upper arm: each takes back out a share of the upper arm's turn about its own
+# length (all of it at the shoulder, less towards the elbow), as the game's own animations have them, so the shoulder's
+# skin is not wrung round with the arm
+UNTWIST = {"shoulder_fixup": 1.0, "shoulder_helper1": 1.0, "shoulder_helper2": 0.75, "shoulder_helper3": 0.5, "shoulder_helper4": 0.25}
+ALONG = (0.0, 1.0, 0.0)  # a bone's own length, in its own axes
 FINGERS = ("index", "middle", "ring", "pinky", "thumb")
 CURL = {"thumb": (20, 30, 25), "other": (45, 65, 45)}  # degrees, per joint
 UP = (0.0, 0.0, 1.0)
@@ -182,13 +189,36 @@ def curl_joint(skeleton, bone, after, before, palm, degrees):
         skeleton.turn(bone, q_axis_angle(axis, math.radians(degrees)))
 
 
+def twist_of(skeleton, bone, parent):
+    """How far a bone is turned about its own length against its parent, from how the two rest: radians."""
+    rest = q_mul(q_conj(skeleton.rest_rotation(bone)), skeleton.rest_rotation(parent))
+    w, _, y, _ = q_mul(rest, q_mul(q_conj(skeleton.world(parent)[0]), skeleton.world(bone)[0]))
+    angle = 2 * math.atan2(y, w)
+    return (angle + math.pi) % (2 * math.pi) - math.pi
+
+
+def untwist_shoulder(skeleton, s):
+    """Sets the shoulder's twist bones for where the upper arm has got to."""
+    upper, clav = f"b_{s}_upperarm", f"b_{s}_clav"
+    if not skeleton.has(clav):
+        return
+    twist = twist_of(skeleton, upper, clav)
+    carried = q_mul(skeleton.world(upper)[0], q_conj(skeleton.rest_rotation(upper)))
+    for part, share in UNTWIST.items():
+        bone = f"b_{s}_{part}"
+        if skeleton.has(bone):
+            wanted = q_mul(carried, q_mul(skeleton.rest_rotation(bone), q_axis_angle(ALONG, -twist * share)))
+            skeleton.turn(bone, q_mul(wanted, q_conj(skeleton.world(bone)[0])))
+
+
 def swing_arm(skeleton, s, across, depth):
     """One straight arm, from the shoulder; the shoulder armour follows part of the swing."""
     upper, fore, hand = f"b_{s}_upperarm", f"b_{s}_forearm", f"b_{s}_hand"
     direction = arm_direction(s, across, depth)
     swung = aim(skeleton, upper, fore, direction)
     if skeleton.has(f"{upper}_fixup"):
-        skeleton.turn(f"{upper}_fixup", q_part(q_conj(swung), PAULDRON_HELD))
+        skeleton.turn(f"{upper}_fixup", q_part(q_conj(swung), PAULDRON_HELD_BEHIND * (1 - depth) / 2))
+    untwist_shoulder(skeleton, s)
     aim(skeleton, fore, hand, direction)
     make_fists(skeleton, s, upper)
 
