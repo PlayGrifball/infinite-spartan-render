@@ -206,16 +206,26 @@ def test_the_shoulder_armour_follows_only_part_of_the_arm_swing(keyed):
     for end in ENDS:
         arm = q_angle(at(keyed, end * floss.SWING, "b_l_upperarm")[0])
         armour = q_angle(at(keyed, end * floss.SWING, "b_l_upperarm_fixup")[0])
-        # The chest and hips turn it a little too, so a share and not an exact one
-        assert 0 < armour < arm * 0.6, f"end {end}"
+        # The chest and hips turn it too (the chest by up to TWIST), so less than the arm, not an exact share
+        assert 0 < armour < arm - 0.2, f"end {end}"
 
 
-def test_the_chest_leans_and_turns_the_arms_way_and_the_head_stays_out_of_most_of_it(keyed):
+def test_the_chest_turns_towards_the_arms_in_front_and_stays_turned_that_way_while_one_goes_across_the_back():
+    # Left for the three swings that start with the arms to the left, then right for the mirrored three
+    assert [floss.end_twist(end) for end in ENDS] == [1, 1, 1, -1, -1, -1]
+    assert floss.end_twist(len(floss.ENDS)) == floss.end_twist(0), "round the loop"
+    assert [floss.twist_at(end * floss.SWING) for end in ENDS] == pytest.approx([1, 1, 1, -1, -1, -1])
+    assert floss.twist_at(floss.SWING / 2) == pytest.approx(1), "held between two ends turned the same way"
+    assert floss.twist_at(2.5 * floss.SWING) == pytest.approx(0), "half way as it turns over"
+    assert floss.twist_at(floss.FRAMES) == pytest.approx(floss.twist_at(0))
+
+
+def test_the_chest_leans_the_arms_way_and_turns_as_the_end_says_and_the_head_stays_out_of_most_of_it(keyed):
     for end, (side, _) in enumerate(floss.ENDS):
         frame = end * floss.SWING
         chest, head_ = at(keyed, frame, "b_spine1")[0], at(keyed, frame, "b_head")[0]
         assert (at(keyed, frame, "b_head")[1][1] - at(keyed, frame, "b_spine1")[1][1]) * side > 0, "leaning the arms' way"
-        assert q_rotate(chest, (1.0, 0.0, 0.0))[1] * side > 0.1, "turned the arms' way"
+        assert q_rotate(chest, (1.0, 0.0, 0.0))[1] * floss.end_twist(end) > 0.3, "turned as the end says"
         assert q_angle(chest) > 0.2 and q_angle(head_) < q_angle(chest) * 0.4
 
 

@@ -31,7 +31,9 @@ DIP = 0.045  # metres the hips sit down, so the legs can reach out
 BOUNCE = 0.03  # metres lower again at the ends of a swing
 LEAD = 1.0  # frames the hips (and chest) go ahead of the arms
 YAW = 4.0  # degrees the pelvis turns with the arms
-TWIST = 10.0  # degrees the chest turns the arms' way
+# Degrees the chest turns: towards the arms while both are in front, and the other way while one is across the back, so
+# the far shoulder leads and a straight arm passes outside the chest armour, not through it
+TWIST = 32.0
 EASE = 0.6  # below 1 the arms snap through the middle of a swing and settle at the ends
 LEAN = 0.22  # how far the chest leans the arms' way
 HEAD_HELD = 0.8  # how much of the chest's lean and turn the head stays out of
@@ -69,6 +71,20 @@ def depth_of(own):
     return 2 * u * u * (3 - 2 * u) - 1
 
 
+def end_twist(end):
+    """Which way the chest is turned at an end: 1 to the Spartan's left, -1 to its right."""
+    side, behind = ENDS[end % len(ENDS)]
+    return side if behind is None else -side
+
+
+def twist_at(frame):
+    """How far the chest is turned at a frame, -1 to 1, easing from one end's turn to the next's."""
+    where = frame % FRAMES
+    swing = int(where // SWING)
+    u = (1 - math.cos(math.pi * (where / SWING - swing))) / 2
+    return end_twist(swing) + (end_twist(swing + 1) - end_twist(swing)) * u
+
+
 def is_upper(name):
     return any(part in name for part in UPPER)
 
@@ -84,13 +100,13 @@ def aim(skeleton, bone, child, direction):
     return rotation
 
 
-def move_hips(skeleton, body):
-    """The hips to the other side from the arms and down, the chest leaning and turning the arms' way."""
+def move_hips(skeleton, body, twist):
+    """The hips to the other side from the arms and down, the chest leaning the arms' way and turned by twist."""
     skeleton.shift("b_pelvis", (0.0, -HIPS * body, -DIP - BOUNCE * abs(body)))
     skeleton.turn("b_pelvis", q_between(UP, (0.0, -0.10 * body, 1.0)))
     skeleton.turn("b_pelvis", q_axis_angle(UP, math.radians(YAW) * body))
     skeleton.turn("b_spine1", q_between(UP, (0.0, LEAN * body, 1.0)))
-    skeleton.turn("b_spine1", q_axis_angle(UP, math.radians(TWIST) * body))
+    skeleton.turn("b_spine1", q_axis_angle(UP, math.radians(TWIST) * twist))
 
 
 def steady_head(skeleton, level):
@@ -179,7 +195,7 @@ def swing_arm(skeleton, s, across, depth):
 
 def pose_frame(skeleton, frame, ankles, level):
     across, body, depth = across_at(frame), across_at(frame + LEAD), depths_at(frame)
-    move_hips(skeleton, body)
+    move_hips(skeleton, body, twist_at(frame + LEAD))
     steady_head(skeleton, level)
     for s in "lr":
         reach_leg(skeleton, s, *ankles[s])
