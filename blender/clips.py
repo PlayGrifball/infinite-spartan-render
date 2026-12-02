@@ -21,6 +21,7 @@ def is_held(name):
 
 REST = {
     "hips": (0.0, 0.015),  # metres: to the left, down (a little, so the knees are never locked)
+    "seat": (0.0,),  # metres the hips go back, as in a crouch
     "chest": (0.0, 0.0, 0.0),  # degrees: leaning to the left, bent forward, turned to the left
     "head": (0.0, 0.0),  # degrees: turned to the left, bowed
     "l": (0.05, 0.33, -0.52), "r": (0.05, -0.33, -0.52),  # the hands
@@ -59,12 +60,20 @@ CROSSED = pose(r=(0.25, 0.10, -0.22), l=(0.29, -0.10, -0.26), r_elbow=(0.2, -0.8
                hips=(0.05, 0.03), chest=(-3.0, 0.0, 0.0), head=(-8.0, 4.0))
 TAPPING = {**CROSSED, "r_toe": (16.0,)}
 
+# A crouch, bobbing: the Halo taunt. Hips down and back, the chest leaning over them, the head up, arms forward for balance
+CROUCH_ARMS = {"l_elbow": (-0.6, 1.0, -0.3), "r_elbow": (-0.6, -1.0, -0.3), "l_fist": (0.8,), "r_fist": (0.8,)}
+CROUCH_HIGH = pose(hips=(0.0, 0.14), seat=(0.08,), chest=(0.0, 14.0, 0.0), head=(0.0, -10.0),
+                   l=(0.22, 0.34, -0.40), r=(0.22, -0.34, -0.40), **CROUCH_ARMS)
+CROUCH_LOW = pose(hips=(0.0, 0.46), seat=(0.22,), chest=(0.0, 30.0, 0.0), head=(0.0, -22.0),
+                  l=(0.36, 0.32, -0.30), r=(0.36, -0.32, -0.30), **CROUCH_ARMS)
+
 # Each clip: (frame, pose) keys, 30 frames a second, the first at frame 0
 CLIPS = {
     "Dab": [(0, REST), (8, REST), (14, DAB_POSE), (44, DAB_POSE), (52, REST), (60, REST)],
     # Held, not moving: two frames of the one pose, as the model's neutral clip is
     "Salute": [(0, SALUTE_POSE), (1, SALUTE_POSE)],
     "Wave": [(6 * i, WAVE_IN if i % 2 else WAVE_OUT) for i in range(9)],
+    "Teabag": [(0, CROUCH_HIGH), (5, CROUCH_LOW), (10, CROUCH_HIGH)],
     "Nod": [(0, REST), (7, NOD_POSE), (15, REST), (22, NOD_POSE), (30, REST)],
     "Clap": [(5 * i, CLAP_TOGETHER if i % 2 else CLAP_APART) for i in range(5)],
     "Impatient": [(5 * i, TAPPING if i % 2 else CROSSED) for i in range(9)],
@@ -94,7 +103,7 @@ def turn_degrees(skeleton, bone, axis, degrees):
 def move_body(skeleton, at):
     """The hips, then the chest and the head on them."""
     left, down = at["hips"]
-    skeleton.shift("b_pelvis", (0.0, left, -down))
+    skeleton.shift("b_pelvis", (-at["seat"][0], left, -down))
     lean, bend, twist = at["chest"]
     turn_degrees(skeleton, "b_spine1", (1.0, 0.0, 0.0), -lean)
     turn_degrees(skeleton, "b_spine1", (0.0, 1.0, 0.0), bend)

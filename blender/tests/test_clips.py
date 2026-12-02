@@ -271,3 +271,17 @@ def test_a_palm_is_read_off_the_knuckles_and_mirrors_from_one_hand_to_the_other(
     assert left == pytest.approx((right[0], -right[1], right[2])), "the stand-in's hands are mirror images"
     fingers = fingers_of(skeleton, "l")
     assert sum(a * b for a, b in zip(left, fingers)) == pytest.approx(0, abs=1e-9), "square to the fingers"
+
+
+def test_the_teabag_bobs_a_crouch_down_and_back_with_the_arms_forward(keyed):
+    heights = [at(keyed, "Teabag", frame, "b_pelvis")[1][2] for frame in range(11)]
+    standing = at(keyed, "Nod", 0, "b_pelvis")[1][2]
+    assert all(height < standing - 0.1 for height in heights), "never fully up"
+    assert heights[5] == min(heights) and heights[0] - heights[5] > 0.25, "a deep bob"
+    assert heights[0] == pytest.approx(heights[10])
+    assert at(keyed, "Teabag", 5, "b_pelvis")[1][0] < -0.15, "the hips go back"
+    assert q_rotate(at(keyed, "Teabag", 5, "b_spine1")[0], (0.0, 0.0, 1.0))[0] > 0.3, "the chest leans over them"
+    for s in "lr":
+        knee, hip = at(keyed, "Teabag", 5, f"b_{s}_calf")[1], at(keyed, "Teabag", 5, f"b_{s}_thigh")[1]
+        assert knee[0] > hip[0] + 0.2, "knees forward"
+        assert at(keyed, "Teabag", 5, f"b_{s}_hand")[1][0] > hip[0] + 0.2, "hands out in front"
