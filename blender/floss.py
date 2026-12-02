@@ -2,9 +2,10 @@
 
 It works from joint positions in the world, so the bones' own axes do not matter. The Spartan faces +X and its left is
 +Y. The arms stay straight and swing from side to side together, as a pair pointing the same way, while the hips go the
-other way. Six swings make a loop (30 frames a second): arms to the left in front of the body; to the right with the hips
-between them (the right arm behind the body, the left across the front); to the left in front; then the same mirrored.
-An arm goes behind the body, and comes back, only round its own hip, never through the body or across the back.
+other way. Six swings make a loop (30 frames a second): arms to the left, both in front of the body; to the right with
+the hips between them (the left arm sweeps across behind the back, the right is in front); to the left, both in front;
+then the same mirrored. An arm changes between in front and behind only while it is out on its own side, round its own
+hip, never through the body.
 
 The motion is written against a skeleton that can say where a bone is and turn it (Skeleton in this module's
 BlenderSkeleton, and a stand-in in the tests); make() is the Blender end of it.
@@ -15,29 +16,38 @@ from vecmath import add, cross, length, q_axis_angle, q_between, q_conj, q_mul, 
 
 SWING = 8  # frames a swing
 # The end each swing starts from: the side the arms are on (1 the Spartan's left, -1 its right), and the arm that is
-# behind the body there (None: both are in front)
-ENDS = [(1, None), (-1, "r"), (1, None), (-1, None), (1, "l"), (-1, None)]
+# across behind the back there (None: both are in front)
+ENDS = [(1, None), (-1, "l"), (1, None), (-1, None), (1, "r"), (-1, None)]
 FRAMES = SWING * len(ENDS)
 # Degrees from straight down an arm points to the side at the end of a swing: out on its own side, and across the body
 # (further, as its shoulder is the far one, so the fists end near each other beside the hip)
 TILT_OWN, TILT_CROSS = 38.0, 52.0
-HANG = 0.22  # how far out to its own side (a tangent) an arm is kept as it passes the middle, clear of its hip
+HANG = 0.34  # how far out to its own side (a tangent) an arm is kept as it passes the middle, clear of its hip
 FRONT_OWN, FRONT_CROSS = 16.0, 38.0  # degrees forward of straight down, in front: on its own side, and across the body
-BACK = 20.0  # degrees back of straight down, behind the body
-SWITCH = 0.75  # how far towards the end of the swing on its own side an arm has got when it is fully behind
+BACK_OWN, BACK_CROSS = 14.0, 34.0  # degrees back of straight down, behind: beside its own hip, and across the back
+SWITCH = 0.75  # how far out on its own side an arm is before it starts round its hip to go behind
 HIPS = 0.16  # metres to the side
 DIP = 0.045  # metres the hips sit down, so the legs can reach out
 BOUNCE = 0.03  # metres lower again at the ends of a swing
 LEAD = 1.0  # frames the hips (and chest) go ahead of the arms
 YAW = 4.0  # degrees the pelvis turns with the arms
-TWIST = 10.0  # degrees the chest turns the arms' way
+# Degrees the chest turns: towards the arms while both are in front, and the other way while one is across the back, so
+# the far shoulder leads and a straight arm passes outside the chest armour, not through it
+TWIST = 32.0
 EASE = 0.6  # below 1 the arms snap through the middle of a swing and settle at the ends
 LEAN = 0.22  # how far the chest leans the arms' way
 HEAD_HELD = 0.8  # how much of the chest's lean and turn the head stays out of
-PAULDRON_HELD = 0.8  # how much of an arm's swing the shoulder armour stays out of
+# The shoulder armour goes with its arm, covering the joint. On an arm across the back it is rolled this many degrees
+# about the arm (towards the back of the shoulder), or it hangs under the arm like a bowl
+PAD_ROLL_BEHIND = 100.0
 STANCE = 0.03  # metres the feet are set further apart than the rig's rest pose has them (the legs are not taken from the neutral stance)
 # The bones the neutral stance's pose is kept for, so the shoulder armour and the helper bones sit as the game puts them
 UPPER = ("clav", "scap", "shoulder", "upperarm", "forearm", "elbow", "hand", "index", "middle", "ring", "pinky", "thumb", "grip")
+# The shoulder's twist bones, children of the upper arm: each takes back out a share of the upper arm's turn about its own
+# length (all of it at the shoulder, less towards the elbow), as the game's own animations have them, so the shoulder's
+# skin is not wrung round with the arm
+UNTWIST = {"shoulder_fixup": 1.0, "shoulder_helper1": 1.0, "shoulder_helper2": 0.75, "shoulder_helper3": 0.5, "shoulder_helper4": 0.25}
+ALONG = (0.0, 1.0, 0.0)  # a bone's own length, in its own axes
 FINGERS = ("index", "middle", "ring", "pinky", "thumb")
 CURL = {"thumb": (20, 30, 25), "other": (45, 65, 45)}  # degrees, per joint
 UP = (0.0, 0.0, 1.0)
@@ -62,9 +72,24 @@ def depths_at(frame):
 
 
 def depth_of(own):
-    """In front (1) while the arm is across the body, behind (-1) by the time it is out on its own side."""
+    """In front (1) while the arm is out on its own side, behind (-1) by the time it is back level with its hip, and
+    on across the back."""
     u = min(max(own / SWITCH, 0.0), 1.0)
-    return 1 - 2 * u * u * (3 - 2 * u)
+    return 2 * u * u * (3 - 2 * u) - 1
+
+
+def end_twist(end):
+    """Which way the chest is turned at an end: 1 to the Spartan's left, -1 to its right."""
+    side, behind = ENDS[end % len(ENDS)]
+    return side if behind is None else -side
+
+
+def twist_at(frame):
+    """How far the chest is turned at a frame, -1 to 1, easing from one end's turn to the next's."""
+    where = frame % FRAMES
+    swing = int(where // SWING)
+    u = (1 - math.cos(math.pi * (where / SWING - swing))) / 2
+    return end_twist(swing) + (end_twist(swing + 1) - end_twist(swing)) * u
 
 
 def is_upper(name):
@@ -82,13 +107,13 @@ def aim(skeleton, bone, child, direction):
     return rotation
 
 
-def move_hips(skeleton, body):
-    """The hips to the other side from the arms and down, the chest leaning and turning the arms' way."""
+def move_hips(skeleton, body, twist):
+    """The hips to the other side from the arms and down, the chest leaning the arms' way and turned by twist."""
     skeleton.shift("b_pelvis", (0.0, -HIPS * body, -DIP - BOUNCE * abs(body)))
     skeleton.turn("b_pelvis", q_between(UP, (0.0, -0.10 * body, 1.0)))
     skeleton.turn("b_pelvis", q_axis_angle(UP, math.radians(YAW) * body))
     skeleton.turn("b_spine1", q_between(UP, (0.0, LEAN * body, 1.0)))
-    skeleton.turn("b_spine1", q_axis_angle(UP, math.radians(TWIST) * body))
+    skeleton.turn("b_spine1", q_axis_angle(UP, math.radians(TWIST) * twist))
 
 
 def steady_head(skeleton, level):
@@ -135,7 +160,8 @@ def arm_direction(s, across, depth):
     tilt = TILT_CROSS + (TILT_OWN - TILT_CROSS) * own
     side = math.tan(math.radians(tilt) * across) + outward * HANG * (1 - abs(across))
     front = FRONT_OWN + (FRONT_CROSS - FRONT_OWN) * (1 - own)
-    forward = math.tan(math.radians(-BACK + (front + BACK) * (depth + 1) / 2))
+    back = BACK_OWN + (BACK_CROSS - BACK_OWN) * (1 - own)
+    forward = math.tan(math.radians(-back + (front + back) * (depth + 1) / 2))
     return unit((forward, side, -1.0))
 
 
@@ -163,20 +189,44 @@ def curl_joint(skeleton, bone, after, before, palm, degrees):
         skeleton.turn(bone, q_axis_angle(axis, math.radians(degrees)))
 
 
+def twist_of(skeleton, bone, parent):
+    """How far a bone is turned about its own length against its parent, from how the two rest: radians."""
+    rest = q_mul(q_conj(skeleton.rest_rotation(bone)), skeleton.rest_rotation(parent))
+    w, _, y, _ = q_mul(rest, q_mul(q_conj(skeleton.world(parent)[0]), skeleton.world(bone)[0]))
+    angle = 2 * math.atan2(y, w)
+    return (angle + math.pi) % (2 * math.pi) - math.pi
+
+
+def untwist_shoulder(skeleton, s):
+    """Sets the shoulder's twist bones for where the upper arm has got to."""
+    upper, clav = f"b_{s}_upperarm", f"b_{s}_clav"
+    if not skeleton.has(clav):
+        return
+    twist = twist_of(skeleton, upper, clav)
+    carried = q_mul(skeleton.world(upper)[0], q_conj(skeleton.rest_rotation(upper)))
+    for part, share in UNTWIST.items():
+        bone = f"b_{s}_{part}"
+        if skeleton.has(bone):
+            wanted = q_mul(carried, q_mul(skeleton.rest_rotation(bone), q_axis_angle(ALONG, -twist * share)))
+            skeleton.turn(bone, q_mul(wanted, q_conj(skeleton.world(bone)[0])))
+
+
 def swing_arm(skeleton, s, across, depth):
-    """One straight arm, from the shoulder; the shoulder armour follows part of the swing."""
+    """One straight arm, from the shoulder; the shoulder armour goes with it."""
     upper, fore, hand = f"b_{s}_upperarm", f"b_{s}_forearm", f"b_{s}_hand"
     direction = arm_direction(s, across, depth)
     swung = aim(skeleton, upper, fore, direction)
     if skeleton.has(f"{upper}_fixup"):
-        skeleton.turn(f"{upper}_fixup", q_part(q_conj(swung), PAULDRON_HELD))
+        roll = math.radians(PAD_ROLL_BEHIND) * (-1 if s == "l" else 1) * (1 - depth) / 2
+        skeleton.turn(f"{upper}_fixup", q_axis_angle(direction, roll))
+    untwist_shoulder(skeleton, s)
     aim(skeleton, fore, hand, direction)
     make_fists(skeleton, s, upper)
 
 
 def pose_frame(skeleton, frame, ankles, level):
     across, body, depth = across_at(frame), across_at(frame + LEAD), depths_at(frame)
-    move_hips(skeleton, body)
+    move_hips(skeleton, body, twist_at(frame + LEAD))
     steady_head(skeleton, level)
     for s in "lr":
         reach_leg(skeleton, s, *ankles[s])

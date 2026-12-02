@@ -21,6 +21,8 @@ def build():
         add_bone(f"b_{s}_clav", "b_spine1", (0.0, side * 0.1, 1.55))
         add_bone(f"b_{s}_upperarm", f"b_{s}_clav", (0.0, side * 0.22, 1.5))
         add_bone(f"b_{s}_upperarm_fixup", f"b_{s}_upperarm", (0.0, side * 0.22, 1.5))
+        add_bone(f"b_{s}_shoulder_helper1", f"b_{s}_upperarm", (0.0, side * 0.22, 1.5))
+        add_bone(f"b_{s}_shoulder_helper4", f"b_{s}_upperarm", (0.0, side * 0.22, 1.3))
         add_bone(f"b_{s}_forearm", f"b_{s}_upperarm", (0.0, side * 0.22, 1.2))
         add_bone(f"b_{s}_hand", f"b_{s}_forearm", (0.0, side * 0.22, 0.95))
         for k, finger in enumerate(("index", "middle", "ring", "pinky", "thumb")):
