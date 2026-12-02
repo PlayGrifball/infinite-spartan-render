@@ -49,9 +49,6 @@ WAVE_OUT = pose(r=(0.12, -0.64, 0.38), r_elbow=(0.1, -1.0, -0.5), r_fist=(0.0,),
                 r_fingers=(0.0, -0.45, 1.0))
 WAVE_IN = pose(r=(0.12, -0.22, 0.46), r_elbow=(0.1, -1.0, -0.5), r_fist=(0.0,), r_palm=(1.0, 0.0, 0.0),
                r_fingers=(0.0, 0.45, 1.0))
-FLEX_POSE = pose(l=(0.02, 0.40, 0.26), r=(0.02, -0.40, 0.26), l_elbow=(0.0, 1.0, 0.05), r_elbow=(0.0, -1.0, 0.05),
-                 l_fist=(1.0,), r_fist=(1.0,))
-FLEX_SQUEEZE = {**FLEX_POSE, "l": (0.02, 0.33, 0.31), "r": (0.02, -0.33, 0.31)}
 NOD_POSE = pose(head=(0.0, 16.0), chest=(0.0, 3.0, 0.0))
 # Open hands, palm to palm, the fingers pointing forward and up; the wrists come to a hand's thickness apart
 CLAP_HANDS = {"l_elbow": (-0.2, 0.6, -1.0), "r_elbow": (-0.2, -0.6, -1.0), "l_fist": (0.0,), "r_fist": (0.0,),
@@ -65,11 +62,9 @@ TAPPING = {**CROSSED, "r_toe": (16.0,)}
 # Each clip: (frame, pose) keys, 30 frames a second, the first at frame 0
 CLIPS = {
     "Dab": [(0, REST), (8, REST), (14, DAB_POSE), (44, DAB_POSE), (52, REST), (60, REST)],
-    "Salute": [(0, REST), (6, REST), (12, SALUTE_POSE), (60, SALUTE_POSE), (68, REST), (80, REST)],
+    # Held, not moving: two frames of the one pose, as the model's neutral clip is
+    "Salute": [(0, SALUTE_POSE), (1, SALUTE_POSE)],
     "Wave": [(6 * i, WAVE_IN if i % 2 else WAVE_OUT) for i in range(9)],
-    "Flex": [(0, FLEX_POSE), (12, FLEX_SQUEEZE), (24, FLEX_POSE),
-             (40, {**FLEX_SQUEEZE, "chest": (14.0, 0.0, 12.0)}), (56, FLEX_POSE),
-             (72, {**FLEX_SQUEEZE, "chest": (-14.0, 0.0, -12.0)}), (88, FLEX_POSE), (96, FLEX_POSE)],
     "Nod": [(0, REST), (7, NOD_POSE), (15, REST), (22, NOD_POSE), (30, REST)],
     "Clap": [(5 * i, CLAP_TOGETHER if i % 2 else CLAP_APART) for i in range(5)],
     "Impatient": [(5 * i, TAPPING if i % 2 else CROSSED) for i in range(9)],
