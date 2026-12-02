@@ -24,12 +24,12 @@ def test_the_arms_snap_through_the_middle_and_stay_out_at_the_ends():
 
 
 def test_the_hips_pass_between_the_arms_on_every_third_swing_one_side_then_the_other():
-    assert [behind for _, behind in floss.ENDS] == [None, "r", None, None, "l", None]
+    assert [behind for _, behind in floss.ENDS] == [None, "l", None, None, "r", None]
 
 
-def test_an_arm_only_goes_behind_the_body_on_its_own_side():
+def test_the_arm_behind_is_the_one_from_the_far_side_sweeping_across_the_back():
     for side, arm in floss.ENDS:
-        assert arm is None or side == (1 if arm == "l" else -1)
+        assert arm is None or side == (-1 if arm == "l" else 1)
 
 
 def test_at_each_end_only_the_arm_the_end_names_is_behind():
@@ -44,13 +44,13 @@ def test_the_arms_are_never_both_behind_and_the_depths_loop():
     assert floss.depths_at(floss.FRAMES) == pytest.approx(floss.depths_at(0))
 
 
-def test_an_arm_is_in_front_while_across_the_body_and_goes_behind_as_it_gets_out_on_its_own_side():
-    assert floss.depth_of(-1.0) == 1 and floss.depth_of(0.0) == 1, "across the body and at the middle: in front"
-    assert floss.depth_of(floss.SWITCH) == -1 and floss.depth_of(1.0) == -1, "out on its own side: behind"
-    assert floss.depth_of(floss.SWITCH / 2) == pytest.approx(0), "half way, beside its hip"
-    # Into the end that has the right arm behind, and out of it again, the same way
-    into = [floss.depths_at(frame)[0] for frame in range(floss.SWING + 1)]
-    out = [floss.depths_at(frame)[0] for frame in range(floss.SWING, 2 * floss.SWING + 1)]
+def test_an_arm_goes_behind_round_its_own_hip_and_is_behind_all_the_way_across_the_back():
+    assert floss.depth_of(1.0) == 1 and floss.depth_of(floss.SWITCH) == 1, "out on its own side: in front"
+    assert floss.depth_of(0.0) == -1 and floss.depth_of(-1.0) == -1, "level with its hip, and across the body: behind"
+    assert floss.depth_of(floss.SWITCH / 2) == pytest.approx(0), "half way round, beside its hip"
+    # Into the end that has the left arm behind, and out of it again, the same way
+    into = [floss.depths_at(frame)[1] for frame in range(floss.SWING + 1)]
+    out = [floss.depths_at(frame)[1] for frame in range(floss.SWING, 2 * floss.SWING + 1)]
     assert into == sorted(into, reverse=True) and out == sorted(out)
     assert into[0] == 1 and into[-1] == pytest.approx(-1) and out[-1] == 1
 
@@ -71,11 +71,13 @@ def test_the_arms_pass_the_middle_hanging_apart_each_out_on_its_own_side():
     assert left[1] == pytest.approx(-right[1]) and left[0] == pytest.approx(right[0])
 
 
-def test_an_arm_behind_points_back_and_out_to_its_own_side_and_beside_the_hip_neither_way():
-    behind = floss.arm_direction("r", -1.0, -1.0)
-    assert behind[0] < -0.2 and behind[1] < -0.4 and behind[2] < -0.5
-    beside = floss.arm_direction("r", -floss.SWITCH / 2, 0.0)
-    assert abs(beside[0]) < 0.1 and beside[1] < -0.2, "level with the body only while out to the side"
+def test_an_arm_behind_points_back_and_across_to_the_far_side_and_beside_its_hip_neither_way():
+    behind = floss.arm_direction("l", -1.0, -1.0)
+    assert behind[0] < -0.3 and behind[1] < -0.4 and behind[2] < -0.4, "back, across to the right, down"
+    hanging = floss.arm_direction("l", 0.0, -1.0)
+    assert behind[0] / -behind[2] < hanging[0] / -hanging[2] < 0, "angled further back across the back than beside its own hip"
+    beside = floss.arm_direction("l", floss.SWITCH / 2, 0.0)
+    assert abs(beside[0]) < 0.1 and beside[1] > 0.2, "level with the body only while out to its own side"
     assert all(math.sqrt(sum(c * c for c in d)) == pytest.approx(1) for d in (behind, beside))
 
 

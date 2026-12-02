@@ -2,9 +2,10 @@
 
 It works from joint positions in the world, so the bones' own axes do not matter. The Spartan faces +X and its left is
 +Y. The arms stay straight and swing from side to side together, as a pair pointing the same way, while the hips go the
-other way. Six swings make a loop (30 frames a second): arms to the left in front of the body; to the right with the hips
-between them (the right arm behind the body, the left across the front); to the left in front; then the same mirrored.
-An arm goes behind the body, and comes back, only round its own hip, never through the body or across the back.
+other way. Six swings make a loop (30 frames a second): arms to the left, both in front of the body; to the right with
+the hips between them (the left arm sweeps across behind the back, the right is in front); to the left, both in front;
+then the same mirrored. An arm changes between in front and behind only while it is out on its own side, round its own
+hip, never through the body.
 
 The motion is written against a skeleton that can say where a bone is and turn it (Skeleton in this module's
 BlenderSkeleton, and a stand-in in the tests); make() is the Blender end of it.
@@ -15,16 +16,16 @@ from vecmath import add, cross, length, q_axis_angle, q_between, q_conj, q_mul, 
 
 SWING = 8  # frames a swing
 # The end each swing starts from: the side the arms are on (1 the Spartan's left, -1 its right), and the arm that is
-# behind the body there (None: both are in front)
-ENDS = [(1, None), (-1, "r"), (1, None), (-1, None), (1, "l"), (-1, None)]
+# across behind the back there (None: both are in front)
+ENDS = [(1, None), (-1, "l"), (1, None), (-1, None), (1, "r"), (-1, None)]
 FRAMES = SWING * len(ENDS)
 # Degrees from straight down an arm points to the side at the end of a swing: out on its own side, and across the body
 # (further, as its shoulder is the far one, so the fists end near each other beside the hip)
 TILT_OWN, TILT_CROSS = 38.0, 52.0
-HANG = 0.22  # how far out to its own side (a tangent) an arm is kept as it passes the middle, clear of its hip
+HANG = 0.34  # how far out to its own side (a tangent) an arm is kept as it passes the middle, clear of its hip
 FRONT_OWN, FRONT_CROSS = 16.0, 38.0  # degrees forward of straight down, in front: on its own side, and across the body
-BACK = 20.0  # degrees back of straight down, behind the body
-SWITCH = 0.75  # how far towards the end of the swing on its own side an arm has got when it is fully behind
+BACK_OWN, BACK_CROSS = 14.0, 34.0  # degrees back of straight down, behind: beside its own hip, and across the back
+SWITCH = 0.75  # how far out on its own side an arm is before it starts round its hip to go behind
 HIPS = 0.16  # metres to the side
 DIP = 0.045  # metres the hips sit down, so the legs can reach out
 BOUNCE = 0.03  # metres lower again at the ends of a swing
@@ -62,9 +63,10 @@ def depths_at(frame):
 
 
 def depth_of(own):
-    """In front (1) while the arm is across the body, behind (-1) by the time it is out on its own side."""
+    """In front (1) while the arm is out on its own side, behind (-1) by the time it is back level with its hip, and
+    on across the back."""
     u = min(max(own / SWITCH, 0.0), 1.0)
-    return 1 - 2 * u * u * (3 - 2 * u)
+    return 2 * u * u * (3 - 2 * u) - 1
 
 
 def is_upper(name):
@@ -135,7 +137,8 @@ def arm_direction(s, across, depth):
     tilt = TILT_CROSS + (TILT_OWN - TILT_CROSS) * own
     side = math.tan(math.radians(tilt) * across) + outward * HANG * (1 - abs(across))
     front = FRONT_OWN + (FRONT_CROSS - FRONT_OWN) * (1 - own)
-    forward = math.tan(math.radians(-BACK + (front + BACK) * (depth + 1) / 2))
+    back = BACK_OWN + (BACK_CROSS - BACK_OWN) * (1 - own)
+    forward = math.tan(math.radians(-back + (front + back) * (depth + 1) / 2))
     return unit((forward, side, -1.0))
 
 
