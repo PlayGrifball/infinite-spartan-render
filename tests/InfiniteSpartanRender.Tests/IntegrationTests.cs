@@ -203,7 +203,7 @@ public class IntegrationTests
         }
     }
 
-    private static readonly string[] OwnClips = ["Floss", "Dab", "Salute", "Wave", "Nod", "Clap", "Impatient"];
+    private static readonly string[] OwnClips = ["Floss", "Dab", "Salute", "Wave", "Teabag", "Twerk", "Nod", "Clap", "Impatient"];
     private static readonly string[] Clips = ["neutral", "stance", .. OwnClips];
     private static readonly string[] HammerAndSwordClips = ["neutral", "stance", "Ruthless War Club", "Captain's Pride", .. OwnClips];
 

@@ -271,3 +271,47 @@ def test_a_palm_is_read_off_the_knuckles_and_mirrors_from_one_hand_to_the_other(
     assert left == pytest.approx((right[0], -right[1], right[2])), "the stand-in's hands are mirror images"
     fingers = fingers_of(skeleton, "l")
     assert sum(a * b for a, b in zip(left, fingers)) == pytest.approx(0, abs=1e-9), "square to the fingers"
+
+
+def test_the_teabag_bobs_a_crouch_down_and_back_with_the_arms_forward(keyed):
+    heights = [at(keyed, "Teabag", frame, "b_pelvis")[1][2] for frame in range(11)]
+    standing = at(keyed, "Nod", 0, "b_pelvis")[1][2]
+    assert all(height < standing - 0.1 for height in heights), "never fully up"
+    assert heights[5] == min(heights) and heights[0] - heights[5] > 0.25, "a deep bob"
+    assert heights[0] == pytest.approx(heights[10])
+    assert at(keyed, "Teabag", 5, "b_pelvis")[1][0] < -0.15, "the hips go back"
+    assert q_rotate(at(keyed, "Teabag", 5, "b_spine1")[0], (0.0, 0.0, 1.0))[0] > 0.3, "the chest leans over them"
+    for s in "lr":
+        knee, hip = at(keyed, "Teabag", 5, f"b_{s}_calf")[1], at(keyed, "Teabag", 5, f"b_{s}_thigh")[1]
+        assert knee[0] > hip[0] + 0.2, "knees forward"
+        assert at(keyed, "Teabag", 5, f"b_{s}_hand")[1][0] > hip[0] + 0.2, "hands out in front"
+
+
+def test_the_twerk_pops_the_pelvis_up_and_tucks_it_while_the_chest_stays_put(keyed):
+    def seat_up(frame):
+        # How far the pelvis is tipped forward: its own forward axis points down as the seat comes up
+        return -q_rotate(at(keyed, "Twerk", frame, "b_pelvis")[0], (1.0, 0.0, 0.0))[2]
+
+    assert [seat_up(frame) > 0.35 for frame in (4, 12, 20, 28)] == [True] * 4, "popped"
+    assert [seat_up(frame) < -0.15 for frame in (0, 8, 16, 24, 32)] == [True] * 5, "tucked"
+    popped, tucked = (at(keyed, "Twerk", frame, "b_spine1")[0] for frame in (4, 8))
+    assert q_angle(floss.q_mul(popped, floss.q_conj(tucked))) == pytest.approx(0, abs=1e-6), "the chest holds still"
+    sides = [at(keyed, "Twerk", frame, "b_pelvis")[1][1] for frame in (4, 20, 28)]
+    assert sides[1] > sides[0] + 0.05 and sides[2] < sides[0] - 0.05, "off to each side"
+
+
+def test_the_twerk_squats_wide_with_each_hand_on_its_own_thigh(keyed):
+    standing = FakeSkeleton().world("b_l_foot")[1][1]
+    assert at(keyed, "Twerk", 0, "b_l_foot")[1][1] > standing + floss.STANCE + 0.08, "feet apart"
+    assert at(keyed, "Twerk", 0, "b_r_foot")[1][1] < -standing - 0.08
+    for frame in (0, 4, 20):
+        assert at(keyed, "Twerk", frame, "b_pelvis")[1][2] < 1.0, "low"
+        for s in "lr":
+            hip, knee, hand = (at(keyed, "Twerk", frame, f"b_{s}_{bone}")[1] for bone in ("thigh", "calf", "hand"))
+            along = tuple(a + clips.THIGH_ALONG * (b - a) for a, b in zip(hip, knee))
+            assert length(sub(hand, along)) < 0.2, f"frame {frame}, hand {s} on its thigh"
+
+
+def test_a_hand_part_way_to_its_thigh_is_between_where_it_was_and_the_thigh():
+    free, part, on = (posed(clips.pose(on_thighs=(share,))).world("b_l_hand")[1] for share in (0.0, 0.5, 1.0))
+    assert min(free[0], on[0]) - 0.05 <= part[0] <= max(free[0], on[0]) + 0.05 and part != free and part != on
