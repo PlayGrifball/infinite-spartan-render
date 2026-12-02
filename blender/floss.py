@@ -1,11 +1,10 @@
 """The floss, keyed onto a Spartan's skeleton, for a clip of the model. Written for this renderer (not a game animation).
 
 It works from joint positions in the world, so the bones' own axes do not matter. The Spartan faces +X and its left is
-+Y. The arms stay straight and swing together from side to side, the hips going the other way, so that the hips pass
-between the fists. Two swings make a loop (30 frames a second). At the end of every swing both arms point to one side,
-split front and back: the arm of that side is swung back behind its own hip and the other is swung forward across the
-front of the body, so from the side one arm is ahead of the body and one behind it. They change over as they sweep
-across: an arm comes forward round its own hip (never through the body or across the back) and goes across the front.
++Y. The arms stay straight and swing from side to side together, as a pair pointing the same way, while the hips go the
+other way. Six swings make a loop (30 frames a second): arms to the left in front of the body; to the right with the hips
+between them (the right arm behind the body, the left across the front); to the left in front; then the same mirrored.
+An arm goes behind the body, and comes back, only round its own hip, never through the body or across the back.
 
 The motion is written against a skeleton that can say where a bone is and turn it (Skeleton in this module's
 BlenderSkeleton, and a stand-in in the tests); make() is the Blender end of it.
@@ -14,25 +13,24 @@ import math
 
 from vecmath import add, cross, length, q_axis_angle, q_between, q_conj, q_mul, q_part, q_rotate, scale, sub, unit
 
-SWING = 10  # frames a swing
-# The end each swing starts from: the side the arms are on (1 the Spartan's left, -1 its right), and the arm behind the
-# body there (the other is across the front)
-ENDS = [(1, "l"), (-1, "r")]
+SWING = 8  # frames a swing
+# The end each swing starts from: the side the arms are on (1 the Spartan's left, -1 its right), and the arm that is
+# behind the body there (None: both are in front)
+ENDS = [(1, None), (-1, "r"), (1, None), (-1, None), (1, "l"), (-1, None)]
 FRAMES = SWING * len(ENDS)
-# Where a fist is headed, in metres from the middle of the hips (the arm stays straight, so it is the way the arm points)
-OWN, CROSS = 0.64, 0.34  # to the side while in front: out on its own side, and across the body at the end of a swing
-HANG = 0.22  # to its own side as it passes the middle
-FRONT = 0.44  # forward, in front of the body
-BEHIND = (-0.50, 0.30, 0.02)  # behind the body: back, to its own side, up
-CLEAR = 0.08  # further out as it passes its own hip on the way behind
-DROP = -0.02  # up, in front of the body
-SWITCH = 0.8  # the share of a swing, either side of its end, an arm takes to go behind the body and come back
-HIPS = 0.14  # metres to the side
+# Degrees from straight down an arm points to the side at the end of a swing: out on its own side, and across the body
+# (further, as its shoulder is the far one, so the fists end near each other beside the hip)
+TILT_OWN, TILT_CROSS = 38.0, 52.0
+HANG = 0.22  # how far out to its own side (a tangent) an arm is kept as it passes the middle, clear of its hip
+FRONT_OWN, FRONT_CROSS = 16.0, 38.0  # degrees forward of straight down, in front: on its own side, and across the body
+BACK = 20.0  # degrees back of straight down, behind the body
+SWITCH = 0.75  # how far towards the end of the swing on its own side an arm has got when it is fully behind
+HIPS = 0.16  # metres to the side
 DIP = 0.045  # metres the hips sit down, so the legs can reach out
 BOUNCE = 0.03  # metres lower again at the ends of a swing
 LEAD = 1.0  # frames the hips (and chest) go ahead of the arms
 YAW = 4.0  # degrees the pelvis turns with the arms
-TWIST = 18.0  # degrees the chest turns the arms' way
+TWIST = 10.0  # degrees the chest turns the arms' way
 EASE = 0.6  # below 1 the arms snap through the middle of a swing and settle at the ends
 LEAN = 0.22  # how far the chest leans the arms' way
 HEAD_HELD = 0.8  # how much of the chest's lean and turn the head stays out of
@@ -53,17 +51,20 @@ def across_at(frame):
     return math.copysign(abs(c) ** EASE, c) * ENDS[swing][0]
 
 
-def behind_at(frame):
-    """How far behind the body each arm is, (right, left): 1 at the end of a swing that has it behind, 0 in front."""
-    at = (frame % FRAMES) / SWING
-    return tuple(behind_near(at, s) for s in "rl")
+def depths_at(frame):
+    """Where each arm is against the body, (right, left): 1 in front, -1 behind. Only the arm an end of this swing has
+    behind goes there, and by how far out on its own side it is, so it rounds its own hip."""
+    where = frame % FRAMES
+    swing = int(where // SWING)
+    behind = {ENDS[swing][1], ENDS[(swing + 1) % len(ENDS)][1]}
+    across = across_at(frame)
+    return tuple(depth_of(across * outward) if s in behind else 1.0 for s, outward in (("r", -1), ("l", 1)))
 
 
-def behind_near(at, arm):
-    """How far behind an arm is, by how many swings it is from the nearest end that has it there (the loop goes round)."""
-    away = min(min(abs(at - end), len(ENDS) - abs(at - end)) for end, (_, behind) in enumerate(ENDS) if behind == arm)
-    u = min(max(1 - away / SWITCH, 0.0), 1.0)
-    return u * u * (3 - 2 * u)
+def depth_of(own):
+    """In front (1) while the arm is across the body, behind (-1) by the time it is out on its own side."""
+    u = min(max(own / SWITCH, 0.0), 1.0)
+    return 1 - 2 * u * u * (3 - 2 * u)
 
 
 def is_upper(name):
@@ -127,16 +128,15 @@ def reach_leg(skeleton, s, ankle, foot_rotation):
     skeleton.turn(foot, q_mul(foot_rotation, q_conj(skeleton.world(foot)[0])))
 
 
-def fist_target(s, across, behind):
-    """Where an arm's fist is headed from the middle of the hips: (forward, to the Spartan's left, up)."""
+def arm_direction(s, across, depth):
+    """Which way a straight arm points from its shoulder: (forward, to the Spartan's left, up)."""
     outward = 1 if s == "l" else -1
     own = (1 + across * outward) / 2  # 1 at its own side, 0 across the body
-    # Kept apart from the other fist as they pass the middle
-    side = across * (CROSS + (OWN - CROSS) * own) + outward * HANG * (1 - abs(across))
-    back, out, up = BEHIND
-    # Round its own hip, not through it
-    clear = outward * CLEAR * math.sin(math.pi * behind)
-    return (FRONT + (back - FRONT) * behind, side + (outward * out - side) * behind + clear, DROP + (up - DROP) * behind)
+    tilt = TILT_CROSS + (TILT_OWN - TILT_CROSS) * own
+    side = math.tan(math.radians(tilt) * across) + outward * HANG * (1 - abs(across))
+    front = FRONT_OWN + (FRONT_CROSS - FRONT_OWN) * (1 - own)
+    forward = math.tan(math.radians(-BACK + (front + BACK) * (depth + 1) / 2))
+    return unit((forward, side, -1.0))
 
 
 def make_fists(skeleton, s, upper):
@@ -163,11 +163,10 @@ def curl_joint(skeleton, bone, after, before, palm, degrees):
         skeleton.turn(bone, q_axis_angle(axis, math.radians(degrees)))
 
 
-def swing_arm(skeleton, s, across, behind):
-    """One straight arm, from the shoulder towards where its fist is headed; the shoulder armour follows part of the
-    swing."""
+def swing_arm(skeleton, s, across, depth):
+    """One straight arm, from the shoulder; the shoulder armour follows part of the swing."""
     upper, fore, hand = f"b_{s}_upperarm", f"b_{s}_forearm", f"b_{s}_hand"
-    direction = sub(add(head(skeleton, "b_pelvis"), fist_target(s, across, behind)), head(skeleton, upper))
+    direction = arm_direction(s, across, depth)
     swung = aim(skeleton, upper, fore, direction)
     if skeleton.has(f"{upper}_fixup"):
         skeleton.turn(f"{upper}_fixup", q_part(q_conj(swung), PAULDRON_HELD))
@@ -176,13 +175,13 @@ def swing_arm(skeleton, s, across, behind):
 
 
 def pose_frame(skeleton, frame, ankles, level):
-    across, body, behind = across_at(frame), across_at(frame + LEAD), behind_at(frame)
+    across, body, depth = across_at(frame), across_at(frame + LEAD), depths_at(frame)
     move_hips(skeleton, body)
     steady_head(skeleton, level)
     for s in "lr":
         reach_leg(skeleton, s, *ankles[s])
     for i, s in enumerate("rl"):
-        swing_arm(skeleton, s, across, behind[i])
+        swing_arm(skeleton, s, across, depth[i])
 
 
 def key_floss(skeleton):
