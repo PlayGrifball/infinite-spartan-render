@@ -131,7 +131,7 @@ def test_the_clap_brings_the_hands_together_in_front_of_the_chest_and_apart_agai
     def gap(frame):
         return length(sub(at(keyed, "Clap", frame, "b_l_hand")[1], at(keyed, "Clap", frame, "b_r_hand")[1]))
 
-    assert gap(5) < 0.1 and gap(15) < 0.1
+    assert gap(5) < 0.12 and gap(15) < 0.12
     assert gap(0) > 0.3 and gap(10) > 0.3
     assert all(at(keyed, "Clap", frame, f"b_{s}_hand")[1][0] > 0.3 for frame in range(21) for s in "lr"), "in front"
 
@@ -197,3 +197,30 @@ def test_make_keys_with_the_clip_it_is_given(monkeypatch):
 
     assert floss.make(armature, {}, "Dab", asked.append) == "Dab"
     assert len(asked) == 1 and asked[0].action == "Dab"
+
+
+def test_the_fingers_start_from_an_open_hand_not_from_the_neutral_stances_fists():
+    assert clips.is_held("b_l_upperarm") and clips.is_held("b_r_hand") and clips.is_held("b_l_shoulder_helper2")
+    assert not clips.is_held("b_l_index1") and not clips.is_held("b_r_thumb3") and not clips.is_held("b_pelvis")
+
+
+def test_a_hand_is_open_for_a_salute_a_wave_and_a_clap_relaxed_at_rest_and_a_fist_for_a_dab_and_a_flex(keyed):
+    def bent(name, frame, arm="r"):
+        # How far a finger joint is turned against its hand
+        finger, hand = at(keyed, name, frame, f"b_{arm}_index2")[0], at(keyed, name, frame, f"b_{arm}_hand")[0]
+        return q_angle(floss.q_mul(finger, floss.q_conj(hand)))
+
+    for name, frame in (("Salute", 30), ("Wave", 0), ("Clap", 5)):
+        assert bent(name, frame) == pytest.approx(0, abs=1e-6), f"{name}: open"
+    assert 0.1 < bent("Salute", 0) < bent("Dab", 30), "relaxed at rest, less than a fist"
+    assert bent("Flex", 0) == pytest.approx(bent("Dab", 30)) and bent("Flex", 0, "l") > 0.5
+    assert bent("Salute", 30, "l") == pytest.approx(bent("Salute", 0, "l")), "the other hand stays relaxed"
+
+
+def test_the_claps_forearms_are_turned_so_the_palms_face_each_other(keyed):
+    for s, way in (("l", 1), ("r", -1)):
+        assert clips.CLAP_TOGETHER[f"{s}_roll"] == (90.0 * way,)
+    plain = FakeSkeleton()
+    clips.apply_pose(plain, {**clips.CLAP_TOGETHER, "l_roll": (0.0,), "r_roll": (0.0,)}, floss.plant_feet(FakeSkeleton()))
+    turned = floss.q_mul(at(keyed, "Clap", 5, "b_l_hand")[0], floss.q_conj(plain.world("b_l_hand")[0]))
+    assert q_angle(turned) == pytest.approx(math.radians(90), abs=1e-6)

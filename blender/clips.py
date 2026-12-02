@@ -6,8 +6,18 @@ pose leaves out is as in REST: standing, arms hanging. A clip's last key is its 
 """
 import math
 
-from floss import aim, bend_for, head, is_upper, make_fists, plant_feet, reach_leg, untwist_shoulder
+from floss import FINGERS, aim, bend_for, head, is_upper, make_fists, plant_feet, reach_leg, untwist_shoulder
 from vecmath import add, length, q_axis_angle, scale, sub
+
+# The neutral stance's fingers are curled nearly into fists, so the fingers are not taken from it: they start from the
+# rig's rest pose, an open hand, and are curled by each pose's amount.
+RELAXED = 0.3
+
+
+def is_held(name):
+    """The bones whose neutral-stance pose a clip starts from: the arms and hands, but not the fingers."""
+    return is_upper(name) and not any(finger in name for finger in FINGERS)
+
 
 REST = {
     "hips": (0.0, 0.015),  # metres: to the left, down (a little, so the knees are never locked)
@@ -16,7 +26,7 @@ REST = {
     "l": (0.05, 0.33, -0.52), "r": (0.05, -0.33, -0.52),  # the hands
     "l_elbow": (-1.0, 0.4, 0.0), "r_elbow": (-1.0, -0.4, 0.0),  # the way each elbow bends
     "l_roll": (0.0,), "r_roll": (0.0,),  # degrees each forearm is turned about its own length
-    "l_fist": (0.0,), "r_fist": (0.0,),  # 1 a fist, 0 the neutral stance's open hand
+    "l_fist": (RELAXED,), "r_fist": (RELAXED,),  # how far each hand is closed: 0 flat and open, 1 a fist
     "l_toe": (0.0,), "r_toe": (0.0,),  # degrees each foot's toes are lifted
 }
 
@@ -27,16 +37,18 @@ def pose(**changes):
 
 DAB_POSE = pose(l=(0.05, 0.62, 0.42), l_elbow=(0.0, 0.0, -1.0), r=(0.24, 0.26, 0.30), r_elbow=(0.6, -0.5, 0.2),
                 l_fist=(1.0,), r_fist=(1.0,), head=(10.0, 32.0), chest=(12.0, 4.0, 10.0), hips=(-0.04, 0.03))
-SALUTE_POSE = pose(r=(0.20, -0.15, 0.36), r_elbow=(0.2, -1.0, 0.0))
-WAVE_OUT = pose(r=(0.12, -0.64, 0.38), r_elbow=(0.1, -1.0, -0.5))
-WAVE_IN = pose(r=(0.12, -0.22, 0.46), r_elbow=(0.1, -1.0, -0.5))
+SALUTE_POSE = pose(r=(0.20, -0.15, 0.36), r_elbow=(0.2, -1.0, 0.0), r_fist=(0.0,))
+WAVE_OUT = pose(r=(0.12, -0.64, 0.38), r_elbow=(0.1, -1.0, -0.5), r_fist=(0.0,))
+WAVE_IN = pose(r=(0.12, -0.22, 0.46), r_elbow=(0.1, -1.0, -0.5), r_fist=(0.0,))
 FLEX_POSE = pose(l=(0.02, 0.40, 0.26), r=(0.02, -0.40, 0.26), l_elbow=(0.0, 1.0, 0.05), r_elbow=(0.0, -1.0, 0.05),
                  l_fist=(1.0,), r_fist=(1.0,))
 FLEX_SQUEEZE = {**FLEX_POSE, "l": (0.02, 0.33, 0.31), "r": (0.02, -0.33, 0.31)}
 NOD_POSE = pose(head=(0.0, 16.0), chest=(0.0, 3.0, 0.0))
-CLAP_ELBOWS = {"l_elbow": (-0.2, 0.8, -0.6), "r_elbow": (-0.2, -0.8, -0.6)}
-CLAP_APART = pose(l=(0.40, 0.25, -0.10), r=(0.40, -0.25, -0.10), **CLAP_ELBOWS)
-CLAP_TOGETHER = pose(l=(0.40, 0.035, -0.10), r=(0.40, -0.035, -0.10), **CLAP_ELBOWS)
+# Open hands, the forearms turned so the palms face each other
+CLAP_ELBOWS = {"l_elbow": (-0.2, 0.8, -0.6), "r_elbow": (-0.2, -0.8, -0.6), "l_fist": (0.0,), "r_fist": (0.0,),
+               "l_roll": (90.0,), "r_roll": (-90.0,)}
+CLAP_APART = pose(l=(0.36, 0.22, -0.16), r=(0.36, -0.22, -0.16), **CLAP_ELBOWS)
+CLAP_TOGETHER = pose(l=(0.36, 0.05, -0.16), r=(0.36, -0.05, -0.16), **CLAP_ELBOWS)
 CROSSED = pose(r=(0.25, 0.10, -0.22), l=(0.29, -0.10, -0.26), r_elbow=(0.2, -0.8, -0.6), l_elbow=(0.2, 0.8, -0.6),
                hips=(0.05, 0.03), chest=(-3.0, 0.0, 0.0), head=(-8.0, 4.0))
 TAPPING = {**CROSSED, "r_toe": (16.0,)}
@@ -118,10 +130,10 @@ def apply_pose(skeleton, at, ankles):
 
 def key_clip(skeleton, keys):
     """Poses and keys every frame of a clip, from its first key to its last."""
-    skeleton.reset(is_upper)
+    skeleton.reset(is_held)
     ankles = plant_feet(skeleton)
     for frame in range(keys[-1][0] + 1):
-        skeleton.reset(is_upper)
+        skeleton.reset(is_held)
         apply_pose(skeleton, pose_at(keys, frame), ankles)
         skeleton.key(frame + 1)
 
