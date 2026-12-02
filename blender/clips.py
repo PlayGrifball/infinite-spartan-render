@@ -28,8 +28,8 @@ def pose(**changes):
 DAB_POSE = pose(l=(0.05, 0.62, 0.42), l_elbow=(0.0, 0.0, -1.0), r=(0.24, 0.26, 0.30), r_elbow=(0.6, -0.5, 0.2),
                 l_fist=(1.0,), r_fist=(1.0,), head=(10.0, 32.0), chest=(12.0, 4.0, 10.0), hips=(-0.04, 0.03))
 SALUTE_POSE = pose(r=(0.20, -0.15, 0.36), r_elbow=(0.2, -1.0, 0.0))
-WAVE_OUT = pose(r=(0.12, -0.54, 0.42), r_elbow=(0.1, -1.0, -0.5))
-WAVE_IN = pose(r=(0.12, -0.30, 0.46), r_elbow=(0.1, -1.0, -0.5))
+WAVE_OUT = pose(r=(0.12, -0.64, 0.38), r_elbow=(0.1, -1.0, -0.5))
+WAVE_IN = pose(r=(0.12, -0.22, 0.46), r_elbow=(0.1, -1.0, -0.5))
 FLEX_POSE = pose(l=(0.02, 0.40, 0.26), r=(0.02, -0.40, 0.26), l_elbow=(0.0, 1.0, 0.05), r_elbow=(0.0, -1.0, 0.05),
                  l_fist=(1.0,), r_fist=(1.0,))
 FLEX_SQUEEZE = {**FLEX_POSE, "l": (0.02, 0.33, 0.31), "r": (0.02, -0.33, 0.31)}
@@ -124,6 +124,11 @@ def key_clip(skeleton, keys):
         skeleton.reset(is_upper)
         apply_pose(skeleton, pose_at(keys, frame), ankles)
         skeleton.key(frame + 1)
+
+
+def own_clips():
+    """Every clip of our own by name, with what keys it onto a skeleton for floss.make (None: the floss itself)."""
+    return {"Floss": None, **{name: keyer(name) for name in CLIPS}}
 
 
 def keyer(name):

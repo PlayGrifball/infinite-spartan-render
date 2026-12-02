@@ -65,6 +65,8 @@ The id is a hash of the loadout and of the Blender script, so asking again retur
 entry per region; it wins over `armor` for that region, and a part that matches no mesh fails the render. A region left out of `armor` gets the core's
 default piece; `coating` left out gets the default coating; `visor` left out gets the core's default visor, and a title not in the catalog's `visors` is refused.
 
+Before a clip of ours changes, look at it from every side: `blender/clip_review.py` takes a GLB the service made and writes one sheet a clip (front, back, left, right and top views of frames spread over it, each arm and the shoulder armour painted a flat colour), and the `clip-review` label on a PR runs it in CI (`clip-review.yml`).
+
 A stance holds a weapon: the action pose item's `weaponTagId` is one of a catalog weapon's `tags`, and that weapon's `coreType` names the
 player's Halo weapon core whose equipped theme gives its coating (null for weapons with no customization). `weapon` puts it in the right hand;
 in a set it is in the stance renders and the GLB's `stance` clip only, never in the neutral pose. The list is `blender/weapons.json`;

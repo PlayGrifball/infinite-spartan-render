@@ -25,7 +25,7 @@ EKUR_ASSETS = "/opt/ekur/assets"
 DEFAULT_STANCE = -1258174396
 # The clips of the model that are not game animations (blender/floss.py, blender/clips.py), each with what keys it
 # (None: the floss); no weapon is held in them
-OWN_CLIPS = {"Floss": None, **{name: clips.keyer(name) for name in clips.CLIPS}}
+OWN_CLIPS = clips.own_clips()
 MOD = "bl_ext.user_default.ekur"
 HASHED = re.compile(r"-?\d+_-?\d+_-?\d+(\.\d+)?")
 
