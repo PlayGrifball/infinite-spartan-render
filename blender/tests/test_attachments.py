@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -68,11 +69,12 @@ def test_a_helmet_this_core_lacks_is_found_on_the_core_that_has_it():
 def test_another_cores_import_is_made_by_its_own_blender_only_when_none_is_saved(tmp_path):
     saved, runs = tmp_path / "mark-vii.blend", []
 
-    def run(command, check, env):
+    def run(command, env, **options):
         runs.append(command)
         request = json.loads(Path(command[-2]).read_text())
-        assert (request, check, env["ISR_IMPORT_CACHE"]) == ({"Core": "Mark VII", "Output": "warm"}, True, str(tmp_path))
+        assert (request, env["ISR_IMPORT_CACHE"]) == ({"Core": "Mark VII", "Output": "warm"}, str(tmp_path))
         saved.write_text("blend")
+        return subprocess.CompletedProcess(command, 0, stdout="ISR_PHASE import 99.0\n")
 
     assert rig.saved_import(saved, "Mark VII", tmp_path, ["blender", "-b"], run) == saved
     os.utime(saved, (0, 0))
@@ -82,7 +84,7 @@ def test_another_cores_import_is_made_by_its_own_blender_only_when_none_is_saved
 
 
 class Objects(list):
-    def remove(self, obj, do_unlink):
+    def remove(self, obj, do_unlink=False):
         assert do_unlink
         list.remove(self, obj)
 
@@ -173,3 +175,30 @@ def test_a_helmet_whose_mesh_the_saved_import_lacks_is_not_borrowed(tmp_path, mo
     saved.write_text("blend")
     data, _ = blender_data([], None, {})
     assert rig.borrow_helmet(data, None, "Hermes", "Chimera", customization, names, lambda core, cache: saved, ["blender"], None) is None
+
+
+def test_an_attachment_the_games_names_do_not_title_is_not_listed():
+    # Ekur leaves such a mesh named by its ids
+    rows = rig.attachment_rows([mesh("-1409122979_1120495519_1120495519", "b_r_forearm"), mesh("1035284876_1704860283_-592012529.001", "b_torso")], bone)
+    assert rows == []
+
+
+def test_another_cores_import_does_not_report_its_phases_as_this_renders(tmp_path, capsys):
+    saved = tmp_path / "mark-vii.blend"
+
+    def run(command, env, **options):
+        assert options == {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True}
+        saved.write_text("blend")
+        return subprocess.CompletedProcess(command, 0, stdout="ISR_PHASE import 99.0\nIMPORT saved mark-vii.blend\n")
+
+    rig.saved_import(saved, "Mark VII", tmp_path, ["blender"], run)
+    assert capsys.readouterr().out.splitlines() == ["DONOR PHASE import 99.0", "DONOR IMPORT saved mark-vii.blend"]
+
+
+def test_another_cores_import_that_fails_shows_its_output_and_fails_this_render(tmp_path, capsys):
+    def run(command, env, **options):
+        return subprocess.CompletedProcess(command, 3, stdout="Error: no data\n")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        rig.saved_import(tmp_path / "missing.blend", "Mark VII", tmp_path, ["blender"], run)
+    assert "DONOR Error: no data" in capsys.readouterr().out

@@ -6,6 +6,7 @@ import math
 import os
 import re
 import struct
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -14,6 +15,8 @@ from pathlib import Path
 # them carry the same placeholder ids, so what tells them apart is the object's name.
 
 ITEM_ID = re.compile(r"\d{3}-\d{3}-[a-z]+-[0-9a-f]{8}")
+# The name Ekur leaves a mesh it has no title for: its ids
+MESH_IDS = re.compile(r"-?\d+_-?\d+_-?\d+")
 ATTACHMENT_SLOTS = (("helmet", "helmet_attachment"), ("head", "helmet_attachment"), ("torso", "chest_attachment"),
                     ("spine", "chest_attachment"), ("forearm", "wrist_attachment"), ("pelvis", "hip_attachment"),
                     ("upperleg", "hip_attachment"))
@@ -50,7 +53,7 @@ def attachment_rows(objects, bone_of):
     rows = []
     for obj in objects:
         name, slot = base_name(obj.name), attachment_slot(bone_of(obj) or "")
-        if slot and not ITEM_ID.fullmatch(name):
+        if slot and not (ITEM_ID.fullmatch(name) or MESH_IDS.fullmatch(name)):
             rows.append({"kind": "REGION", "key": slot, "region": 0, "permutation": piece_id(name), "display": name})
     return rows
 
@@ -124,7 +127,12 @@ def saved_import(saved, core, cache, blender, run):
         folder = Path(tempfile.mkdtemp(prefix="isr-warm-"))
         request = folder / "loadout.json"
         request.write_text(json.dumps({"Core": core, "Output": "warm"}))
-        run([*blender, "--", str(request), str(folder / "warm")], check=True, env={**os.environ, "ISR_IMPORT_CACHE": str(cache)})
+        command = [*blender, "--", str(request), str(folder / "warm")]
+        done = run(command, env={**os.environ, "ISR_IMPORT_CACHE": str(cache)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        # Its output is passed on marked as its own, so its phases are not read as this render's
+        for line in done.stdout.splitlines():
+            print("DONOR", line.replace("ISR_PHASE", "PHASE"), flush=True)
+        done.check_returncode()
     os.utime(saved)
     return saved
 
