@@ -5,6 +5,7 @@ import os
 import json
 import re
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -71,12 +72,12 @@ def tool_version():
     return bpy.app.version_string + "\n" + (manifest.read_text() if manifest.exists() else "")
 
 
-def cached_import():
-    cache = os.environ.get("ISR_IMPORT_CACHE")
+def cached_import(name=None, cache=None):
+    name, cache = name or core, cache or os.environ.get("ISR_IMPORT_CACHE")
     if not cache:
         return None
-    key = hashlib.sha256("\n".join([core, tool_version()]).encode()).hexdigest()[:16]
-    return Path(cache) / f"{re.sub(r'[^a-z0-9]+', '-', core.lower()).strip('-')}-{key}.blend"
+    key = hashlib.sha256("\n".join([name, tool_version()]).encode()).hexdigest()[:16]
+    return Path(cache) / f"{re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')}-{key}.blend"
 
 
 def import_core():
@@ -156,8 +157,10 @@ def listing():
             pid = x.get("permutation_name")
             want = display.get((str(x.get("region_name")), str(pid)))
             base = x.name.split(".")[0] if re.search(r"\.\d{3}$", x.name) else x.name
+            key = rest.split("_", 1)[1] if "_" in rest else rest
+            pid, want = rig.catalog_piece(kind, key, x.name, pid, want)
             rows.append({
-                "collection": col.name, "kind": kind, "key": rest.split("_", 1)[1] if "_" in rest else rest,
+                "collection": col.name, "kind": kind, "key": key,
                 "object": x.name, "region": x.get("region_name"), "permutation": pid,
                 "display": want, "hashed": bool(HASHED.fullmatch(x.name)),
                 "nameMatches": bool(want) and base.endswith("_" + want),
@@ -173,7 +176,7 @@ if output == "names":
 if output == "catalog":
     # What this core can wear: per region (or kit region) the pieces, by the game's ids and, when it has one, a name.
     regions = {}
-    for r in listing():
+    for r in listing() + rig.attachment_rows(rig.attachment_objects(bpy.data.collections), rig.bone_of):
         region, permutation = as_id(r["region"]), as_id(r["permutation"])
         if region is None or permutation is None:
             continue
@@ -188,6 +191,12 @@ if output == "catalog":
 
 def prop_id(obj, name):
     return as_id(obj.get(name))
+
+
+def borrow_helmet(collection, wanted):
+    script = Path(sys.argv[sys.argv.index("--python") + 1]).resolve()
+    blender = [bpy.app.binary_path, "-b", "--factory-startup", "--python-use-system-env", "--python", str(script)]
+    return rig.borrow_helmet(bpy.data, collection, wanted, core, Path(DATA) / "customization_globals.json", ext, cached_import, blender, subprocess.run)
 
 
 keep = []
@@ -214,6 +223,8 @@ for col in bpy.data.collections:
     wanted = armor.get(region_key(col))
     chosen = next((x for x in objs if wanted and x.name.split(".")[0].endswith("_" + wanted)), None)
     if wanted and chosen is None:
+        chosen = borrow_helmet(col, wanted) if region_key(col) == "helmet" else None
+    if wanted and chosen is None:
         sys.exit(f"No permutation '{wanted}' in region '{region_key(col)}'")
     chosen = chosen or default_permutation(objs, core)
     keep.append(chosen)
@@ -230,7 +241,12 @@ empty = rig.missing_pieces(bpy.data.collections, keep, HASHED.fullmatch, lambda 
 if empty:
     sys.exit(f"No piece kept for {empty} of core '{core}'; not rendering a Spartan with pieces missing")
 
-unknown = set(armor) - {region_key(c) for c in bpy.data.collections if c.name.startswith("[REGION]")}
+attached, absent = rig.chosen_attachments(armor, rig.attachment_objects(bpy.data.collections), rig.bone_of)
+if absent:
+    sys.exit(f"No attachment for (armor key, name): {absent}")
+keep += attached
+
+unknown = {k for k in armor if not rig.is_attachment_key(k)} - {region_key(c) for c in bpy.data.collections if c.name.startswith("[REGION]")}
 if unknown:
     sys.exit(f"Unknown regions: {sorted(unknown)}")
 

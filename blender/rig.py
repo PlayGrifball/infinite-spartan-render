@@ -6,7 +6,162 @@ import math
 import os
 import re
 import struct
+import subprocess
+import tempfile
 from pathlib import Path
+
+# Pieces the game's data does not give a permutation of their own: shoulder pads are attachments linked into their
+# region's collection, and chest, wrist, hip and helmet attachments sit in the core's [ATTACHMENTS] collection. All of
+# them carry the same placeholder ids, so what tells them apart is the object's name.
+
+ITEM_ID = re.compile(r"\d{3}-\d{3}-[a-z]+-[0-9a-f]{8}")
+# The name Ekur leaves a mesh it has no title for: its ids
+MESH_IDS = re.compile(r"-?\d+_-?\d+_-?\d+")
+ATTACHMENT_SLOTS = (("helmet", "helmet_attachment"), ("head", "helmet_attachment"), ("torso", "chest_attachment"),
+                    ("spine", "chest_attachment"), ("forearm", "wrist_attachment"), ("pelvis", "hip_attachment"),
+                    ("upperleg", "hip_attachment"))
+
+
+def base_name(object_name):
+    """An object's name without the number Blender adds to a second one of that name."""
+    return re.sub(r"\.\d{3}$", "", object_name)
+
+
+def named_after_region(object_name, key):
+    """The piece an attachment linked into a region is: "l_shoulder_pad_Karmawall Augmentor" in l_shoulder_pad is
+    "Karmawall Augmentor". None for a mesh not named so, or named only by an item id."""
+    name = base_name(object_name)
+    if not name.startswith(key + "_"):
+        return None
+    piece = name[len(key) + 1:]
+    return None if ITEM_ID.fullmatch(piece) else piece
+
+
+def attachment_slot(bone):
+    """The armor key of an attachment by the bone it rides, or None for a bone no slot is on."""
+    return next((slot for part, slot in ATTACHMENT_SLOTS if part in bone), None)
+
+
+def piece_id(name):
+    """A stable id for a piece that has only a name: the catalog tells pieces apart by id."""
+    value = int.from_bytes(hashlib.sha256(name.encode()).digest()[:4], "big")
+    return value - (1 << 32) if value >= 1 << 31 else value
+
+
+def attachment_rows(objects, bone_of):
+    """The catalog rows (kind, key, region, permutation, display) of a core's attachments that have a title."""
+    rows = []
+    for obj in objects:
+        name, slot = base_name(obj.name), attachment_slot(bone_of(obj) or "")
+        if slot and not (ITEM_ID.fullmatch(name) or MESH_IDS.fullmatch(name)):
+            rows.append({"kind": "REGION", "key": slot, "region": 0, "permutation": piece_id(name), "display": name})
+    return rows
+
+
+def chosen_attachments(armor, objects, bone_of):
+    """The attachment meshes `armor` asks for, and the (key, name) pairs the core has no attachment for."""
+    kept, missing = [], []
+    slots = {slot for _, slot in ATTACHMENT_SLOTS}
+    for key, wanted in armor.items():
+        if key not in slots:
+            continue
+        found = [x for x in objects if base_name(x.name) == wanted and attachment_slot(bone_of(x) or "") == key]
+        # One item: its meshes carry the one name, numbered by Blender
+        kept += found
+        if not found:
+            missing.append((key, wanted))
+    return kept, missing
+
+
+def is_attachment_key(key):
+    return any(key == slot for _, slot in ATTACHMENT_SLOTS)
+
+
+def region_titles(entry, names):
+    """The titles of the permutations a core's region entry offers."""
+    asked = {str(p["name"]) for p in entry["permutations"]}
+    tables = ((names.get(str(region_id)) or {}).get("permutations") or {} for region_id in entry["permutation_regions"])
+    return {table[p].get("name") for table in tables for p in asked if p in table}
+
+
+def donor_core(customization, names, core, region, wanted):
+    """The first other core whose `region` has a permutation titled `wanted`, for a piece worn across cores."""
+    offers = (theme["name"] for theme in customization["themes"] for entry in theme["regions"]
+              if theme["name"] != core and str(entry["name"]) == region and wanted in region_titles(entry, names))
+    return next(offers, None)
+
+
+def bone_of(obj):
+    """The bone an attachment rides: its mesh is wholly in that one vertex group."""
+    return obj.vertex_groups[0].name if obj.vertex_groups else None
+
+
+def attachment_objects(collections):
+    return [x for c in collections if c.name.startswith("[ATTACHMENTS]") for x in c.objects if x.type == "MESH"]
+
+
+def catalog_piece(kind, key, object_name, permutation, display):
+    """The (id, name) the catalog lists a region's mesh under: its own, or for a shoulder pad (which has neither) those
+    its object name gives."""
+    attached = None if display or kind != "REGION" else named_after_region(object_name, key)
+    return (piece_id(attached), attached) if attached else (permutation, display)
+
+
+def borrow_helmet(data, collection, wanted, core, customization, names, cached_import, blender, run):
+    """A helmet worn across cores: its mesh taken from a core that has it and hung on our rig, or None when no core has
+    it. `cached_import(core, cache)` is where a core's import is saved; `customization` and `names` are the game's files."""
+    donor = donor_core(json.loads(customization.read_text()), json.loads(names.read_text()), core, "helmet", wanted)
+    if donor is None:
+        return None
+    cache = os.environ.get("ISR_IMPORT_CACHE") or tempfile.mkdtemp(prefix="isr-donor-")
+    piece = borrow_object(data, saved_import(cached_import(donor, cache), donor, cache, blender, run), f"helmet_{wanted}", collection)
+    if piece:
+        print("BORROWED", wanted, "from", donor, flush=True)
+    return piece
+
+
+def saved_import(saved, core, cache, blender, run):
+    """`saved`, the import of another core in `cache`, made first when there is none: by its own Blender (`blender` runs
+    the render script), since this one holds our core."""
+    if not saved.exists():
+        folder = Path(tempfile.mkdtemp(prefix="isr-warm-"))
+        request = folder / "loadout.json"
+        request.write_text(json.dumps({"Core": core, "Output": "warm"}))
+        command = [*blender, "--", str(request), str(folder / "warm")]
+        done = run(command, env={**os.environ, "ISR_IMPORT_CACHE": str(cache)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        # Its output is passed on marked as its own, so its phases are not read as this render's
+        for line in done.stdout.splitlines():
+            print("DONOR", line.replace("ISR_PHASE", "PHASE"), flush=True)
+        done.check_returncode()
+    os.utime(saved)
+    return saved
+
+
+def borrow_object(data, blend, name, collection):
+    """The mesh called `name` in the saved import `blend`, appended into `collection` and hung on our rig, wearing our
+    materials where we have them; None when the import has no such mesh. `data` is bpy.data."""
+    rigs = [x for x in data.objects if x.type == "ARMATURE"]
+    with data.libraries.load(str(blend), link=False) as (there, here):
+        here.objects = [n for n in there.objects if base_name(n) == name][:1]
+    if not here.objects:
+        return None
+    piece = here.objects[0]
+    collection.objects.link(piece)
+    # Both cores are the one rig at the one scale, so its own transforms stay (its world matrix is not computed yet)
+    if piece.parent:
+        piece.parent = rigs[0]
+    for modifier in piece.modifiers:
+        if modifier.type == "ARMATURE":
+            modifier.object = rigs[0]
+    for slot in piece.material_slots:
+        ours = data.materials.get(base_name(slot.material.name)) if slot.material else None
+        if ours:
+            slot.material = ours
+    # The donor's rig came along with its mesh
+    for extra in [x for x in data.objects if x.type == "ARMATURE" and x not in rigs]:
+        data.objects.remove(extra, do_unlink=True)
+    return piece
+
 
 def find_stance(data, stance_id):
     return next(iter(sorted((Path(data) / "stances").glob(f"anim_{stance_id}_*.ekuranim"))), None)
