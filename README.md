@@ -57,6 +57,11 @@ rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not 
   "pendingCores": [ "Chimera" ] }          // still importing; they join when their import is done
 ```
 
+Shoulder pads are listed under `l_shoulder_pad` and `r_shoulder_pad`, and a core's chest, wrist, hip and helmet attachments under
+`chest_attachment`, `wrist_attachment`, `hip_attachment` and `helmet_attachment` (their ids stand for the name only: ask for them in `armor`,
+not `parts`); a loadout without one wears none. Every core's `helmet` region lists every core's helmets: one the core's import lacks is borrowed
+from a core that has it (which makes that core's import first, if none is saved).
+
 A piece of a REGION with a `name` goes in `armor` under its region `key` (a KIT region's pieces go in `parts`); a piece with `name` null (some kits) goes in `parts` by
 `region` and `permutation`. `kind` is REGION, or KIT for a kit's own regions. A core's entry is written by the start-up
 warm-up from its saved import, so right after a start some cores are in `pendingCores`.

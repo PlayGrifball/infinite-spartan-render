@@ -8,6 +8,85 @@ import re
 import struct
 from pathlib import Path
 
+# Pieces the game's data does not give a permutation of their own: shoulder pads are attachments linked into their
+# region's collection, and chest, wrist, hip and helmet attachments sit in the core's [ATTACHMENTS] collection. All of
+# them carry the same placeholder ids, so what tells them apart is the object's name.
+
+ITEM_ID = re.compile(r"\d{3}-\d{3}-[a-z]+-[0-9a-f]{8}")
+ATTACHMENT_SLOTS = (("helmet", "helmet_attachment"), ("head", "helmet_attachment"), ("torso", "chest_attachment"),
+                    ("spine", "chest_attachment"), ("forearm", "wrist_attachment"), ("pelvis", "hip_attachment"),
+                    ("upperleg", "hip_attachment"))
+
+
+def base_name(object_name):
+    """An object's name without the number Blender adds to a second one of that name."""
+    return re.sub(r"\.\d{3}$", "", object_name)
+
+
+def named_after_region(object_name, key):
+    """The piece an attachment linked into a region is: "l_shoulder_pad_Karmawall Augmentor" in l_shoulder_pad is
+    "Karmawall Augmentor". None for a mesh not named so, or named only by an item id."""
+    name = base_name(object_name)
+    if not name.startswith(key + "_"):
+        return None
+    piece = name[len(key) + 1:]
+    return None if ITEM_ID.fullmatch(piece) else piece
+
+
+def attachment_slot(bone):
+    """The armor key of an attachment by the bone it rides, or None for a bone no slot is on."""
+    return next((slot for part, slot in ATTACHMENT_SLOTS if part in bone), None)
+
+
+def piece_id(name):
+    """A stable id for a piece that has only a name: the catalog tells pieces apart by id."""
+    value = int.from_bytes(hashlib.sha256(name.encode()).digest()[:4], "big")
+    return value - (1 << 32) if value >= 1 << 31 else value
+
+
+def attachment_rows(objects, bone_of):
+    """The catalog rows (kind, key, region, permutation, display) of a core's attachments that have a title."""
+    rows = []
+    for obj in objects:
+        name, slot = base_name(obj.name), attachment_slot(bone_of(obj) or "")
+        if slot and not ITEM_ID.fullmatch(name):
+            rows.append({"kind": "REGION", "key": slot, "region": 0, "permutation": piece_id(name), "display": name})
+    return rows
+
+
+def chosen_attachments(armor, objects, bone_of):
+    """The attachment meshes `armor` asks for, and the (key, name) pairs the core has no attachment for."""
+    kept, missing = [], []
+    slots = {slot for _, slot in ATTACHMENT_SLOTS}
+    for key, wanted in armor.items():
+        if key not in slots:
+            continue
+        found = [x for x in objects if base_name(x.name) == wanted and attachment_slot(bone_of(x) or "") == key]
+        # One item: its meshes carry the one name, numbered by Blender
+        kept += found
+        if not found:
+            missing.append((key, wanted))
+    return kept, missing
+
+
+def is_attachment_key(key):
+    return any(key == slot for _, slot in ATTACHMENT_SLOTS)
+
+
+def region_titles(entry, names):
+    """The titles of the permutations a core's region entry offers."""
+    asked = {str(p["name"]) for p in entry["permutations"]}
+    tables = ((names.get(str(region_id)) or {}).get("permutations") or {} for region_id in entry["permutation_regions"])
+    return {table[p].get("name") for table in tables for p in asked if p in table}
+
+
+def donor_core(customization, names, core, region, wanted):
+    """The first other core whose `region` has a permutation titled `wanted`, for a piece worn across cores."""
+    offers = (theme["name"] for theme in customization["themes"] for entry in theme["regions"]
+              if theme["name"] != core and str(entry["name"]) == region and wanted in region_titles(entry, names))
+    return next(offers, None)
+
+
 def find_stance(data, stance_id):
     return next(iter(sorted((Path(data) / "stances").glob(f"anim_{stance_id}_*.ekuranim"))), None)
 

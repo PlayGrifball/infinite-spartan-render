@@ -73,7 +73,27 @@ public sealed class CatalogService(IOptions<RenderOptions> options)
             var core = ReadCore(PathFor(name, renderer), name);
             if (core is null) pending.Add(name); else cores.Add(core);
         }
-        return new Catalog(cores, Coatings(o.DataDirectory), Visors(o.EkurAssets), pending, Weapons(o), Poses(o));
+        return new Catalog(ShareHelmets(cores), Coatings(o.DataDirectory), Visors(o.EkurAssets), pending, Weapons(o), Poses(o));
+    }
+
+    private const string Helmet = "helmet";
+
+    private static bool IsHelmet(CatalogRegion region) => region is { Kind: "REGION", Key: Helmet };
+
+    // Helmets are worn across cores (the render borrows the mesh from a core that has it): every core lists every core's
+    public static IReadOnlyList<CatalogCore> ShareHelmets(IReadOnlyList<CatalogCore> cores)
+    {
+        var all = cores.SelectMany(c => c.Regions.Where(IsHelmet)).SelectMany(r => r.Pieces).Where(p => p.Name is not null)
+            .DistinctBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        return [.. cores.Select(c => c with { Regions = [.. c.Regions.Select(r => IsHelmet(r) ? WithPieces(r, all) : r)] })];
+    }
+
+    // The region's own pieces, then the ones it lacks, by name, in the catalog's order (named by name, unnamed last)
+    private static CatalogRegion WithPieces(CatalogRegion region, IReadOnlyList<CatalogPiece> others)
+    {
+        var own = region.Pieces.Where(p => p.Name is not null).Select(p => p.Name!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pieces = region.Pieces.Concat(others.Where(p => !own.Contains(p.Name!)));
+        return region with { Pieces = [.. pieces.OrderBy(p => p.Name is null).ThenBy(p => p.Name, StringComparer.Ordinal).ThenBy(p => p.Permutation)] };
     }
 
     // A folder by its last change (a file added or removed), a file by its size and last change
