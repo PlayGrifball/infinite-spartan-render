@@ -11,8 +11,8 @@ public class CatalogTests
     {
         var shared = CatalogService.ShareHelmets(
         [
-            Core("Chimera", Region("REGION", "helmet", new(1, "CHIMERA"), new(2, "Geist"), new(3, null)), Region("REGION", "l_hand", new(4, "Grip"))),
-            Core("Mark VII", Region("REGION", "helmet", new(9, "geist"), new(5, "Hermes"), new(6, null)), Region("KIT", "helmet", new(7, "Kit only"))),
+            Core("Chimera", Region("REGION", "helmet", new(1, "CHIMERA"), new(2, "Geist"), new(3, null)), Region("REGION", "l_hand", new CatalogPiece(4, "Grip"))),
+            Core("Mark VII", Region("REGION", "helmet", new(9, "geist"), new(5, "Hermes"), new(6, null)), Region("KIT", "helmet", new CatalogPiece(7, "Kit only"))),
         ]);
 
         using (Assert.EnterMultipleScope())
