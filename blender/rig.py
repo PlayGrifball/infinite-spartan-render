@@ -6,6 +6,7 @@ import math
 import os
 import re
 import struct
+import tempfile
 from pathlib import Path
 
 # Pieces the game's data does not give a permutation of their own: shoulder pads are attachments linked into their
@@ -85,6 +86,73 @@ def donor_core(customization, names, core, region, wanted):
     offers = (theme["name"] for theme in customization["themes"] for entry in theme["regions"]
               if theme["name"] != core and str(entry["name"]) == region and wanted in region_titles(entry, names))
     return next(offers, None)
+
+
+def bone_of(obj):
+    """The bone an attachment rides: its mesh is wholly in that one vertex group."""
+    return obj.vertex_groups[0].name if obj.vertex_groups else None
+
+
+def attachment_objects(collections):
+    return [x for c in collections if c.name.startswith("[ATTACHMENTS]") for x in c.objects if x.type == "MESH"]
+
+
+def catalog_piece(kind, key, object_name, permutation, display):
+    """The (id, name) the catalog lists a region's mesh under: its own, or for a shoulder pad (which has neither) those
+    its object name gives."""
+    attached = None if display or kind != "REGION" else named_after_region(object_name, key)
+    return (piece_id(attached), attached) if attached else (permutation, display)
+
+
+def borrow_helmet(data, collection, wanted, core, customization, names, cached_import, blender, run):
+    """A helmet worn across cores: its mesh taken from a core that has it and hung on our rig, or None when no core has
+    it. `cached_import(core, cache)` is where a core's import is saved; `customization` and `names` are the game's files."""
+    donor = donor_core(json.loads(customization.read_text()), json.loads(names.read_text()), core, "helmet", wanted)
+    if donor is None:
+        return None
+    cache = os.environ.get("ISR_IMPORT_CACHE") or tempfile.mkdtemp(prefix="isr-donor-")
+    piece = borrow_object(data, saved_import(cached_import(donor, cache), donor, cache, blender, run), f"helmet_{wanted}", collection)
+    if piece:
+        print("BORROWED", wanted, "from", donor, flush=True)
+    return piece
+
+
+def saved_import(saved, core, cache, blender, run):
+    """`saved`, the import of another core in `cache`, made first when there is none: by its own Blender (`blender` runs
+    the render script), since this one holds our core."""
+    if not saved.exists():
+        folder = Path(tempfile.mkdtemp(prefix="isr-warm-"))
+        request = folder / "loadout.json"
+        request.write_text(json.dumps({"Core": core, "Output": "warm"}))
+        run([*blender, "--", str(request), str(folder / "warm")], check=True, env={**os.environ, "ISR_IMPORT_CACHE": str(cache)})
+    os.utime(saved)
+    return saved
+
+
+def borrow_object(data, blend, name, collection):
+    """The mesh called `name` in the saved import `blend`, appended into `collection` and hung on our rig, wearing our
+    materials where we have them; None when the import has no such mesh. `data` is bpy.data."""
+    rigs = [x for x in data.objects if x.type == "ARMATURE"]
+    with data.libraries.load(str(blend), link=False) as (there, here):
+        here.objects = [n for n in there.objects if base_name(n) == name][:1]
+    if not here.objects:
+        return None
+    piece = here.objects[0]
+    collection.objects.link(piece)
+    # Both cores are the one rig at the one scale, so its own transforms stay (its world matrix is not computed yet)
+    if piece.parent:
+        piece.parent = rigs[0]
+    for modifier in piece.modifiers:
+        if modifier.type == "ARMATURE":
+            modifier.object = rigs[0]
+    for slot in piece.material_slots:
+        ours = data.materials.get(base_name(slot.material.name)) if slot.material else None
+        if ours:
+            slot.material = ours
+    # The donor's rig came along with its mesh
+    for extra in [x for x in data.objects if x.type == "ARMATURE" and x not in rigs]:
+        data.objects.remove(extra, do_unlink=True)
+    return piece
 
 
 def find_stance(data, stance_id):

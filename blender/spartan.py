@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -140,14 +139,6 @@ def as_id(value):
         return None
 
 
-def bone_of(obj):
-    return obj.vertex_groups[0].name if obj.vertex_groups else None
-
-
-def attachment_objects():
-    return [x for c in bpy.data.collections if c.name.startswith("[ATTACHMENTS]") for x in c.objects if x.type == "MESH"]
-
-
 def listing():
     # Every mesh in the region and kit collections with its ids and the display name of its permutation.
     rp = json.loads(ext.read_text())
@@ -167,9 +158,7 @@ def listing():
             want = display.get((str(x.get("region_name")), str(pid)))
             base = x.name.split(".")[0] if re.search(r"\.\d{3}$", x.name) else x.name
             key = rest.split("_", 1)[1] if "_" in rest else rest
-            attached = None if want or kind != "REGION" else rig.named_after_region(x.name, key)
-            if attached:
-                pid, want = rig.piece_id(attached), attached
+            pid, want = rig.catalog_piece(kind, key, x.name, pid, want)
             rows.append({
                 "collection": col.name, "kind": kind, "key": key,
                 "object": x.name, "region": x.get("region_name"), "permutation": pid,
@@ -187,7 +176,7 @@ if output == "names":
 if output == "catalog":
     # What this core can wear: per region (or kit region) the pieces, by the game's ids and, when it has one, a name.
     regions = {}
-    for r in listing() + rig.attachment_rows(attachment_objects(), bone_of):
+    for r in listing() + rig.attachment_rows(rig.attachment_objects(bpy.data.collections), rig.bone_of):
         region, permutation = as_id(r["region"]), as_id(r["permutation"])
         if region is None or permutation is None:
             continue
@@ -204,48 +193,10 @@ def prop_id(obj, name):
     return as_id(obj.get(name))
 
 
-def donor_import(name):
-    # Another core's saved import, made now when there is none yet (in its own Blender: this one holds our core)
-    cache = os.environ.get("ISR_IMPORT_CACHE") or tempfile.mkdtemp(prefix="isr-donor-")
-    saved = cached_import(name, cache)
-    if not saved.exists():
-        request = Path(tempfile.mkdtemp(prefix="isr-warm-")) / "loadout.json"
-        request.write_text(json.dumps({"Core": name, "Output": "warm"}))
-        subprocess.run([bpy.app.binary_path, "-b", "--factory-startup", "--python-use-system-env", "--python",
-                        str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve()), "--", str(request), str(request.with_name("warm"))],
-                       check=True, env={**os.environ, "ISR_IMPORT_CACHE": cache})
-    os.utime(saved)
-    return saved
-
-
 def borrow_helmet(collection, wanted):
-    # A helmet worn across cores: take its mesh from a core that has it, and hang it on our rig
-    customization = json.loads((Path(DATA) / "customization_globals.json").read_text())
-    donor = rig.donor_core(customization, json.loads(ext.read_text()), core, "helmet", wanted)
-    if donor is None:
-        return None
-    rigs = [x for x in bpy.data.objects if x.type == "ARMATURE"]
-    with bpy.data.libraries.load(str(donor_import(donor)), link=False) as (there, here):
-        here.objects = [n for n in there.objects if rig.base_name(n) == f"helmet_{wanted}"][:1]
-    if not here.objects:
-        return None
-    helmet = here.objects[0]
-    collection.objects.link(helmet)
-    # Both cores are the one rig at the one scale, so its own transforms stay (its world matrix is not computed yet)
-    if helmet.parent:
-        helmet.parent = rigs[0]
-    for m in helmet.modifiers:
-        if m.type == "ARMATURE":
-            m.object = rigs[0]
-    for slot in helmet.material_slots:
-        ours = bpy.data.materials.get(rig.base_name(slot.material.name)) if slot.material else None
-        if ours:
-            slot.material = ours
-    # The donor's rig came along with its helmet
-    for x in [x for x in bpy.data.objects if x.type == "ARMATURE" and x not in rigs]:
-        bpy.data.objects.remove(x, do_unlink=True)
-    print("BORROWED", wanted, "from", donor, flush=True)
-    return helmet
+    script = Path(sys.argv[sys.argv.index("--python") + 1]).resolve()
+    blender = [bpy.app.binary_path, "-b", "--factory-startup", "--python-use-system-env", "--python", str(script)]
+    return rig.borrow_helmet(bpy.data, collection, wanted, core, Path(DATA) / "customization_globals.json", ext, cached_import, blender, subprocess.run)
 
 
 keep = []
@@ -290,9 +241,9 @@ empty = rig.missing_pieces(bpy.data.collections, keep, HASHED.fullmatch, lambda 
 if empty:
     sys.exit(f"No piece kept for {empty} of core '{core}'; not rendering a Spartan with pieces missing")
 
-attached, absent = rig.chosen_attachments(armor, attachment_objects(), bone_of)
+attached, absent = rig.chosen_attachments(armor, rig.attachment_objects(bpy.data.collections), rig.bone_of)
 if absent:
-    sys.exit("; ".join(f"No attachment '{name}' for '{key}'" for key, name in absent))
+    sys.exit(f"No attachment for (armor key, name): {absent}")
 keep += attached
 
 unknown = {k for k in armor if not rig.is_attachment_key(k)} - {region_key(c) for c in bpy.data.collections if c.name.startswith("[REGION]")}
