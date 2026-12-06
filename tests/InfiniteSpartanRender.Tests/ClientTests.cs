@@ -66,6 +66,28 @@ public class ClientTests
     }
 
     [Test]
+    public async Task ALoadoutsBody_IsSent_AndACoresBodyOptionsAreRead()
+    {
+        var stub = new Stub((r, _) => r.Method == HttpMethod.Get
+            ? Reply(HttpStatusCode.OK, """{"cores":[{"name":"Mark VII","regions":[],"body":{"bodyTypes":["Small","Medium"],"leftArm":["None","Full"],"rightArm":["None"],"leftLeg":["None","Full"],"rightLeg":["None"]}},{"name":"Old","regions":[]}],"coatings":[],"visors":[],"pendingCores":[]}""")
+            : Reply(HttpStatusCode.Accepted, """{"id":"abc","state":"queued","output":"png"}"""));
+        var client = ClientFor(stub);
+
+        await client.SubmitAsync(new SpartanLoadout { Core = "Mark VII", BodyType = "Small", LeftArm = "Extremity", RightArm = "Half", LeftLeg = "Full", RightLeg = "None" });
+        var catalog = await client.GetCatalogAsync();
+
+        var sent = JsonDocument.Parse(stub.Requests[0].Body!).RootElement;
+        var body = catalog.Cores[0].Body!;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(new[] { "bodyType", "leftArm", "rightArm", "leftLeg", "rightLeg" }.Select(p => sent.GetProperty(p).GetString()),
+                Is.EqualTo(new[] { "Small", "Extremity", "Half", "Full", "None" }));
+            Assert.That((body.BodyTypes, body.LeftArm, body.LeftLeg), Is.EqualTo((new[] { "Small", "Medium" }, new[] { "None", "Full" }, new[] { "None", "Full" })));
+            Assert.That(catalog.Cores[1].Body, Is.Null, "a service older than body options sends none");
+        }
+    }
+
+    [Test]
     public void ABadLoadout_ThrowsWithTheApisMessage()
     {
         var stub = new Stub((_, _) => Reply(HttpStatusCode.BadRequest, """{"error":"core must be one of: Mark VII"}"""));

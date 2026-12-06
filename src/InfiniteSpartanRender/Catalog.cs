@@ -8,7 +8,8 @@ public sealed record CatalogPiece(int Permutation, string? Name);
 // A region (or a kit's region) of a core: Key is what `armor` calls it, Region the game's model region id.
 public sealed record CatalogRegion(string Kind, string Key, int Region, IReadOnlyList<CatalogPiece> Pieces);
 
-public sealed record CatalogCore(string Name, IReadOnlyList<CatalogRegion> Regions);
+// Body: the body types and prosthetics a loadout may give this core (null in a core's own catalog file; the service fills it).
+public sealed record CatalogCore(string Name, IReadOnlyList<CatalogRegion> Regions, CatalogBody? Body = null);
 
 // A weapon a stance can hold: Tags are the action pose weaponTagIds that mean it, CoreType the Halo weapon core whose equipped
 // theme gives its coating (null for weapons with no customization), Coatings the coating ids of its stylelists.
@@ -59,6 +60,7 @@ public sealed class CatalogService(IOptions<RenderOptions> options)
         files.Add(Path.Combine(o.EkurAssets, "all_visors.json"));
         files.Add(o.WeaponsPath);
         files.Add(o.PosesPath);
+        files.Add(o.BodiesPath);
         files.Add(Path.Combine(o.DataDirectory, "stances"));
         files.AddRange(WeaponEntries().Select(w => ModelPath(o.DataDirectory, w.Model)));
         return string.Join('\n', files.Select(FileSignature));
@@ -71,7 +73,7 @@ public sealed class CatalogService(IOptions<RenderOptions> options)
         foreach (var name in o.Cores)
         {
             var core = ReadCore(PathFor(name, renderer), name);
-            if (core is null) pending.Add(name); else cores.Add(core);
+            if (core is null) pending.Add(name); else cores.Add(core with { Body = BodyOf(name) });
         }
         return new Catalog(ShareHelmets(cores), Coatings(o.DataDirectory), Visors(o.EkurAssets), pending, Weapons(o), Poses(o));
     }
@@ -99,6 +101,26 @@ public sealed class CatalogService(IOptions<RenderOptions> options)
     // A folder by its last change (a file added or removed), a file by its size and last change
     private static string FileSignature(string f) => Directory.Exists(f) ? $"{f}|{Directory.GetLastWriteTimeUtc(f).Ticks}"
         : new FileInfo(f) is { Exists: true } i ? $"{f}|{i.Length}|{i.LastWriteTimeUtc.Ticks}" : f + "|missing";
+
+    private string? _bodiesSignature;
+    private IReadOnlyDictionary<string, CatalogBody> _bodies = new Dictionary<string, CatalogBody>();
+
+    // The body types and prosthetics a core has pieces for (bodies.json, read again only when it changes); the default body
+    // alone for a core it does not list.
+    public CatalogBody BodyOf(string core)
+    {
+        var path = options.Value.BodiesPath;
+        var signature = FileSignature(path);
+        lock (_lock)
+        {
+            if (signature != _bodiesSignature)
+            {
+                _bodies = Body.Read(path);
+                _bodiesSignature = signature;
+            }
+            return _bodies.GetValueOrDefault(core) ?? CatalogBody.Default;
+        }
+    }
 
     // The weapon list, read again only when its file changes
     private List<WeaponEntry> WeaponEntries()

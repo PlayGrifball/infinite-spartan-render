@@ -1084,3 +1084,62 @@ def test_an_energy_sword_palette_read_as_data_is_a_material_problem():
 
     assert problems == ["energy sword palette 404 (material -1) was not loaded: the blade material was not built",
                         "energy sword palette -1961547419 (material -516629453) is read as Non-Color, not sRGB"]
+
+
+BODIES = [{
+    "core": "C",
+    "bodyTypes": {"Small": [[1, 11], [2, 11]], "Large": [[1, 12], [2, 12]]},
+    "leftArm": {"Extremity": [[5, 50]], "Full": [[2, 50], [3, 50], [4, 0]]},
+    "rightArm": {},
+    "leftLeg": {"Full": [[6, 50]]},
+    "rightLeg": {},
+}]
+
+
+def test_the_default_body_and_no_prosthetics_change_nothing():
+    assert rig.body_overrides(BODIES, "C", None, {}) == {}
+    assert rig.body_overrides(BODIES, "C", "Medium", {"leftArm": "None", "leftLeg": ""}) == {}
+    assert rig.body_overrides(BODIES, "Other core", "Small", {"leftArm": "Full"}) == {}
+
+
+def test_a_body_type_puts_its_pieces_in_place_of_the_base_body():
+    assert rig.body_overrides(BODIES, "C", "Large", {}) == {1: 12, 2: 12}
+
+
+def test_a_prosthetic_wins_a_region_the_body_type_also_names_and_can_empty_a_region():
+    overrides = rig.body_overrides(BODIES, "C", "Small", {"leftArm": "Full", "leftLeg": "Full"})
+
+    assert overrides == {1: 11, 2: 50, 3: 50, 4: 0, 6: 50}
+
+
+def test_an_option_the_core_does_not_have_changes_nothing():
+    assert rig.body_overrides(BODIES, "C", "Small", {"rightArm": "Full", "leftArm": "Half"}) == {1: 11, 2: 11}
+
+
+def test_body_pieces_are_the_named_meshes_and_a_missing_one_leaves_the_base_piece():
+    def mesh(region, permutation):
+        return SimpleNamespace(name=f"1_{permutation}_{region}", region=region, permutation=permutation)
+
+    base, small_1, small_2, other = mesh(1, 7), mesh(1, 11), mesh(2, 11), mesh(3, 11)
+
+    pieces, replaced, missing = rig.body_pieces([base, small_1, small_2, other, small_1], {1: 11, 2: 11, 4: 0, 5: 50},
+                                               lambda x: x.region, lambda x: x.permutation)
+
+    assert pieces == [small_1, small_2]
+    assert replaced == {1, 2, 4}, "found pieces and emptied regions replace the base; a missing one does not"
+    assert missing == {5: 50}
+
+
+def test_a_region_the_body_empties_is_not_a_missing_piece():
+    def col(name, *meshes):
+        return SimpleNamespace(name=name, objects=list(meshes))
+
+    def mesh(name, region):
+        return SimpleNamespace(name=name, type="MESH", region=region)
+
+    chest, forearm = mesh("1_5_10", 10), mesh("1_5_11", 11)
+    collections = [col("[REGION] C_body", chest, forearm)]
+    hashed = lambda n: n.count("_") == 2
+
+    assert rig.missing_pieces(collections, [chest], hashed, lambda x: x.region, lambda c: c.name, replaced={11}) == []
+    assert rig.missing_pieces(collections, [chest], hashed, lambda x: x.region, lambda c: c.name) == ["[REGION] C_body/11"]

@@ -14,6 +14,12 @@ public sealed record SpartanSetRequest
     public string? Coating { get; init; }
     public string? Visor { get; init; }
     public bool DisableDamage { get; init; }
+    // The body type and prosthetics, as a Loadout takes them: the same in all five renders.
+    public string? BodyType { get; init; }
+    public string? LeftArm { get; init; }
+    public string? RightArm { get; init; }
+    public string? LeftLeg { get; init; }
+    public string? RightLeg { get; init; }
     // A StanceId from a player's action pose item.
     public int? Stance { get; init; }
     // The weapon the stance holds (and its coating): in the stance renders and the GLB's stance clip, never in the neutral pose.
@@ -28,7 +34,8 @@ public sealed record SpartanSetRequest
     public IReadOnlyList<(string Name, Loadout Loadout)> Items()
     {
         int? chosen = Stance == NeutralStance ? null : Stance;
-        var shared = new Loadout { Core = Core, Armor = Armor, Parts = Parts, Coating = Coating, Visor = Visor, DisableDamage = DisableDamage, Size = Size };
+        var shared = new Loadout { Core = Core, Armor = Armor, Parts = Parts, Coating = Coating, Visor = Visor, DisableDamage = DisableDamage, Size = Size,
+            BodyType = BodyType, LeftArm = LeftArm, RightArm = RightArm, LeftLeg = LeftLeg, RightLeg = RightLeg };
         var armed = shared with { Stance = chosen, Weapon = Weapon, WeaponCoating = WeaponCoating };
         var items = new List<(string, Loadout)>();
         foreach (var (pose, basis) in new[] { ("stance", armed), ("neutral", shared) })

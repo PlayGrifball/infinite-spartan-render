@@ -28,6 +28,7 @@ public class IntegrationTests
             ScriptPath = Path.Combine(dir!.FullName, "blender", "spartan.py"),
             WeaponsPath = Path.Combine(dir!.FullName, "blender", "weapons.json"),
             PosesPath = Path.Combine(dir!.FullName, "blender", "poses.json"),
+            BodiesPath = Path.Combine(dir!.FullName, "blender", "bodies.json"),
             WorkDirectory = Path.Combine(_work, "render"),
             CacheDirectory = Path.Combine(_work, "cache"),
             TimeoutSeconds = 1800,
@@ -155,6 +156,29 @@ public class IntegrationTests
 
         Keep(visored);
         Assert.That(await File.ReadAllBytesAsync(visored), Is.Not.EqualTo(await File.ReadAllBytesAsync(plain)), "the visor is in the picture");
+    }
+
+    [Test]
+    public async Task ABodyTypeAndProsthetics_ChangeTheRenderedBody()
+    {
+        var medium = Path.Combine(_work, "body-medium.png");
+        var small = Path.Combine(_work, "body-small.png");
+        var large = Path.Combine(_work, "body-large-prosthetics.png");
+        var plain = new Loadout { Core = "Mark VII", Output = "png" };
+
+        await _runner.RunAsync(plain, medium, CancellationToken.None);
+        await _runner.RunAsync(plain with { BodyType = "Small" }, small, CancellationToken.None);
+        await _runner.RunAsync(plain with { BodyType = "Large", LeftArm = "Full", RightArm = "Extremity", LeftLeg = "Full" }, large, CancellationToken.None);
+
+        Keep(medium);
+        Keep(small);
+        Keep(large);
+        var bytes = new[] { medium, small, large }.Select(File.ReadAllBytes).ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(bytes[1], Is.Not.EqualTo(bytes[0]), "the small body is in the picture");
+            Assert.That(bytes[2], Is.Not.EqualTo(bytes[0]), "the large body and the prosthetics are in the picture");
+        }
     }
 
     [Test]

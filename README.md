@@ -18,6 +18,8 @@ POST /spartans
   "parts": [ { "region": -592012529, "permutation": 1704860283 } ],   // optional: pieces by the game's ids
   "coating": "1120495519",
   "visor": "2024 FaZE Launch",
+  "bodyType": "Small",  // optional: Small | Medium | Large; left out = Medium
+  "leftArm": "Half",    // optional prosthetics: arms None | Extremity | Half | Full, legs (leftLeg, rightLeg) None | Full; left out = None
   "output": "png",     // png | glb
   "size": "small",     // small | full
   "framing": "body",   // body | head (head frames the helmet)
@@ -49,7 +51,9 @@ rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not 
 
 ```
 { "cores": [ { "name": "Mark VII", "regions": [ { "kind": "REGION", "key": "helmet", "region": -592012529,
-                "pieces": [ { "permutation": 123, "name": "Mark VII" }, { "permutation": 456, "name": null } ] } ] } ],
+                "pieces": [ { "permutation": 123, "name": "Mark VII" }, { "permutation": 456, "name": null } ] } ],
+               "body": { "bodyTypes": [ "Small", "Medium", "Large" ], "leftArm": [ "None", "Extremity", "Half", "Full" ],
+                         "rightArm": [ "..." ], "leftLeg": [ "None", "Full" ], "rightLeg": [ "..." ] } } ],
   "coatings": [ "-1973444192", "..." ],   // style ids, the `coating` field
   "visors": [ "...titles..." ],
   "weapons": [ { "name": "VK78 Commando Rifle", "coreType": "WeaponCommando", "tags": [ -40348340 ], "coatings": [ "..." ] } ],
@@ -69,6 +73,16 @@ warm-up from its saved import, so right after a start some cores are in `pending
 The id is a hash of the loadout and of the Blender script, so asking again returns the cached file, and a changed script never serves files an older one made. `parts` addresses a piece by the game's model region id and permutation id, for pieces that have no name (some kits). One
 entry per region; it wins over `armor` for that region, and a part that matches no mesh fails the render. A region left out of `armor` gets the core's
 default piece; `coating` left out gets the default coating; `visor` left out gets the core's default visor, and a title not in the catalog's `visors` is refused.
+
+A body type and the prosthetics are Halo's own options (the names its customization gives a player's `SpartanBody`), and a set
+gives them to all five renders. Each core's theme says which pieces each option puts in place of the base body (Medium, no
+prosthetics): `blender/bodies.json`, taken from the nine themes' `CoreRegionData` (`BodyTypeSmallOverrides`,
+`BodyTypeLargeOverrides`, `Prosthetic{Left,Right}{Arm,Leg}Overrides`; the themes are named in each entry). The body type goes first,
+then each limb, so a prosthetic wins a region both name (a full arm takes the shoulder) and replaces the glove; permutation 0 empties a
+region. A piece the data folder lacks leaves the base piece (Ekur's own vanity import does the same): Rakshasa's and HAZMAT's body
+types each miss three, Mark IV's half arms and hands one each. Yoroi, Eaglestrike and Chimera have no body types. A core's
+`body` in the catalog lists only what it has; any of Halo's values is accepted for any core, and one the core lacks is the default
+render (the same id and file), so a client can send a player's body as Halo gives it.
 
 Before a clip of ours changes, look at it from every side: `blender/clip_review.py` takes a GLB the service made and writes one sheet a clip (front, back, left, right and top views of frames spread over it, each arm and the shoulder armour painted a flat colour), and the `clip-review` label on a PR runs it in CI (`clip-review.yml`).
 
@@ -94,7 +108,8 @@ A PNG has a transparent background (RGBA); the scene is still lit by the grey wo
 
 `BlenderPath`, `ScriptPath`, `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
 render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMinute` (60 per address; more gets 429),
-`CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`.
+`CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
+`BodiesPath` (`/app/blender/bodies.json`).
 
 Jobs are held in memory: after a restart an unfinished job answers 404 and the client posts the loadout again (finished
 results are still in the cache). A render that cannot load all its materials fails rather than being cached degraded.
