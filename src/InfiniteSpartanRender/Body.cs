@@ -34,7 +34,7 @@ public static class Body
             var entries = File.Exists(path) ? JsonSerializer.Deserialize<List<BodyEntry>>(File.ReadAllText(path), Web) ?? [] : [];
             return entries.Where(e => e?.Core is not null).GroupBy(e => e.Core).ToDictionary(g => g.Key, g => Options(g.First()));
         }
-        catch (Exception e) when (e is JsonException or IOException) { return new Dictionary<string, CatalogBody>(); }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return new Dictionary<string, CatalogBody>(); }
     }
 
     private static CatalogBody Options(BodyEntry e) => new(

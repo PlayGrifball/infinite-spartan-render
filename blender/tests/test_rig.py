@@ -1143,3 +1143,14 @@ def test_a_region_the_body_empties_is_not_a_missing_piece():
 
     assert rig.missing_pieces(collections, [chest], hashed, lambda x: x.region, lambda c: c.name, replaced={11}) == []
     assert rig.missing_pieces(collections, [chest], hashed, lambda x: x.region, lambda c: c.name) == ["[REGION] C_body/11"]
+
+
+def test_an_armor_pick_a_body_region_took_is_lost_to_the_body_and_any_other_pick_is_not():
+    def mesh(name, region):
+        return SimpleNamespace(name=name, region=region)
+
+    glove, other = mesh("l_hand_Grip", 5), mesh("l_hand_Other", 6)
+
+    assert rig.lost_to_body([glove, other], "Grip", {5}, lambda x: x.region)
+    assert not rig.lost_to_body([glove, other], "Other", {5}, lambda x: x.region)
+    assert not rig.lost_to_body([glove, other], "Missing", {5}, lambda x: x.region)

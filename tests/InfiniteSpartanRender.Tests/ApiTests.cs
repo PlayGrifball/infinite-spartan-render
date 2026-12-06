@@ -603,6 +603,19 @@ public class ApiTests
     }
 
     [Test]
+    public async Task ASetWithABodyTheCoreLacks_IsTheSameSetAsTheDefault()
+    {
+        _settings["Render:BodiesPath"] = await BodiesFile();
+        Start();
+        object Set(string? bodyType) => new { core = "Yoroi", armor = new Dictionary<string, string>(), stance = 39388885, size = "small", bodyType };
+
+        var plain = (await (await _client.PostAsJsonAsync("/spartan-sets", Set(null))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        var small = (await (await _client.PostAsJsonAsync("/spartan-sets", Set("Small"))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+
+        Assert.That(small, Is.EqualTo(plain));
+    }
+
+    [Test]
     public async Task ASetsBody_ReachesAllFiveRenders()
     {
         _settings["Render:BodiesPath"] = await BodiesFile();

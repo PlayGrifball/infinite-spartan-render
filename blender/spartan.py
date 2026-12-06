@@ -232,6 +232,8 @@ for col in bpy.data.collections:
         keep += rig.hashed_defaults(objs, lambda x: prop_id(x, "permutation_name"), lambda x: prop_id(x, "region_name"))
         continue
     wanted = armor.get(region_key(col))
+    if wanted and rig.lost_to_body([x for x in col.objects if x.type == "MESH"], wanted, body_regions, lambda x: prop_id(x, "region_name")):
+        wanted = None
     chosen = next((x for x in objs if wanted and x.name.split(".")[0].endswith("_" + wanted)), None)
     if wanted and chosen is None:
         chosen = borrow_helmet(col, wanted) if region_key(col) == "helmet" else None

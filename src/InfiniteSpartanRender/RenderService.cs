@@ -95,6 +95,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     // Null when the queue cannot take the whole set; what was queued still renders.
     public SpartanSetStatus? SubmitSet(SpartanSetRequest request)
     {
+        request = request.WithBodyOf(catalog.BodyOf(request.Core));
         var id = request.Id(_renderer.Value);
         foreach (var (_, loadout) in request.Items())
             if (Submit(loadout) is null) return null;

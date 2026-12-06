@@ -387,12 +387,18 @@ def body_pieces(objects, overrides, region_of, permutation_of):
     # overrides with no mesh in the data, which leave the base piece in place (as Ekur's own vanity import does).
     pieces = []
     for x in objects:
-        if overrides.get(region_of(x)) not in (None, 0) and permutation_of(x) == overrides[region_of(x)] and all(x is not p for p in pieces):
+        if overrides.get(region_of(x)) not in (None, 0) and permutation_of(x) == overrides[region_of(x)] and x not in pieces:
             pieces.append(x)
     found = {region_of(x) for x in pieces}
     replaced = found | {r for r, p in overrides.items() if p == 0}
     missing = {r: p for r, p in overrides.items() if p != 0 and r not in found}
     return pieces, replaced, missing
+
+
+def lost_to_body(meshes, wanted, replaced, region_of):
+    # Whether the armor piece named 'wanted' sits in a region the body replaced (a glove under a prosthetic hand): the body
+    # wins it, as in the game, instead of the render failing for a piece it cannot find
+    return any(region_of(x) in replaced and x.name.split(".")[0].endswith("_" + wanted) for x in meshes)
 
 
 def missing_pieces(collections, kept, hashed, region_of, key_of, replaced=()):
