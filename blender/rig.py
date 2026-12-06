@@ -364,17 +364,57 @@ def regions_without_mesh(regions, kept, region_of):
     return sorted(set(regions) - {region_of(x) for x in kept})
 
 
-def missing_pieces(collections, kept, hashed, region_of, key_of):
+BODY_LIMBS = ("leftArm", "rightArm", "leftLeg", "rightLeg")
+
+
+def body_overrides(bodies, core, body_type, limbs):
+    # The pieces a body type and prosthetics put in place of the core's base body (Medium, no prosthetics), from the core's
+    # theme in bodies.json: region id to permutation id, 0 for a region that shows nothing. In the game's order, the body
+    # type then each limb, so a prosthetic wins a region the body type also names. An option the core lacks changes nothing.
+    entry = next((e for e in bodies if e.get("core") == core), None)
+    if entry is None:
+        return {}
+    chosen = [(entry.get("bodyTypes") or {}, body_type)] + [(entry.get(limb) or {}, (limbs or {}).get(limb)) for limb in BODY_LIMBS]
+    overrides = {}
+    for options, choice in chosen:
+        for region, permutation in options.get(choice or "", []):
+            overrides[int(region)] = int(permutation)
+    return overrides
+
+
+def body_pieces(objects, overrides, region_of, permutation_of):
+    # The meshes the overrides name; the regions they replace (a piece found, or emptied by permutation 0); and the
+    # overrides with no mesh in the data, which leave the base piece in place (as Ekur's own vanity import does).
+    pieces = []
+    for x in objects:
+        if overrides.get(region_of(x)) not in (None, 0) and permutation_of(x) == overrides[region_of(x)] and x not in pieces:
+            pieces.append(x)
+    found = {region_of(x) for x in pieces}
+    replaced = found | {r for r, p in overrides.items() if p == 0}
+    missing = {r: p for r, p in overrides.items() if p != 0 and r not in found}
+    return pieces, replaced, missing
+
+
+def lost_to_body(meshes, wanted, replaced, region_of):
+    # Whether the armor piece named 'wanted' sits in a region the body replaced (a glove under a prosthetic hand): the body
+    # wins it, as in the game, instead of the render failing for a piece it cannot find
+    return any(region_of(x) in replaced and x.name.split(".")[0].endswith("_" + wanted) for x in meshes)
+
+
+def missing_pieces(collections, kept, hashed, region_of, key_of, replaced=()):
     # Every slot must end with a piece. A named [REGION] collection is one slot (its pieces' region ids vary; a kit part
-    # from a [KIT] collection fills it too); a hashed one is several body regions, each needing its own piece.
-    kept_regions = {region_of(x) for x in kept}
+    # from a [KIT] collection fills it too); a hashed one is several body regions, each needing its own piece. A region
+    # the body replaced (a prosthetic that empties it) is filled as the body wants it.
+    replaced = set(replaced)
+    kept_regions = {region_of(x) for x in kept} | replaced
     empty = []
     for col in collections:
         meshes = [x for x in col.objects if x.type == "MESH"] if col.name.startswith("[REGION]") else []
         if not meshes:
             continue
         if all(hashed(x.name) for x in meshes):
-            empty += [f"{key_of(col)}/{r}" for r in regions_without_mesh({region_of(x) for x in meshes}, kept, region_of)]
+            regions = {region_of(x) for x in meshes} - replaced
+            empty += [f"{key_of(col)}/{r}" for r in regions_without_mesh(regions, kept, region_of)]
         elif not any(x in kept for x in meshes) and not {region_of(x) for x in meshes} & kept_regions:
             empty.append(key_of(col))
     return sorted(empty)

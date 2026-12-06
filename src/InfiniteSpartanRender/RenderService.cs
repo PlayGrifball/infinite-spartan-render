@@ -34,7 +34,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     {
         var script = options.Value.ScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return File.Exists(script) ? FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version")) : "";
+        return File.Exists(script) ? FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath) : "";
     });
 
     public Catalog Catalog() => catalog.Get(_renderer.Value);
@@ -50,6 +50,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     // A held weapon's own entry joins the renderer, so a changed entry renders the loadouts holding it again, and no other
     private string IdOf(Loadout loadout)
     {
+        loadout = loadout.WithBodyOf(catalog.BodyOf(loadout.Core));
         var renderer = string.IsNullOrEmpty(loadout.Weapon) ? _renderer.Value : $"{_renderer.Value}|{catalog.WeaponIdentity(loadout.Weapon)}";
         return loadout.Id(loadout.HasExtraPoses ? $"{renderer}|poses {_poses.Value}" : renderer);
     }
@@ -66,6 +67,8 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     // Null when the queue is full.
     public JobStatus? Submit(Loadout loadout)
     {
+        // Only the body options the core has: the render and its id are the same as the default's for the rest
+        loadout = loadout.WithBodyOf(catalog.BodyOf(loadout.Core));
         var id = IdOf(loadout);
         if (File.Exists(PathFor(id, loadout.Output)))
         {
@@ -92,6 +95,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     // Null when the queue cannot take the whole set; what was queued still renders.
     public SpartanSetStatus? SubmitSet(SpartanSetRequest request)
     {
+        request = request.WithBodyOf(catalog.BodyOf(request.Core));
         var id = request.Id(_renderer.Value);
         foreach (var (_, loadout) in request.Items())
             if (Submit(loadout) is null) return null;

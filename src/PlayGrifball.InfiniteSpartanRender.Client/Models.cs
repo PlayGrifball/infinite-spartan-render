@@ -3,8 +3,27 @@ namespace PlayGrifball.InfiniteSpartanRender.Client;
 /// <summary>A piece by the game's ids: the model region id and the permutation id.</summary>
 public sealed record SpartanPart(int Region, int Permutation);
 
-/// <summary>What to render: a core, its armor pieces and coating, and how.</summary>
-public sealed record SpartanLoadout
+/// <summary>A body type and prosthetics, as Halo's customization names them; left out is the default body (Medium, no prosthetics).</summary>
+public abstract record SpartanBodyOptions
+{
+    /// <summary>Halo's body type: <c>Small</c>, <c>Medium</c> or <c>Large</c>; null or empty is Medium. A core without body types (see <see cref="SpartanCatalogCore.Body"/>) renders Medium.</summary>
+    public string? BodyType { get; init; }
+
+    /// <summary>The left arm's prosthetic: <c>None</c>, <c>Extremity</c> (hand), <c>Half</c> (forearm) or <c>Full</c>; null or empty is None.</summary>
+    public string? LeftArm { get; init; }
+
+    /// <summary>The right arm's prosthetic, as <see cref="LeftArm"/>.</summary>
+    public string? RightArm { get; init; }
+
+    /// <summary>The left leg's prosthetic: <c>None</c> or <c>Full</c>; null or empty is None.</summary>
+    public string? LeftLeg { get; init; }
+
+    /// <summary>The right leg's prosthetic, as <see cref="LeftLeg"/>.</summary>
+    public string? RightLeg { get; init; }
+}
+
+/// <summary>What to render: a core, its armor pieces and coating, its body, and how.</summary>
+public sealed record SpartanLoadout : SpartanBodyOptions
 {
     /// <summary>The armor core, e.g. <c>Mark VII</c>.</summary>
     public required string Core { get; init; }
@@ -57,7 +76,7 @@ public sealed record SpartanJob(string Id, string State, string? Output = null, 
 }
 
 /// <summary>A Spartan in a chosen stance and in the neutral one: a GLB, a body PNG and a headshot of each.</summary>
-public sealed record SpartanSetRequest
+public sealed record SpartanSetRequest : SpartanBodyOptions
 {
     public required string Core { get; init; }
     public IDictionary<string, string> Armor { get; init; } = new Dictionary<string, string>();
@@ -102,7 +121,15 @@ public sealed record SpartanCatalogPiece(int Permutation, string? Name);
 /// <summary>A region of a core. <see cref="Key"/> is the <see cref="SpartanLoadout.Armor"/> key; <see cref="Kind"/> is REGION, or KIT for a kit's own regions.</summary>
 public sealed record SpartanCatalogRegion(string Kind, string Key, int Region, IReadOnlyList<SpartanCatalogPiece> Pieces);
 
-public sealed record SpartanCatalogCore(string Name, IReadOnlyList<SpartanCatalogRegion> Regions);
+/// <summary>A core: its regions, and the body types and prosthetics it can show (null from a service older than body options).</summary>
+public sealed record SpartanCatalogCore(string Name, IReadOnlyList<SpartanCatalogRegion> Regions, SpartanCatalogBody? Body = null);
+
+/// <summary>
+/// What a core's body can be, each list starting with the default (<c>Medium</c>, <c>None</c>): only the options its armor has pieces for.
+/// Any of Halo's values is accepted for any core; one the core lacks renders as the default.
+/// </summary>
+public sealed record SpartanCatalogBody(IReadOnlyList<string> BodyTypes, IReadOnlyList<string> LeftArm, IReadOnlyList<string> RightArm,
+    IReadOnlyList<string> LeftLeg, IReadOnlyList<string> RightLeg);
 
 /// <summary>
 /// A weapon a stance can hold. <see cref="Tags"/> are the action pose <c>weaponTagId</c>s that mean it; <see cref="CoreType"/> is the Halo

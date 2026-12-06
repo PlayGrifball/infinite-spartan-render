@@ -504,6 +504,130 @@ public class ApiTests
         Assert.That(Directory.EnumerateFiles(_cache, "*warm*"), Is.Empty, "the marker files are removed");
     }
 
+    private async Task<string> BodiesFile(string json = """[{"core":"Mark VII","bodyTypes":{"Small":[[1,2]]},"leftArm":{"Full":[[3,4]]}}]""")
+    {
+        var file = Path.Combine(Scratch(), "bodies.json");
+        await File.WriteAllTextAsync(file, json);
+        return file;
+    }
+
+    private static object BodyLoadout(string core, string? bodyType = null, string? leftArm = null) =>
+        new { core, armor = new Dictionary<string, string>(), output = "png", size = "small", bodyType, leftArm };
+
+    private async Task<string> IdOf(object body)
+    {
+        var response = await _client.PostAsJsonAsync("/spartans", body);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Accepted), await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+    }
+
+    [Test]
+    public async Task ABodyTheCoreHas_IsRendered_AndOneItLacks_IsTheDefaultRender()
+    {
+        _settings["Render:BodiesPath"] = await BodiesFile();
+        Start();
+
+        var plain = await IdOf(BodyLoadout("Mark VII"));
+        var small = await IdOf(BodyLoadout("Mark VII", "Small", "Full"));
+        var large = await IdOf(BodyLoadout("Mark VII", "Large", "Half"));
+        var yoroi = await IdOf(BodyLoadout("Yoroi"));
+        var smallYoroi = await IdOf(BodyLoadout("Yoroi", "Small", "Full"));
+        await StateOf(smallYoroi, "done");
+        await StateOf(small, "done");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(small, Is.Not.EqualTo(plain));
+            Assert.That(large, Is.EqualTo(plain), "Mark VII has no Large or Half here: the default render");
+            Assert.That(smallYoroi, Is.EqualTo(yoroi), "a core with no body pieces renders the default body");
+            var rendered = _runner.Loadouts.Where(l => l.Output == "png").ToList();
+            Assert.That(rendered.Single(l => l.Core == "Mark VII" && l.BodyType is not null), Has.Property("BodyType").EqualTo("Small").And.Property("LeftArm").EqualTo("Full"));
+            Assert.That(rendered.Where(l => l.Core == "Yoroi").Select(l => (l.BodyType, l.LeftArm)), Is.All.EqualTo(((string?)null, (string?)null)), "Blender is given only what the core has");
+        }
+    }
+
+    [TestCase("""{"core":"Mark VII","bodyType":"Huge"}""")]
+    [TestCase("""{"core":"Mark VII","rightArm":"Leg"}""")]
+    [TestCase("""{"core":"Mark VII","leftLeg":"Half"}""")]
+    public async Task ABodyOptionThatIsNotHalos_Gets400(string json)
+    {
+        var response = await _client.PostAsync("/spartans", new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(_runner.Calls, Is.Zero);
+        }
+    }
+
+    [Test]
+    public async Task TheCatalog_ListsEachCoresBodyOptions()
+    {
+        _settings["Render:BodiesPath"] = await BodiesFile();
+        _settings["Render:WarmImports"] = "true";
+        Start();
+        JsonElement catalog = default;
+        for (var i = 0; i < 100; i++)
+        {
+            catalog = await _client.GetFromJsonAsync<JsonElement>("/catalog");
+            if (catalog.GetProperty("pendingCores").GetArrayLength() == 0) break;
+            await Task.Delay(50);
+        }
+
+        JsonElement BodyOf(string core) => catalog.GetProperty("cores").EnumerateArray().First(c => c.GetProperty("name").GetString() == core).GetProperty("body");
+        static string Names(JsonElement list) => string.Join(",", list.EnumerateArray().Select(e => e.GetString()));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Names(BodyOf("Mark VII").GetProperty("bodyTypes")), Is.EqualTo("Small,Medium"));
+            Assert.That(Names(BodyOf("Mark VII").GetProperty("leftArm")), Is.EqualTo("None,Full"));
+            Assert.That(Names(BodyOf("Yoroi").GetProperty("bodyTypes")), Is.EqualTo("Medium"));
+            Assert.That(Names(BodyOf("Yoroi").GetProperty("rightLeg")), Is.EqualTo("None"));
+        }
+    }
+
+    [Test]
+    public async Task AChangedBodyTable_ChangesEveryId_SoOldFilesAreNotServed()
+    {
+        var folder = Scratch();
+        await File.WriteAllTextAsync(Path.Combine(folder, "spartan.py"), "print(1)");
+        var bodies = await BodiesFile();
+        _settings["Render:ScriptPath"] = Path.Combine(folder, "spartan.py");
+        _settings["Render:BodiesPath"] = bodies;
+        Start();
+        var before = await IdOf(BodyLoadout("Yoroi"));
+
+        await File.WriteAllTextAsync(bodies, """[{"core":"Mark VII","bodyTypes":{"Small":[[1,5]]}}]""");
+        Start();
+
+        Assert.That(await IdOf(BodyLoadout("Yoroi")), Is.Not.EqualTo(before));
+    }
+
+    [Test]
+    public async Task ASetWithABodyTheCoreLacks_IsTheSameSetAsTheDefault()
+    {
+        _settings["Render:BodiesPath"] = await BodiesFile();
+        Start();
+        object Set(string? bodyType) => new { core = "Yoroi", armor = new Dictionary<string, string>(), stance = 39388885, size = "small", bodyType };
+
+        var plain = (await (await _client.PostAsJsonAsync("/spartan-sets", Set(null))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        var small = (await (await _client.PostAsJsonAsync("/spartan-sets", Set("Small"))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+
+        Assert.That(small, Is.EqualTo(plain));
+    }
+
+    [Test]
+    public async Task ASetsBody_ReachesAllFiveRenders()
+    {
+        _settings["Render:BodiesPath"] = await BodiesFile();
+        Start();
+        var body = new { core = "Mark VII", armor = new Dictionary<string, string>(), stance = 39388885, size = "small", bodyType = "Small", leftArm = "Full" };
+
+        var id = (await (await _client.PostAsJsonAsync("/spartan-sets", body)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        await SetWhenDone(id);
+
+        Assert.That(_runner.Loadouts.Where(l => l.Output is "png" or "glb").Select(l => (l.BodyType, l.LeftArm)), Has.Exactly(5).EqualTo(("Small", "Full")));
+    }
+
     private string Scratch()
     {
         var folder = Path.Combine(Path.GetTempPath(), "isr-data-" + Guid.NewGuid().ToString("N"));

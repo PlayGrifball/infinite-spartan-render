@@ -4,7 +4,8 @@ using System.Text;
 namespace InfiniteSpartanRender;
 
 // One Spartan: a body PNG and a headshot PNG in a chosen stance and in the neutral one, and one GLB with the game rig and both poses as animation clips (neutral, stance).
-public sealed record SpartanSetRequest
+// The body (BodyOptions) is the same in all five renders.
+public sealed record SpartanSetRequest : BodyOptions
 {
     public const int NeutralStance = -1258174396;
 
@@ -28,7 +29,8 @@ public sealed record SpartanSetRequest
     public IReadOnlyList<(string Name, Loadout Loadout)> Items()
     {
         int? chosen = Stance == NeutralStance ? null : Stance;
-        var shared = new Loadout { Core = Core, Armor = Armor, Parts = Parts, Coating = Coating, Visor = Visor, DisableDamage = DisableDamage, Size = Size };
+        var shared = new Loadout { Core = Core, Armor = Armor, Parts = Parts, Coating = Coating, Visor = Visor, DisableDamage = DisableDamage, Size = Size,
+            BodyType = BodyType, LeftArm = LeftArm, RightArm = RightArm, LeftLeg = LeftLeg, RightLeg = RightLeg };
         var armed = shared with { Stance = chosen, Weapon = Weapon, WeaponCoating = WeaponCoating };
         var items = new List<(string, Loadout)>();
         foreach (var (pose, basis) in new[] { ("stance", armed), ("neutral", shared) })
@@ -47,6 +49,13 @@ public sealed record SpartanSetRequest
         var items = Items();
         // The stance renders carry the weapon; the model also the extra poses and their weapon coatings
         return items[0].Loadout.Validate(cores, visors, weapons, poses) ?? items[^1].Loadout.Validate(cores, visors, weapons, poses);
+    }
+
+    // The set with only the body options the core has (Loadout.WithBodyOf): a body the core cannot show is the default's set
+    public SpartanSetRequest WithBodyOf(CatalogBody body)
+    {
+        var kept = new Loadout { BodyType = BodyType, LeftArm = LeftArm, RightArm = RightArm, LeftLeg = LeftLeg, RightLeg = RightLeg }.WithBodyOf(body);
+        return this with { BodyType = kept.BodyType, LeftArm = kept.LeftArm, RightArm = kept.RightArm, LeftLeg = kept.LeftLeg, RightLeg = kept.RightLeg };
     }
 
     public string Id(string renderer = "") => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(',', Items().Select(i => i.Loadout.Id(renderer))))))[..32].ToLowerInvariant();

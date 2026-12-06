@@ -22,6 +22,8 @@ import rig  # noqa: E402
 DATA = os.environ.get("ISR_DATA", "/data")
 WEAPONS = Path(os.environ.get("ISR_WEAPONS") or Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent / "weapons.json")
 POSES = Path(os.environ.get("ISR_POSES") or Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent / "poses.json")
+# Each core's body types and prosthetics: the pieces its theme puts in place of the base body (Halo's CoreRegionData)
+BODIES = Path(os.environ.get("ISR_BODIES") or Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent / "bodies.json")
 EKUR_ASSETS = "/opt/ekur/assets"
 DEFAULT_STANCE = -1258174396
 # The clips of the model that are not game animations (blender/floss.py, blender/clips.py), each with what keys it
@@ -48,6 +50,9 @@ coating = loadout.get("Coating") or ""
 visor = loadout.get("Visor") or ""
 disable_damage = bool(loadout.get("DisableDamage"))
 parts = {int(p["Region"]): int(p["Permutation"]) for p in (loadout.get("Parts") or [])}
+# Medium and no prosthetics when left out: the core's base body
+body_type = loadout.get("BodyType") or ""
+limbs = {"leftArm": loadout.get("LeftArm"), "rightArm": loadout.get("RightArm"), "leftLeg": loadout.get("LeftLeg"), "rightLeg": loadout.get("RightLeg")}
 output = loadout.get("Output", "png")
 full = loadout.get("Size") == "full"
 stance_id = loadout.get("Stance")
@@ -199,15 +204,21 @@ def borrow_helmet(collection, wanted):
     return rig.borrow_helmet(bpy.data, collection, wanted, core, Path(DATA) / "customization_globals.json", ext, cached_import, blender, subprocess.run)
 
 
-keep = []
-matched_parts = set()
+# The body type's and prosthetics' pieces ([BT], [PROSTH], or a base region's) take their regions before anything else,
+# as in the game: a prosthetic hand replaces the glove. A piece the data lacks leaves the base one.
+overrides = rig.body_overrides(json.loads(BODIES.read_text()) if BODIES.exists() else [], core, body_type, limbs)
+body_meshes = [x for c in bpy.data.collections if c.name.startswith(("[REGION]", "[BT]", "[PROSTH]")) for x in c.objects if x.type == "MESH"]
+keep, body_regions, body_missing = rig.body_pieces(body_meshes, overrides, lambda x: prop_id(x, "region_name"), lambda x: prop_id(x, "permutation_name"))
+for r, p in sorted(body_missing.items()):
+    print("BODY no mesh, base piece kept", r, p, flush=True)
+matched_parts = set(body_regions)
 # Pieces by id: a kit's meshes can sit in a [KIT] collection as well as in a [REGION] one.
 for col in bpy.data.collections:
     if not col.name.startswith(("[REGION]", "[KIT]")):
         continue
     for x in col.objects:
         r = prop_id(x, "region_name")
-        if x.type == "MESH" and r in parts and prop_id(x, "permutation_name") == parts[r]:
+        if x.type == "MESH" and r in parts and r not in body_regions and prop_id(x, "permutation_name") == parts[r]:
             keep.append(x)
             matched_parts.add(r)
 for col in bpy.data.collections:
@@ -221,6 +232,8 @@ for col in bpy.data.collections:
         keep += rig.hashed_defaults(objs, lambda x: prop_id(x, "permutation_name"), lambda x: prop_id(x, "region_name"))
         continue
     wanted = armor.get(region_key(col))
+    if wanted and rig.lost_to_body([x for x in col.objects if x.type == "MESH"], wanted, body_regions, lambda x: prop_id(x, "region_name")):
+        wanted = None
     chosen = next((x for x in objs if wanted and x.name.split(".")[0].endswith("_" + wanted)), None)
     if wanted and chosen is None:
         chosen = borrow_helmet(col, wanted) if region_key(col) == "helmet" else None
@@ -229,7 +242,7 @@ for col in bpy.data.collections:
     chosen = chosen or default_permutation(objs, core)
     keep.append(chosen)
 
-missing_parts = {r: p for r, p in parts.items() if r not in matched_parts}
+missing_parts = {r: p for r, p in parts.items() if r not in matched_parts}  # a body region took the part's place, or it has no mesh
 if missing_parts:
     sys.exit(f"No mesh for parts (region: permutation): {missing_parts}")
 
@@ -237,7 +250,7 @@ if missing_parts:
 # one slot (its pieces' region ids vary); a hashed one is several body regions, each of which needs its own piece.
 for x in sorted(keep, key=lambda o: str(prop_id(o, "region_name"))):
     print("PIECE", prop_id(x, "region_name"), prop_id(x, "permutation_name"), x.name, flush=True)
-empty = rig.missing_pieces(bpy.data.collections, keep, HASHED.fullmatch, lambda x: prop_id(x, "region_name"), region_key)
+empty = rig.missing_pieces(bpy.data.collections, keep, HASHED.fullmatch, lambda x: prop_id(x, "region_name"), region_key, body_regions)
 if empty:
     sys.exit(f"No piece kept for {empty} of core '{core}'; not rendering a Spartan with pieces missing")
 
@@ -250,9 +263,6 @@ unknown = {k for k in armor if not rig.is_attachment_key(k)} - {region_key(c) fo
 if unknown:
     sys.exit(f"Unknown regions: {sorted(unknown)}")
 
-bts = sorted((c for c in bpy.data.collections if c.name.startswith("[BT]")), key=lambda c: c.name)
-if bts:
-    keep += [x for x in bts[0].objects if x.type == "MESH"]
 keep = list(dict.fromkeys(keep))
 for x in list(bpy.data.objects):
     if x.type == "MESH" and x not in keep:

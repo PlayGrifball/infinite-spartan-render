@@ -8,7 +8,18 @@ namespace InfiniteSpartanRender;
 // A piece addressed by the game's ids, for pieces that have no name (some kits).
 public sealed record PartId(int Region, int Permutation);
 
-public sealed record Loadout
+// Halo's body type (Small, Medium, Large) and each limb's prosthetic (None, Extremity, Half, Full; legs None or Full).
+// Empty means Medium and None; an option the core has no pieces for renders as the default (see Loadout.WithBodyOf).
+public abstract record BodyOptions
+{
+    public string? BodyType { get; init; }
+    public string? LeftArm { get; init; }
+    public string? RightArm { get; init; }
+    public string? LeftLeg { get; init; }
+    public string? RightLeg { get; init; }
+}
+
+public sealed record Loadout : BodyOptions
 {
     public string Core { get; init; } = "";
     // Region (a collection name such as "helmet") to the permutation's display name; a region left out gets the core's default.
@@ -47,6 +58,7 @@ public sealed record Loadout
         if (string.IsNullOrWhiteSpace(Core) || Core.Length > 64) return "core is required (at most 64 characters)";
         if (!cores.Contains(Core)) return $"core must be one of: {string.Join(", ", cores)}";
         if (PiecesProblem() is { } pieces) return pieces;
+        if (BodyProblem() is { } body) return body;
         if (!string.IsNullOrEmpty(Coating) && !CoatingId.IsMatch(Coating)) return "coating must be a numeric coating id";
         if (!string.IsNullOrEmpty(Visor) && visors is not null && !visors.Contains(Visor)) return "visor must be a title from the catalog";
         if (WeaponProblem(weapons) is { } weapon) return weapon;
@@ -99,6 +111,30 @@ public sealed record Loadout
         return null;
     }
 
+    private string? BodyProblem()
+    {
+        static bool Ok(string? value, IReadOnlyList<string> options) => string.IsNullOrEmpty(value) || options.Contains(value);
+        if (!Ok(BodyType, Body.BodyTypes)) return $"body type must be one of: {string.Join(", ", Body.BodyTypes)}";
+        if (!Ok(LeftArm, Body.Arms) || !Ok(RightArm, Body.Arms)) return $"arms must each be one of: {string.Join(", ", Body.Arms)}";
+        return !Ok(LeftLeg, Body.Legs) || !Ok(RightLeg, Body.Legs) ? $"legs must each be one of: {string.Join(", ", Body.Legs)}" : null;
+    }
+
+    // The loadout with only the body options the core has pieces for, and none that is the default: a player's Small body on
+    // Yoroi (which has no body types) is the same render as Medium, so it shares its id and file.
+    public Loadout WithBodyOf(CatalogBody body)
+    {
+        static string? Kept(string? value, IReadOnlyList<string> offered, string standard)
+            => !string.IsNullOrEmpty(value) && value != standard && offered.Contains(value) ? value : null;
+        return this with
+        {
+            BodyType = Kept(BodyType, body.BodyTypes, Body.Medium),
+            LeftArm = Kept(LeftArm, body.LeftArm, Body.None),
+            RightArm = Kept(RightArm, body.RightArm, Body.None),
+            LeftLeg = Kept(LeftLeg, body.LeftLeg, Body.None),
+            RightLeg = Kept(RightLeg, body.RightLeg, Body.None),
+        };
+    }
+
     private string? PiecesProblem()
     {
         if (Armor is null) return "armor must be an object";
@@ -128,6 +164,7 @@ public sealed record Loadout
             coating = string.IsNullOrEmpty(Coating) ? "" : Coating,
             visor = string.IsNullOrEmpty(Visor) ? "" : Visor,
             disableDamage = DisableDamage,
+            body = new[] { BodyType, LeftArm, RightArm, LeftLeg, RightLeg }.Select(b => b ?? ""),
             output = Output,
             size = Size,
             framing = Framing,
