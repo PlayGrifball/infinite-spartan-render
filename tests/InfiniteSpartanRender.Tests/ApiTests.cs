@@ -553,8 +553,11 @@ public class ApiTests
     {
         var response = await _client.PostAsync("/spartans", new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
 
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
-        Assert.That(_runner.Calls, Is.Zero);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(_runner.Calls, Is.Zero);
+        }
     }
 
     [Test]
@@ -572,13 +575,13 @@ public class ApiTests
         }
 
         JsonElement BodyOf(string core) => catalog.GetProperty("cores").EnumerateArray().First(c => c.GetProperty("name").GetString() == core).GetProperty("body");
-        static string?[] Names(JsonElement list) => [.. list.EnumerateArray().Select(e => e.GetString())];
+        static string Names(JsonElement list) => string.Join(",", list.EnumerateArray().Select(e => e.GetString()));
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Names(BodyOf("Mark VII").GetProperty("bodyTypes")), Is.EqualTo(new[] { "Small", "Medium" }));
-            Assert.That(Names(BodyOf("Mark VII").GetProperty("leftArm")), Is.EqualTo(new[] { "None", "Full" }));
-            Assert.That(Names(BodyOf("Yoroi").GetProperty("bodyTypes")), Is.EqualTo(new[] { "Medium" }));
-            Assert.That(Names(BodyOf("Yoroi").GetProperty("rightLeg")), Is.EqualTo(new[] { "None" }));
+            Assert.That(Names(BodyOf("Mark VII").GetProperty("bodyTypes")), Is.EqualTo("Small,Medium"));
+            Assert.That(Names(BodyOf("Mark VII").GetProperty("leftArm")), Is.EqualTo("None,Full"));
+            Assert.That(Names(BodyOf("Yoroi").GetProperty("bodyTypes")), Is.EqualTo("Medium"));
+            Assert.That(Names(BodyOf("Yoroi").GetProperty("rightLeg")), Is.EqualTo("None"));
         }
     }
 

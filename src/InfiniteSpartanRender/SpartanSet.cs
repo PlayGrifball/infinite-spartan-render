@@ -4,7 +4,8 @@ using System.Text;
 namespace InfiniteSpartanRender;
 
 // One Spartan: a body PNG and a headshot PNG in a chosen stance and in the neutral one, and one GLB with the game rig and both poses as animation clips (neutral, stance).
-public sealed record SpartanSetRequest
+// The body (BodyOptions) is the same in all five renders.
+public sealed record SpartanSetRequest : BodyOptions
 {
     public const int NeutralStance = -1258174396;
 
@@ -14,12 +15,6 @@ public sealed record SpartanSetRequest
     public string? Coating { get; init; }
     public string? Visor { get; init; }
     public bool DisableDamage { get; init; }
-    // The body type and prosthetics, as a Loadout takes them: the same in all five renders.
-    public string? BodyType { get; init; }
-    public string? LeftArm { get; init; }
-    public string? RightArm { get; init; }
-    public string? LeftLeg { get; init; }
-    public string? RightLeg { get; init; }
     // A StanceId from a player's action pose item.
     public int? Stance { get; init; }
     // The weapon the stance holds (and its coating): in the stance renders and the GLB's stance clip, never in the neutral pose.

@@ -8,7 +8,18 @@ namespace InfiniteSpartanRender;
 // A piece addressed by the game's ids, for pieces that have no name (some kits).
 public sealed record PartId(int Region, int Permutation);
 
-public sealed record Loadout
+// Halo's body type (Small, Medium, Large) and each limb's prosthetic (None, Extremity, Half, Full; legs None or Full).
+// Empty means Medium and None; an option the core has no pieces for renders as the default (see Loadout.WithBodyOf).
+public abstract record BodyOptions
+{
+    public string? BodyType { get; init; }
+    public string? LeftArm { get; init; }
+    public string? RightArm { get; init; }
+    public string? LeftLeg { get; init; }
+    public string? RightLeg { get; init; }
+}
+
+public sealed record Loadout : BodyOptions
 {
     public string Core { get; init; } = "";
     // Region (a collection name such as "helmet") to the permutation's display name; a region left out gets the core's default.
@@ -22,13 +33,6 @@ public sealed record Loadout
     public string? Visor { get; init; }
     // Ekur's Disable Damage: leaves out the 7th or 4th material zone, the layer of grime and wear.
     public bool DisableDamage { get; init; }
-    // Halo's body type (Small, Medium, Large) and each limb's prosthetic (None, Extremity, Half, Full; legs None or Full).
-    // Empty means Medium and None; an option the core has no pieces for renders as the default (see WithBodyOf).
-    public string? BodyType { get; init; }
-    public string? LeftArm { get; init; }
-    public string? RightArm { get; init; }
-    public string? LeftLeg { get; init; }
-    public string? RightLeg { get; init; }
     public string Output { get; init; } = "png";
     public string Size { get; init; } = "small";
     // body | head: the head frames the helmet only.

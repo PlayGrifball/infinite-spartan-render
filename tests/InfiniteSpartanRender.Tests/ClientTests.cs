@@ -65,6 +65,8 @@ public class ClientTests
         }
     }
 
+    private static readonly string[] BodyFields = ["bodyType", "leftArm", "rightArm", "leftLeg", "rightLeg"];
+
     [Test]
     public async Task ALoadoutsBody_IsSent_AndACoresBodyOptionsAreRead()
     {
@@ -80,9 +82,8 @@ public class ClientTests
         var body = catalog.Cores[0].Body!;
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(new[] { "bodyType", "leftArm", "rightArm", "leftLeg", "rightLeg" }.Select(p => sent.GetProperty(p).GetString()),
-                Is.EqualTo(new[] { "Small", "Extremity", "Half", "Full", "None" }));
-            Assert.That((body.BodyTypes, body.LeftArm, body.LeftLeg), Is.EqualTo((new[] { "Small", "Medium" }, new[] { "None", "Full" }, new[] { "None", "Full" })));
+            Assert.That(string.Join(",", BodyFields.Select(p => sent.GetProperty(p).GetString())), Is.EqualTo("Small,Extremity,Half,Full,None"));
+            Assert.That(string.Join("|", new[] { body.BodyTypes, body.LeftArm, body.LeftLeg }.Select(o => string.Join(",", o))), Is.EqualTo("Small,Medium|None,Full|None,Full"));
             Assert.That(catalog.Cores[1].Body, Is.Null, "a service older than body options sends none");
         }
     }

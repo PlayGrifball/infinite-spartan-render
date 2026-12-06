@@ -26,11 +26,11 @@ public class BodyTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(bodies["A"].BodyTypes, Is.EqualTo(new[] { "Small", "Medium", "Large" }));
-            Assert.That(bodies["A"].LeftArm, Is.EqualTo(new[] { "None", "Extremity", "Full" }));
-            Assert.That(bodies["A"].RightArm, Is.EqualTo(new[] { "None", "Half" }));
-            Assert.That(bodies["A"].LeftLeg, Is.EqualTo(new[] { "None", "Full" }));
-            Assert.That(bodies["A"].RightLeg, Is.EqualTo(new[] { "None" }));
+            Assert.That(Joined(bodies["A"].BodyTypes), Is.EqualTo("Small,Medium,Large"));
+            Assert.That(Joined(bodies["A"].LeftArm), Is.EqualTo("None,Extremity,Full"));
+            Assert.That(Joined(bodies["A"].RightArm), Is.EqualTo("None,Half"));
+            Assert.That(Joined(bodies["A"].LeftLeg), Is.EqualTo("None,Full"));
+            Assert.That(Joined(bodies["A"].RightLeg), Is.EqualTo("None"));
             Assert.That(bodies["B"], Is.EqualTo(CatalogBody.Default).Using<CatalogBody>(Same), "an option with no pieces is not offered");
         }
     }
@@ -60,7 +60,7 @@ public class BodyTests
                 Assert.That(body.LeftLeg, Is.EqualTo(Body.Legs), core);
                 Assert.That(body.RightLeg, Is.EqualTo(Body.Legs), core);
                 var sized = core is not ("Yoroi" or "Eaglestrike" or "Chimera");
-                Assert.That(body.BodyTypes, Is.EqualTo(sized ? Body.BodyTypes : new[] { "Medium" }), core);
+                Assert.That(Joined(body.BodyTypes), Is.EqualTo(sized ? "Small,Medium,Large" : "Medium"), core);
             }
         }
     }
@@ -114,6 +114,8 @@ public class BodyTests
         Assert.That(set.Items().Select(i => (i.Loadout.BodyType, i.Loadout.LeftArm, i.Loadout.RightArm, i.Loadout.LeftLeg, i.Loadout.RightLeg)),
             Is.All.EqualTo(("Large", "Full", "Half", "Full", "Full")));
     }
+
+    private static string Joined(IEnumerable<string> options) => string.Join(",", options);
 
     private static bool Same(CatalogBody x, CatalogBody y)
         => x.BodyTypes.SequenceEqual(y.BodyTypes) && x.LeftArm.SequenceEqual(y.LeftArm) && x.RightArm.SequenceEqual(y.RightArm)

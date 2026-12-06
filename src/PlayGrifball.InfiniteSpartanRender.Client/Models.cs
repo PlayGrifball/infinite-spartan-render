@@ -3,8 +3,27 @@ namespace PlayGrifball.InfiniteSpartanRender.Client;
 /// <summary>A piece by the game's ids: the model region id and the permutation id.</summary>
 public sealed record SpartanPart(int Region, int Permutation);
 
-/// <summary>What to render: a core, its armor pieces and coating, and how.</summary>
-public sealed record SpartanLoadout
+/// <summary>A body type and prosthetics, as Halo's customization names them; left out is the default body (Medium, no prosthetics).</summary>
+public abstract record SpartanBodyOptions
+{
+    /// <summary>Halo's body type: <c>Small</c>, <c>Medium</c> or <c>Large</c>; null or empty is Medium. A core without body types (see <see cref="SpartanCatalogCore.Body"/>) renders Medium.</summary>
+    public string? BodyType { get; init; }
+
+    /// <summary>The left arm's prosthetic: <c>None</c>, <c>Extremity</c> (hand), <c>Half</c> (forearm) or <c>Full</c>; null or empty is None.</summary>
+    public string? LeftArm { get; init; }
+
+    /// <summary>The right arm's prosthetic, as <see cref="LeftArm"/>.</summary>
+    public string? RightArm { get; init; }
+
+    /// <summary>The left leg's prosthetic: <c>None</c> or <c>Full</c>; null or empty is None.</summary>
+    public string? LeftLeg { get; init; }
+
+    /// <summary>The right leg's prosthetic, as <see cref="LeftLeg"/>.</summary>
+    public string? RightLeg { get; init; }
+}
+
+/// <summary>What to render: a core, its armor pieces and coating, its body, and how.</summary>
+public sealed record SpartanLoadout : SpartanBodyOptions
 {
     /// <summary>The armor core, e.g. <c>Mark VII</c>.</summary>
     public required string Core { get; init; }
@@ -23,21 +42,6 @@ public sealed record SpartanLoadout
 
     /// <summary>Leaves out the 7th or 4th material zone, the layer of grime and wear on armor, for a cleaner look.</summary>
     public bool DisableDamage { get; init; }
-
-    /// <summary>Halo's body type: <c>Small</c>, <c>Medium</c> or <c>Large</c>; null or empty is Medium. A core without body types (see <see cref="SpartanCatalogCore.Body"/>) renders Medium.</summary>
-    public string? BodyType { get; init; }
-
-    /// <summary>The left arm's prosthetic: <c>None</c>, <c>Extremity</c> (hand), <c>Half</c> (forearm) or <c>Full</c>; null or empty is None.</summary>
-    public string? LeftArm { get; init; }
-
-    /// <summary>The right arm's prosthetic, as <see cref="LeftArm"/>.</summary>
-    public string? RightArm { get; init; }
-
-    /// <summary>The left leg's prosthetic: <c>None</c> or <c>Full</c>; null or empty is None.</summary>
-    public string? LeftLeg { get; init; }
-
-    /// <summary>The right leg's prosthetic, as <see cref="LeftLeg"/>.</summary>
-    public string? RightLeg { get; init; }
 
     /// <summary><c>png</c> or <c>glb</c>.</summary>
     public string Output { get; init; } = "png";
@@ -72,7 +76,7 @@ public sealed record SpartanJob(string Id, string State, string? Output = null, 
 }
 
 /// <summary>A Spartan in a chosen stance and in the neutral one: a GLB, a body PNG and a headshot of each.</summary>
-public sealed record SpartanSetRequest
+public sealed record SpartanSetRequest : SpartanBodyOptions
 {
     public required string Core { get; init; }
     public IDictionary<string, string> Armor { get; init; } = new Dictionary<string, string>();
@@ -82,21 +86,6 @@ public sealed record SpartanSetRequest
     public string? Visor { get; init; }
     /// <summary>Leaves out the grime and wear zone, for a cleaner look.</summary>
     public bool DisableDamage { get; init; }
-
-    /// <summary>Halo's body type: <c>Small</c>, <c>Medium</c> or <c>Large</c>; null or empty is Medium. A core without body types (see <see cref="SpartanCatalogCore.Body"/>) renders Medium.</summary>
-    public string? BodyType { get; init; }
-
-    /// <summary>The left arm's prosthetic: <c>None</c>, <c>Extremity</c> (hand), <c>Half</c> (forearm) or <c>Full</c>; null or empty is None.</summary>
-    public string? LeftArm { get; init; }
-
-    /// <summary>The right arm's prosthetic, as <see cref="LeftArm"/>.</summary>
-    public string? RightArm { get; init; }
-
-    /// <summary>The left leg's prosthetic: <c>None</c> or <c>Full</c>; null or empty is None.</summary>
-    public string? LeftLeg { get; init; }
-
-    /// <summary>The right leg's prosthetic, as <see cref="LeftLeg"/>.</summary>
-    public string? RightLeg { get; init; }
 
     /// <summary>A StanceId from a player's action pose item (required by the API).</summary>
     public required int Stance { get; init; }

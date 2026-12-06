@@ -385,7 +385,10 @@ def body_overrides(bodies, core, body_type, limbs):
 def body_pieces(objects, overrides, region_of, permutation_of):
     # The meshes the overrides name; the regions they replace (a piece found, or emptied by permutation 0); and the
     # overrides with no mesh in the data, which leave the base piece in place (as Ekur's own vanity import does).
-    pieces = list(dict.fromkeys(x for x in objects if overrides.get(region_of(x)) not in (None, 0) and permutation_of(x) == overrides[region_of(x)]))
+    pieces = []
+    for x in objects:
+        if overrides.get(region_of(x)) not in (None, 0) and permutation_of(x) == overrides[region_of(x)] and all(x is not p for p in pieces):
+            pieces.append(x)
     found = {region_of(x) for x in pieces}
     replaced = found | {r for r, p in overrides.items() if p == 0}
     missing = {r: p for r, p in overrides.items() if p != 0 and r not in found}
