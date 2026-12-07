@@ -23,7 +23,7 @@ public class IntegrationTests
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "InfiniteSpartanRender.slnx"))) dir = dir.Parent;
         Assert.That(dir, Is.Not.Null, "InfiniteSpartanRender.slnx not found above the test output");
 
-        _runner = new BlenderRunner(Options.Create(new RenderOptions
+        var options = Options.Create(new RenderOptions
         {
             ScriptPath = Path.Combine(dir!.FullName, "blender", "spartan.py"),
             WeaponsPath = Path.Combine(dir!.FullName, "blender", "weapons.json"),
@@ -32,7 +32,8 @@ public class IntegrationTests
             WorkDirectory = Path.Combine(_work, "render"),
             CacheDirectory = Path.Combine(_work, "cache"),
             TimeoutSeconds = 1800,
-        }));
+        });
+        _runner = new BlenderRunner(options, new GameData(options));
     }
 
     private readonly List<(string Test, string Phase, double Seconds)> _phases = new();

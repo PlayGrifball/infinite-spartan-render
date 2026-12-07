@@ -1,0 +1,265 @@
+namespace InfiniteSpartanRender.Tests;
+
+public class CacheGenerationTests
+{
+    private string _dir = "";
+    private string _cache = "";
+    private string _data = "";
+
+    [SetUp]
+    public void SetUp()
+    {
+        _dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "isr-gen-" + Guid.NewGuid().ToString("N"))).FullName;
+        _cache = Directory.CreateDirectory(Path.Combine(_dir, "cache")).FullName;
+        _data = Directory.CreateDirectory(Path.Combine(_dir, "data")).FullName;
+    }
+
+    [TearDown]
+    public void TearDown() => Directory.Delete(_dir, true);
+
+    private string Put(string relative, string content = "x")
+    {
+        var path = Path.Combine(_cache, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+        return path;
+    }
+
+    private static readonly CacheGeneration.Generation Current = new("renderer-a", "data-a");
+
+    [Test]
+    public void TheDataVersion_IsTheSame_ForTheSameFiles()
+    {
+        File.WriteAllText(Path.Combine(_data, "globals.json"), "{}");
+
+        var first = CacheGeneration.DataVersion(_data);
+        var second = CacheGeneration.DataVersion(_data);
+
+        Assert.That(second, Is.EqualTo(first).And.Not.Empty);
+    }
+
+    [Test]
+    public void TheDataVersion_Changes_WhenAFileIsAddedChangedOrTouched()
+    {
+        var file = Path.Combine(_data, "materials", "1.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "{}");
+        var before = CacheGeneration.DataVersion(_data);
+
+        File.WriteAllText(Path.Combine(_data, "globals.json"), "{}");
+        var added = CacheGeneration.DataVersion(_data);
+        File.WriteAllText(file, "{\"a\":1}");
+        var changed = CacheGeneration.DataVersion(_data);
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-3));
+        var touched = CacheGeneration.DataVersion(_data);
+
+        Assert.That(new[] { before, added, changed, touched }.Distinct().Count(), Is.EqualTo(4));
+    }
+
+    [Test]
+    public void TheDataVersion_IgnoresLostAndFound()
+    {
+        File.WriteAllText(Path.Combine(_data, "globals.json"), "{}");
+        var before = CacheGeneration.DataVersion(_data);
+        Directory.CreateDirectory(Path.Combine(_data, "lost+found"));
+        File.WriteAllText(Path.Combine(_data, "lost+found", "#123"), "x");
+
+        Assert.That(CacheGeneration.DataVersion(_data), Is.EqualTo(before));
+    }
+
+    [Test]
+    public void TheDataVersion_OfAMissingFolder_IsEmpty()
+    {
+        Assert.That(CacheGeneration.DataVersion(Path.Combine(_dir, "missing")), Is.Empty);
+    }
+
+    [Test]
+    public void TheRendererKey_Changes_WithTheScriptsOrTheData()
+    {
+        var key = CacheGeneration.RendererKey("scripts-a", "data-a");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(CacheGeneration.RendererKey("scripts-a", "data-a"), Is.EqualTo(key));
+            Assert.That(CacheGeneration.RendererKey("scripts-b", "data-a"), Is.Not.EqualTo(key));
+            Assert.That(CacheGeneration.RendererKey("scripts-a", "data-b"), Is.Not.EqualTo(key));
+            Assert.That(key, Has.Length.EqualTo(12));
+        }
+    }
+
+    [Test]
+    public void AFirstStart_DropsRendersBakesAndCatalogs_KeepsImportedCores_AndRecordsTheGeneration()
+    {
+        var render = Put(new string('0', 32) + ".png");
+        var bake = Put(Path.Combine("bakes", "abc", "body.png"));
+        var catalog = Put(Path.Combine("catalog", "x-Mark-VII.json"));
+        var import = Put(Path.Combine("imports", "mark-vii-1234.blend"));
+
+        CacheGeneration.Apply(_cache, Current);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(render), Is.False);
+            Assert.That(File.Exists(bake), Is.False);
+            Assert.That(File.Exists(catalog), Is.False);
+            Assert.That(File.Exists(import), Is.True);
+            Assert.That(CacheGeneration.Recorded(_cache), Is.EqualTo(Current));
+        }
+    }
+
+    [Test]
+    public void TheSameGeneration_DropsNothing()
+    {
+        CacheGeneration.Apply(_cache, Current);
+        var render = Put(new string('0', 32) + ".png");
+        var bake = Put(Path.Combine("bakes", "abc", "body.png"));
+        var import = Put(Path.Combine("imports", "mark-vii-1234.blend"));
+
+        CacheGeneration.Apply(_cache, Current);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(render), Is.True);
+            Assert.That(File.Exists(bake), Is.True);
+            Assert.That(File.Exists(import), Is.True);
+        }
+    }
+
+    [Test]
+    public void ANewRenderer_DropsRendersAndBakes_ButKeepsImportedCores()
+    {
+        CacheGeneration.Apply(_cache, Current);
+        var render = Put(new string('0', 32) + ".glb");
+        var bake = Put(Path.Combine("bakes", "abc", "body.png"));
+        var import = Put(Path.Combine("imports", "mark-vii-1234.blend"));
+
+        CacheGeneration.Apply(_cache, Current with { Renderer = "renderer-b" });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(render), Is.False);
+            Assert.That(File.Exists(bake), Is.False);
+            Assert.That(File.Exists(import), Is.True);
+            Assert.That(CacheGeneration.Recorded(_cache)!.Renderer, Is.EqualTo("renderer-b"));
+        }
+    }
+
+    [Test]
+    public void NewData_DropsImportedCoresToo()
+    {
+        CacheGeneration.Apply(_cache, Current);
+        var render = Put(new string('0', 32) + ".png");
+        var import = Put(Path.Combine("imports", "mark-vii-1234.blend"));
+
+        CacheGeneration.Apply(_cache, Current with { Data = "data-b" });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(render), Is.False);
+            Assert.That(File.Exists(import), Is.False);
+        }
+    }
+
+    [Test]
+    public void TheCachesOwnFolders_AreKept_EmptiedNotDeleted()
+    {
+        Put(Path.Combine("bakes", "abc", "body.png"));
+        Directory.CreateDirectory(Path.Combine(_cache, "lost+found"));
+
+        CacheGeneration.Apply(_cache, Current);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Directory.Exists(Path.Combine(_cache, "bakes")), Is.True);
+            Assert.That(Directory.EnumerateFileSystemEntries(Path.Combine(_cache, "bakes")), Is.Empty);
+            Assert.That(Directory.Exists(Path.Combine(_cache, "lost+found")), Is.True);
+        }
+    }
+
+    private string Import(string name, DateTime written)
+    {
+        var path = Put(Path.Combine("imports", name));
+        File.SetLastWriteTimeUtc(path, written);
+        return path;
+    }
+
+    [Test]
+    public void AfterTheWarm_AWarmedCoresImportsUnderOtherKeys_AreDropped()
+    {
+        var start = DateTime.UtcNow;
+        var stale = Import("mark-vii-0123456789abcdef.blend", start.AddMinutes(-5));
+        var warmed = Import("mark-vii-fedcba9876543210.blend", start.AddMinutes(1));
+
+        var dropped = CacheGeneration.DropStaleImports(_cache, start, ["Mark VII"]);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(dropped, Is.EqualTo(1));
+            Assert.That(File.Exists(stale), Is.False);
+            Assert.That(File.Exists(warmed), Is.True);
+        }
+    }
+
+    [Test]
+    public void AfterTheWarm_ImportsOfCoresOutsideTheWarm_AreKept()
+    {
+        var start = DateTime.UtcNow;
+        Import("mark-vii-fedcba9876543210.blend", start.AddMinutes(1));
+        var donor = Import("chimera-0123456789abcdef.blend", start.AddMinutes(-5));
+
+        CacheGeneration.DropStaleImports(_cache, start, ["Mark VII"]);
+
+        Assert.That(File.Exists(donor), Is.True);
+    }
+
+    [Test]
+    public void AfterTheWarm_ACoreWithNoCurrentImport_KeepsWhatItHas()
+    {
+        var start = DateTime.UtcNow;
+        var only = Import("mark-vii-0123456789abcdef.blend", start.AddMinutes(-5));
+
+        var dropped = CacheGeneration.DropStaleImports(_cache, start, ["Mark VII"]);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(dropped, Is.Zero);
+            Assert.That(File.Exists(only), Is.True);
+        }
+    }
+
+    [Test]
+    public void AfterTheWarm_ACoreNamePrefixOfAnother_TouchesOnlyItsOwnImports()
+    {
+        var start = DateTime.UtcNow;
+        Import("mark-v-b-fedcba9876543210.blend", start.AddMinutes(1));
+        var other = Import("mark-vii-0123456789abcdef.blend", start.AddMinutes(-5));
+
+        CacheGeneration.DropStaleImports(_cache, start, ["Mark V [B]"]);
+
+        Assert.That(File.Exists(other), Is.True);
+    }
+
+    [TestCase("Mark VII", "mark-vii")]
+    [TestCase("Mark V [B]", "mark-v-b")]
+    [TestCase("Mirage IIC", "mirage-iic")]
+    [TestCase("HAZMAT", "hazmat")]
+    public void AnImportsName_IsTheCoreAsSpartanPyWritesIt(string core, string slug)
+    {
+        Assert.That(CacheGeneration.ImportSlug(core), Is.EqualTo(slug));
+    }
+
+    [Test]
+    public void AnUnreadableRecord_CountsAsNoRecord()
+    {
+        Put(CacheGeneration.MarkerName, "not json");
+        var render = Put(new string('0', 32) + ".png");
+
+        CacheGeneration.Apply(_cache, Current);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(render), Is.False);
+            Assert.That(CacheGeneration.Recorded(_cache), Is.EqualTo(Current));
+        }
+    }
+}
