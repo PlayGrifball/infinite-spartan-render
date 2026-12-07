@@ -218,8 +218,13 @@ public class CacheGenerationTests
         var start = DateTime.UtcNow;
         var only = Import("mark-vii-0123456789abcdef.blend", start.AddMinutes(-5));
 
-        Assert.That(CacheGeneration.DropStaleImports(_cache, start, ["Mark VII"]), Is.Zero);
-        Assert.That(File.Exists(only), Is.True);
+        var dropped = CacheGeneration.DropStaleImports(_cache, start, ["Mark VII"]);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(dropped, Is.Zero);
+            Assert.That(File.Exists(only), Is.True);
+        }
     }
 
     [Test]
