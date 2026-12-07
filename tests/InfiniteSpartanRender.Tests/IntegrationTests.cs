@@ -148,9 +148,13 @@ public class IntegrationTests
         Keep(plain);
         Keep(dotted);
         var bytes = await File.ReadAllBytesAsync(dotted);
-        Assert.That(bytes.AsSpan(0, 8).ToArray(), Is.EqualTo(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }), "PNG signature");
-        Assert.That(bytes.Length, Is.GreaterThan(20_000), "a Spartan, not an empty frame");
-        Assert.That(bytes, Is.Not.EqualTo(await File.ReadAllBytesAsync(plain)), "the dotted piece, not the default one, is worn");
+        var plainBytes = await File.ReadAllBytesAsync(plain);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(bytes.AsSpan(0, 8).ToArray(), Is.EqualTo(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }), "PNG signature");
+            Assert.That(bytes, Has.Length.GreaterThan(20_000), "a Spartan, not an empty frame");
+            Assert.That(bytes, Is.Not.EqualTo(plainBytes), "the dotted piece, not the default one, is worn");
+        }
     }
 
     [Test]
