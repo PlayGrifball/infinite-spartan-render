@@ -180,7 +180,8 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         try
         {
             var dropped = CacheGeneration.Apply(options.Value.CacheDirectory, _generation.Value);
-            if (dropped > 0) logger.LogInformation("Dropped {Count} cache files made with another renderer or other game data", dropped);
+            if (dropped > 0 && logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation("Dropped {Count} cache files made with another renderer or other game data", dropped);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -225,7 +226,8 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         try
         {
             var dropped = CacheGeneration.DropStaleImports(options.Value.CacheDirectory, _started);
-            if (dropped > 0) logger.LogInformation("Dropped {Count} imported cores saved under keys no longer in use", dropped);
+            if (dropped > 0 && logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation("Dropped {Count} imported cores saved under keys no longer in use", dropped);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

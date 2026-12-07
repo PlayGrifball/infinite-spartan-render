@@ -32,7 +32,10 @@ public class CacheGenerationTests
     {
         File.WriteAllText(Path.Combine(_data, "globals.json"), "{}");
 
-        Assert.That(CacheGeneration.DataVersion(_data), Is.EqualTo(CacheGeneration.DataVersion(_data)));
+        var first = CacheGeneration.DataVersion(_data);
+        var second = CacheGeneration.DataVersion(_data);
+
+        Assert.That(second, Is.EqualTo(first).And.Not.Empty);
     }
 
     [Test]
