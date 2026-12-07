@@ -23,8 +23,9 @@ ATTACHMENT_SLOTS = (("helmet", "helmet_attachment"), ("head", "helmet_attachment
 
 
 def base_name(object_name):
-    """An object's name without the number Blender adds to a second one of that name."""
-    return re.sub(r"\.\d{3}$", "", object_name)
+    """An object's or material's name without the number Blender adds to a second one of that name (.001 ... .999,
+    .1000). Only that suffix: a Halo name can hold a dot of its own ("Series 110.2"), so never cut at the first dot."""
+    return re.sub(r"\.\d{3,}$", "", object_name)
 
 
 def named_after_region(object_name, key):
@@ -289,7 +290,7 @@ def apply_materials(slots, data, mo, read_material, done, missing, problems, unk
 
 
 def _apply_material(slot, data, mo, read_material, done, missing, problems, unknown):
-    name = slot.name.split(".")[0]
+    name = base_name(slot.name)
     if name in done or name in missing:
         return
     path = data / "materials" / f"{name}.json"
@@ -398,7 +399,7 @@ def body_pieces(objects, overrides, region_of, permutation_of):
 def lost_to_body(meshes, wanted, replaced, region_of):
     # Whether the armor piece named 'wanted' sits in a region the body replaced (a glove under a prosthetic hand): the body
     # wins it, as in the game, instead of the render failing for a piece it cannot find
-    return any(region_of(x) in replaced and x.name.split(".")[0].endswith("_" + wanted) for x in meshes)
+    return any(region_of(x) in replaced and base_name(x.name).endswith("_" + wanted) for x in meshes)
 
 
 def missing_pieces(collections, kept, hashed, region_of, key_of, replaced=()):
@@ -669,7 +670,7 @@ def add_energy_sword(data, blades, image_bytes):
     embed = _Embedder(doc, bytearray(binary), image_bytes)
     used = False
     for material in doc.get("materials", []):
-        blade = blades.get(material.get("name", "").split(".")[0])
+        blade = blades.get(base_name(material.get("name", "")))
         if not blade:
             continue
         slots = {slot: embed.texture(bitmap, _CLAMP if slot in _CLAMPED else _REPEAT) for slot, bitmap in sorted(blade["textures"].items())}
@@ -691,7 +692,7 @@ def add_energy_sword(data, blades, image_bytes):
 def blade_only(slots, blades):
     # An object whose materials are all energy sword blades: it is not baked
     mats = [s.material for s in slots if s.material]
-    return bool(mats) and all(m.name.split(".")[0] in blades for m in mats)
+    return bool(mats) and all(base_name(m.name) in blades for m in mats)
 
 
 def plain_blade_material(material):

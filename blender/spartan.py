@@ -135,7 +135,7 @@ PLACEHOLDER = re.compile(r"\d{3}-\d{3}-[a-z]+-[0-9a-f]{8}")
 def default_permutation(objs, core):
     # Placeholder boxes (24 vertices, no material) sort before the real pieces; skip them.
     real = [x for x in objs if not HASHED.fullmatch(x.name) and not PLACEHOLDER.search(x.name)] or objs
-    named = next((x for x in real if x.name.split(".")[0].lower().endswith("_" + core.lower())), None)
+    named = next((x for x in real if rig.base_name(x.name).lower().endswith("_" + core.lower())), None)
     return named or real[0]
 
 
@@ -163,7 +163,7 @@ def listing():
                 continue
             pid = x.get("permutation_name")
             want = display.get((str(x.get("region_name")), str(pid)))
-            base = x.name.split(".")[0] if re.search(r"\.\d{3}$", x.name) else x.name
+            base = rig.base_name(x.name)
             key = rest.split("_", 1)[1] if "_" in rest else rest
             pid, want = rig.catalog_piece(kind, key, x.name, pid, want)
             rows.append({
@@ -236,7 +236,7 @@ for col in bpy.data.collections:
     wanted = armor.get(region_key(col))
     if wanted and rig.lost_to_body([x for x in col.objects if x.type == "MESH"], wanted, body_regions, lambda x: prop_id(x, "region_name")):
         wanted = None
-    chosen = next((x for x in objs if wanted and x.name.split(".")[0].endswith("_" + wanted)), None)
+    chosen = next((x for x in objs if wanted and rig.base_name(x.name).endswith("_" + wanted)), None)
     if wanted and chosen is None:
         chosen = borrow_helmet(col, wanted) if region_key(col) == "helmet" else None
     if wanted and chosen is None:
@@ -359,7 +359,7 @@ def import_weapon(name, weapon_coating):
     mp.override_visor = False
     applied, unknown = set(), set()
     apply_materials(applied, unknown)
-    for material in {s.material for x in objs for s in x.material_slots if s.material and s.material.name.split(".")[0] in unknown}:
+    for material in {s.material for x in objs for s in x.material_slots if s.material and rig.base_name(s.material.name) in unknown}:
         glow(material)
     done.update(applied)
     blades.update(rig.energy_sword_materials(sorted(applied), read_material_named))

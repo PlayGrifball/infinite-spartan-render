@@ -1154,3 +1154,24 @@ def test_an_armor_pick_a_body_region_took_is_lost_to_the_body_and_any_other_pick
     assert rig.lost_to_body([glove, other], "Grip", {5}, lambda x: x.region)
     assert not rig.lost_to_body([glove, other], "Other", {5}, lambda x: x.region)
     assert not rig.lost_to_body([glove, other], "Missing", {5}, lambda x: x.region)
+
+
+def test_a_pieces_name_keeps_its_own_dots_and_loses_only_blenders_copy_suffix():
+    # Halo names can hold a dot ("Series 110.2"); Blender marks a second copy with ".001".
+    assert rig.base_name("-2012771059_Series 110.2") == "-2012771059_Series 110.2"
+    assert rig.base_name("-2012771059_Series 110.2.001") == "-2012771059_Series 110.2"
+    assert rig.base_name("helmet_Rectifier.003") == "helmet_Rectifier"
+    assert rig.base_name("helmet_Rectifier") == "helmet_Rectifier"
+    assert rig.base_name("-1155203913.1234") == "-1155203913"
+    assert rig.base_name("Mk. VII.12") == "Mk. VII.12"
+
+
+def test_a_pick_with_a_dot_in_its_name_is_found_and_can_be_lost_to_the_body():
+    def mesh(name, region):
+        return SimpleNamespace(name=name, region=region)
+
+    dotted, copy = mesh("l_hand_Series 110.2", 5), mesh("l_hand_Series 110.2.001", 5)
+
+    assert rig.lost_to_body([dotted], "Series 110.2", {5}, lambda x: x.region)
+    assert rig.lost_to_body([copy], "Series 110.2", {5}, lambda x: x.region)
+    assert not rig.lost_to_body([dotted], "Series 110", {5}, lambda x: x.region)

@@ -134,6 +134,26 @@ public class IntegrationTests
     }
 
     [Test]
+    public async Task APieceWithADotInItsName_Renders()
+    {
+        // Chimera's "Series 110.2" (both regions it sits in): a real player's loadout that failed with "No permutation"
+        // while the renderer cut piece names at their first dot (2026-12-04 and 12-07).
+        var output = Path.Combine(_work, "chimera-series-110-2.png");
+        var loadout = new Loadout
+        {
+            Core = "Chimera",
+            Output = "png",
+            Size = "small",
+            Armor = new() { ["-2012771059"] = "Series 110.2", ["225833582"] = "Series 110.2" },
+        };
+
+        await _runner.RunAsync(loadout, output, CancellationToken.None);
+
+        Keep(output);
+        Assert.That(new FileInfo(output).Length, Is.GreaterThan(20_000), "a Spartan, not an empty frame");
+    }
+
+    [Test]
     public async Task ACoreWithoutABodyTypeCollection_ExportsAGlb()
     {
         var output = Path.Combine(_work, "yoroi.glb");
