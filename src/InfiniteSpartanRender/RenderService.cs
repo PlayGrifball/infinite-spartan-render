@@ -31,19 +31,19 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     // When this process started: an imported core the warm has not touched since was saved under a key no longer in use.
     private readonly DateTime _started = DateTime.UtcNow;
 
-    // The game data, by its files' paths, sizes and times (CacheGeneration.DataVersion): read once, at startup.
-    private readonly Lazy<string> _data = new(() => CacheGeneration.DataVersion(options.Value.DataDirectory));
-
     // The Blender scripts and the Ekur they run (its commit, which the image writes next to them) are the renderer, and
-    // the game data joins them: any change to either changes every id, so old files are never served.
-    private readonly Lazy<string> _renderer = new(() =>
+    // the game data (its files' paths, sizes and times, CacheGeneration.DataVersion) joins them: any change to either
+    // changes every id, so old files are never served. Both read once, at startup.
+    private readonly Lazy<CacheGeneration.Generation> _generation = new(() =>
     {
+        var data = CacheGeneration.DataVersion(options.Value.DataDirectory);
         var script = options.Value.ScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), _data.Value) : "";
+        var renderer = File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), data) : "";
+        return new(renderer, data);
     });
 
-    public Catalog Catalog() => catalog.Get(_renderer.Value);
+    public Catalog Catalog() => catalog.Get(_generation.Value.Renderer);
 
     // A model with extra poses names its clips after the poses and holds their weapons: the pose and weapon lists join its renderer
     private readonly Lazy<string> _poses = new(() => FilesHash(options.Value.PosesPath, options.Value.WeaponsPath));
@@ -57,7 +57,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     private string IdOf(Loadout loadout)
     {
         loadout = loadout.WithBodyOf(catalog.BodyOf(loadout.Core));
-        var renderer = string.IsNullOrEmpty(loadout.Weapon) ? _renderer.Value : $"{_renderer.Value}|{catalog.WeaponIdentity(loadout.Weapon)}";
+        var renderer = string.IsNullOrEmpty(loadout.Weapon) ? _generation.Value.Renderer : $"{_generation.Value.Renderer}|{catalog.WeaponIdentity(loadout.Weapon)}";
         return loadout.Id(loadout.HasExtraPoses ? $"{renderer}|poses {_poses.Value}" : renderer);
     }
 
@@ -102,7 +102,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     public SpartanSetStatus? SubmitSet(SpartanSetRequest request)
     {
         request = request.WithBodyOf(catalog.BodyOf(request.Core));
-        var id = request.Id(_renderer.Value);
+        var id = request.Id(_generation.Value.Renderer);
         foreach (var (_, loadout) in request.Items())
             if (Submit(loadout) is null) return null;
         _sets[id] = request;
@@ -179,7 +179,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     {
         try
         {
-            var dropped = CacheGeneration.Apply(options.Value.CacheDirectory, new(_renderer.Value, _data.Value));
+            var dropped = CacheGeneration.Apply(options.Value.CacheDirectory, _generation.Value);
             if (dropped > 0) logger.LogInformation("Dropped {Count} cache files made with another renderer or other game data", dropped);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -236,7 +236,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     // The core's pieces, read from its saved import (quick once the import exists), kept for GET /catalog. Made again with every warm: an updated Ekur or Blender may have changed them.
     private async Task WriteCatalog(string core, CancellationToken cancellationToken)
     {
-        var final = catalog.PathFor(core, _renderer.Value);
+        var final = catalog.PathFor(core, _generation.Value.Renderer);
         var partial = final + ".partial.json";
         Directory.CreateDirectory(Path.GetDirectoryName(final)!);
         try
