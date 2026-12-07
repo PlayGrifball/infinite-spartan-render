@@ -1199,7 +1199,20 @@ public class BlenderRunnerTests
         Assert.That((await File.ReadAllTextAsync(output)).Trim(), Is.EqualTo($"{Path.Combine(_dir, "cache", "imports")} {Path.Combine(_dir, "cache", "bakes")}"));
     }
 
-    private BlenderRunner RunnerFor(string script, int timeoutSeconds = 30, string cache = "/cache")
+    [Test]
+    public async Task BlenderIsToldTheDataVersion_SoItsImportAndBakeKeysChangeWithTheData()
+    {
+        var data = Directory.CreateDirectory(Path.Combine(_dir, "data")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(data, "globals.json"), "{}");
+        var output = Path.Combine(_dir, "out.png");
+        var runner = RunnerFor("for last; do :; done; echo \"$ISR_DATA_VERSION\" > \"$last\"", data: data);
+
+        await runner.RunAsync(Mark7, output, CancellationToken.None);
+
+        Assert.That((await File.ReadAllTextAsync(output)).Trim(), Is.EqualTo(CacheGeneration.DataVersion(data)).And.Not.Empty);
+    }
+
+    private BlenderRunner RunnerFor(string script, int timeoutSeconds = 30, string cache = "/cache", string data = "/data")
     {
         var path = Path.Combine(_dir, "blender");
         File.WriteAllText(path, "#!/bin/sh\n" + script + "\n");
@@ -1208,6 +1221,7 @@ public class BlenderRunnerTests
         {
             BlenderPath = path,
             CacheDirectory = cache,
+            DataDirectory = data,
             WorkDirectory = Path.Combine(_dir, "work"),
             TimeoutSeconds = timeoutSeconds,
         }));

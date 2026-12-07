@@ -28,13 +28,19 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
 
     public string CachedPath(string id, string output) => PathFor(id, output);
 
-    // The Blender scripts and the Ekur they run (its commit, which the image writes next to them) are the renderer: any
-    // change to them changes every id, so old files are never served.
+    // When this process started: an imported core the warm has not touched since was saved under a key no longer in use.
+    private readonly DateTime _started = DateTime.UtcNow;
+
+    // The game data, by its files' paths, sizes and times (CacheGeneration.DataVersion): read once, at startup.
+    private readonly Lazy<string> _data = new(() => CacheGeneration.DataVersion(options.Value.DataDirectory));
+
+    // The Blender scripts and the Ekur they run (its commit, which the image writes next to them) are the renderer, and
+    // the game data joins them: any change to either changes every id, so old files are never served.
     private readonly Lazy<string> _renderer = new(() =>
     {
         var script = options.Value.ScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return File.Exists(script) ? FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath) : "";
+        return File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), _data.Value) : "";
     });
 
     public Catalog Catalog() => catalog.Get(_renderer.Value);
@@ -133,6 +139,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     {
         RenderTelemetry.Meter.CreateObservableGauge("spartan_render.queue_depth", () => QueueDepth, description: "Renders waiting for a slot");
         Directory.CreateDirectory(options.Value.CacheDirectory);
+        DropOtherGenerations();
         var slots = new SemaphoreSlim(Math.Max(1, options.Value.MaxConcurrentJobs));
         var running = new List<Task>();
         using var sweeper = new PeriodicTimer(TimeSpan.FromHours(1));
@@ -167,6 +174,20 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         await Task.WhenAll(running);
     }
 
+    // Files made with another renderer or other data are never served again: delete them now instead of after CacheDays.
+    private void DropOtherGenerations()
+    {
+        try
+        {
+            var dropped = CacheGeneration.Apply(options.Value.CacheDirectory, new(_renderer.Value, _data.Value));
+            if (dropped > 0) logger.LogInformation("Dropped {Count} cache files made with another renderer or other game data", dropped);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(e, "Dropping cache files made with another renderer or other game data failed");
+        }
+    }
+
     // Opens each core once so its imported scene is saved before a request needs it; one core at a time, holding a
     // slot like any job. Daily, so the files are touched and the sweep never drops a core in use.
     private async Task WarmImports(SemaphoreSlim slots, CancellationToken cancellationToken)
@@ -176,6 +197,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             using var daily = new PeriodicTimer(TimeSpan.FromDays(1));
             do
             {
+                var warmed = 0;
                 foreach (var core in options.Value.Cores)
                 {
                     await slots.WaitAsync(cancellationToken);
@@ -184,15 +206,31 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
                     {
                         await runner.RunAsync(new Loadout { Core = core, Output = "warm" }, marker, cancellationToken);
                         await WriteCatalog(core, cancellationToken);
+                        warmed++;
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception e) { logger.LogError(e, "Warming the import of {Core} failed", core); }
                     finally { File.Delete(marker); slots.Release(); }
                 }
+                // Every core opened, so every imported core in use was written or touched since the start: the rest are stale.
+                if (warmed == options.Value.Cores.Length) DropStaleImports();
             }
             while (await daily.WaitForNextTickAsync(cancellationToken));
         }
         catch (OperationCanceledException) { }
+    }
+
+    private void DropStaleImports()
+    {
+        try
+        {
+            var dropped = CacheGeneration.DropStaleImports(options.Value.CacheDirectory, _started);
+            if (dropped > 0) logger.LogInformation("Dropped {Count} imported cores saved under keys no longer in use", dropped);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(e, "Dropping stale imported cores failed");
+        }
     }
 
     // The core's pieces, read from its saved import (quick once the import exists), kept for GET /catalog. Made again with every warm: an updated Ekur or Blender may have changed them.

@@ -73,8 +73,10 @@ if not ext.exists():
 
 
 def tool_version():
+    # What an imported core and a bake depend on besides their own inputs: Blender, the Ekur add-on and the game data
+    # (ISR_DATA_VERSION, from the service), so a new data folder never reuses an import or a bake made from the old one.
     manifest = Path(importlib.import_module(MOD).__file__).parent / "blender_manifest.toml"
-    return bpy.app.version_string + "\n" + (manifest.read_text() if manifest.exists() else "")
+    return "\n".join([bpy.app.version_string, manifest.read_text() if manifest.exists() else "", os.environ.get("ISR_DATA_VERSION", "")])
 
 
 def cached_import(name=None, cache=None):
