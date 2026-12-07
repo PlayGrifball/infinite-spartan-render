@@ -13,7 +13,7 @@ public sealed record JobStatus(string Id, JobState State, string? Error, DateTim
 // name of the API key the request carried (null: none), so the render shows in the caller's trace and metrics.
 public sealed record QueuedJob(string Id, Loadout Loadout, ActivityContext Parent, string? Caller);
 
-public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions> options, CatalogService catalog, ILogger<RenderService> logger) : BackgroundService
+public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions> options, CatalogService catalog, GameData data, ILogger<RenderService> logger) : BackgroundService
 {
     // What clients see of a failure; Blender's own output goes to the log only.
     public const string FailureMessage = "The render failed; ask again, and report it if it keeps failing.";
@@ -33,15 +33,15 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
 
     // The Blender scripts and the Ekur they run (its commit, which the image writes next to them) are the renderer, and
     // the game data (its files' paths, sizes and times, CacheGeneration.DataVersion) joins them: any change to either
-    // changes every id, so old files are never served. Both read once, at startup.
+    // changes every id, so old files are never served. Read once, at startup; a failed read is retried on the next use.
     private readonly Lazy<CacheGeneration.Generation> _generation = new(() =>
     {
-        var data = CacheGeneration.DataVersion(options.Value.DataDirectory);
+        var version = data.Version;
         var script = options.Value.ScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        var renderer = File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), data) : "";
-        return new(renderer, data);
-    });
+        var renderer = File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), version) : "";
+        return new(renderer, version);
+    }, LazyThreadSafetyMode.PublicationOnly);
 
     public Catalog Catalog() => catalog.Get(_generation.Value.Renderer);
 
@@ -137,6 +137,8 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Off the host's startup path: walking the data and emptying the cache can take a while, and the API listens meanwhile.
+        await Task.Yield();
         RenderTelemetry.Meter.CreateObservableGauge("spartan_render.queue_depth", () => QueueDepth, description: "Renders waiting for a slot");
         Directory.CreateDirectory(options.Value.CacheDirectory);
         DropOtherGenerations();
@@ -183,8 +185,9 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             if (dropped > 0 && logger.IsEnabled(LogLevel.Information))
                 logger.LogInformation("Dropped {Count} cache files made with another renderer or other game data", dropped);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e)
         {
+            // Never fatal: the files it would drop are unreachable anyway, and the 30-day sweep still drops them.
             logger.LogError(e, "Dropping cache files made with another renderer or other game data failed");
         }
     }
@@ -213,8 +216,8 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
                     catch (Exception e) { logger.LogError(e, "Warming the import of {Core} failed", core); }
                     finally { File.Delete(marker); slots.Release(); }
                 }
-                // Every core opened, so every imported core in use was written or touched since the start: the rest are stale.
-                if (warmed == options.Value.Cores.Length) DropStaleImports();
+                // Every core in Cores opened, so each one's import under the current key was written or touched since the start.
+                if (warmed > 0 && warmed == options.Value.Cores.Length) DropStaleImports();
             }
             while (await daily.WaitForNextTickAsync(cancellationToken));
         }
@@ -225,7 +228,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     {
         try
         {
-            var dropped = CacheGeneration.DropStaleImports(options.Value.CacheDirectory, _started);
+            var dropped = CacheGeneration.DropStaleImports(options.Value.CacheDirectory, _started, options.Value.Cores);
             if (dropped > 0 && logger.IsEnabled(LogLevel.Information))
                 logger.LogInformation("Dropped {Count} imported cores saved under keys no longer in use", dropped);
         }

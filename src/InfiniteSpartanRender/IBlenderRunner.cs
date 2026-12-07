@@ -36,11 +36,8 @@ public sealed class RenderOptions
     public string[] Cores { get; set; } = ["Mark VII", "Mark V [B]", "Yoroi", "Eaglestrike", "Rakshasa", "Chimera", "Mirage IIC", "HAZMAT", "Mark IV"];
 }
 
-public sealed class BlenderRunner(IOptions<RenderOptions> options) : IBlenderRunner
+public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data) : IBlenderRunner
 {
-    // The game data's version (CacheGeneration.DataVersion), read once: it joins the import and bake keys in Blender.
-    private readonly Lazy<string> _dataVersion = new(() => CacheGeneration.DataVersion(options.Value.DataDirectory));
-
     // Blender's Python ignores PYTHON* variables unless told otherwise; with them, PYTHONPYCACHEPREFIX can move the
     // bytecode off a read-only root instead of each import trying to mkdir __pycache__ beside the add-on.
     public static string[] Arguments(string scriptPath, string loadoutPath, string outputPath) =>
@@ -70,7 +67,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options) : IBlenderRun
             start.Environment["ISR_BODIES"] = o.BodiesPath;
             start.Environment["ISR_IMPORT_CACHE"] = Path.Combine(o.CacheDirectory, "imports");
             start.Environment["ISR_BAKE_CACHE"] = Path.Combine(o.CacheDirectory, "bakes");
-            start.Environment["ISR_DATA_VERSION"] = _dataVersion.Value;
+            start.Environment["ISR_DATA_VERSION"] = data.Version;
 
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Blender did not start");
             var tail = new Queue<string>();

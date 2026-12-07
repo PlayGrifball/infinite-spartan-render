@@ -176,16 +176,21 @@ public class CacheGenerationTests
         }
     }
 
+    private string Import(string name, DateTime written)
+    {
+        var path = Put(Path.Combine("imports", name));
+        File.SetLastWriteTimeUtc(path, written);
+        return path;
+    }
+
     [Test]
-    public void AfterTheWarm_ImportedCoresNotTouchedSinceTheStart_AreDropped()
+    public void AfterTheWarm_AWarmedCoresImportsUnderOtherKeys_AreDropped()
     {
         var start = DateTime.UtcNow;
-        var stale = Put(Path.Combine("imports", "mark-vii-old.blend"));
-        File.SetLastWriteTimeUtc(stale, start.AddMinutes(-5));
-        var warmed = Put(Path.Combine("imports", "mark-vii-new.blend"));
-        File.SetLastWriteTimeUtc(warmed, start.AddMinutes(1));
+        var stale = Import("mark-vii-0123456789abcdef.blend", start.AddMinutes(-5));
+        var warmed = Import("mark-vii-fedcba9876543210.blend", start.AddMinutes(1));
 
-        var dropped = CacheGeneration.DropStaleImports(_cache, start);
+        var dropped = CacheGeneration.DropStaleImports(_cache, start, ["Mark VII"]);
 
         using (Assert.EnterMultipleScope())
         {
@@ -193,6 +198,49 @@ public class CacheGenerationTests
             Assert.That(File.Exists(stale), Is.False);
             Assert.That(File.Exists(warmed), Is.True);
         }
+    }
+
+    [Test]
+    public void AfterTheWarm_ImportsOfCoresOutsideTheWarm_AreKept()
+    {
+        var start = DateTime.UtcNow;
+        Import("mark-vii-fedcba9876543210.blend", start.AddMinutes(1));
+        var donor = Import("chimera-0123456789abcdef.blend", start.AddMinutes(-5));
+
+        CacheGeneration.DropStaleImports(_cache, start, ["Mark VII"]);
+
+        Assert.That(File.Exists(donor), Is.True);
+    }
+
+    [Test]
+    public void AfterTheWarm_ACoreWithNoCurrentImport_KeepsWhatItHas()
+    {
+        var start = DateTime.UtcNow;
+        var only = Import("mark-vii-0123456789abcdef.blend", start.AddMinutes(-5));
+
+        Assert.That(CacheGeneration.DropStaleImports(_cache, start, ["Mark VII"]), Is.Zero);
+        Assert.That(File.Exists(only), Is.True);
+    }
+
+    [Test]
+    public void AfterTheWarm_ACoreNamePrefixOfAnother_TouchesOnlyItsOwnImports()
+    {
+        var start = DateTime.UtcNow;
+        Import("mark-v-b-fedcba9876543210.blend", start.AddMinutes(1));
+        var other = Import("mark-vii-0123456789abcdef.blend", start.AddMinutes(-5));
+
+        CacheGeneration.DropStaleImports(_cache, start, ["Mark V [B]"]);
+
+        Assert.That(File.Exists(other), Is.True);
+    }
+
+    [TestCase("Mark VII", "mark-vii")]
+    [TestCase("Mark V [B]", "mark-v-b")]
+    [TestCase("Mirage IIC", "mirage-iic")]
+    [TestCase("HAZMAT", "hazmat")]
+    public void AnImportsName_IsTheCoreAsSpartanPyWritesIt(string core, string slug)
+    {
+        Assert.That(CacheGeneration.ImportSlug(core), Is.EqualTo(slug));
     }
 
     [Test]

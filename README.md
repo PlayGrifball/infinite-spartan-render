@@ -143,12 +143,12 @@ core open it. A GLB's baked textures do not depend on the stance either, so they
 `<cache>/bakes/<key>/` (the key adds the loadout and the Blender script) and a GLB in another stance of the same armor
 loads them instead of baking again. The service warms every core in `Cores` at startup (one at a time, in a job slot) and daily, so the first request
 for a core does not wait for its import (a core already saved is only touched, with no import or open); `WarmImports` (default true) turns that off. The game data joins every key: its
-files' paths, sizes and times, hashed at startup, are part of the render ids and of the import and bake keys, so a
+files' paths, sizes and times, hashed once at startup, are part of the render ids and of the import and bake keys, so a
 changed data folder never reuses an old file (restart the service after changing it). Files made with another
 renderer or other data are deleted at startup instead of waiting: `<cache>/generation.json` records the renderer
 and the data the cache was made with, and when either differs the old renders, bakes and catalogs go at once, the
-imported cores too when the data changed; after each warm that opens every core, imported cores it did not
-touch (another Blender or Ekur) go as well. Files not written for `CacheDays` are swept.
+imported cores too when the data changed; after each warm that opens every core in `Cores`, those cores' imports under
+older keys (another Blender or Ekur) go as well. Files not written for `CacheDays` are swept.
 
 The stance is a Halo animation: a player's `actionPosePath` item (gateway `gamecms/item`) carries a `StanceId`, and
 the file `anim_<StanceId>_*.ekuranim` must be in `<data folder>/stances/`. A GLB keeps the

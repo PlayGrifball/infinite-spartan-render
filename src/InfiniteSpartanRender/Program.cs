@@ -11,6 +11,7 @@ using OpenTelemetry.Trace;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<RenderOptions>(builder.Configuration.GetSection("Render"));
 builder.Services.Configure<ForwardedHeadersOptions>(o => ForwardedHeadersSetup.Apply(o, builder.Configuration.GetSection("ForwardedHeaders")));
+builder.Services.AddSingleton<GameData>();
 builder.Services.AddSingleton<IBlenderRunner, BlenderRunner>();
 builder.Services.AddSingleton<CatalogService>();
 builder.Services.AddSingleton<CallerKeys>();

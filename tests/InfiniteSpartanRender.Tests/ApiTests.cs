@@ -1212,19 +1212,21 @@ public class BlenderRunnerTests
         Assert.That((await File.ReadAllTextAsync(output)).Trim(), Is.EqualTo(CacheGeneration.DataVersion(data)).And.Not.Empty);
     }
 
-    private BlenderRunner RunnerFor(string script, int timeoutSeconds = 30, string cache = "/cache", string data = "/data")
+    private BlenderRunner RunnerFor(string script, int timeoutSeconds = 30, string cache = "/cache", string? data = null)
     {
+        data ??= Directory.CreateDirectory(Path.Combine(_dir, "empty-data")).FullName;
         var path = Path.Combine(_dir, "blender");
         File.WriteAllText(path, "#!/bin/sh\n" + script + "\n");
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return new BlenderRunner(Microsoft.Extensions.Options.Options.Create(new RenderOptions
+        var options = Microsoft.Extensions.Options.Options.Create(new RenderOptions
         {
             BlenderPath = path,
             CacheDirectory = cache,
             DataDirectory = data,
             WorkDirectory = Path.Combine(_dir, "work"),
             TimeoutSeconds = timeoutSeconds,
-        }));
+        });
+        return new BlenderRunner(options, new GameData(options));
     }
 
     private static Loadout Mark7 => new() { Core = "Mark VII" };

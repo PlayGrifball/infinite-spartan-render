@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace InfiniteSpartanRender;
 
@@ -65,21 +66,33 @@ public static class CacheGeneration
         return dropped;
     }
 
-    // After a warm that opened every core: imported cores not written or touched since the service started were saved
-    // under keys no longer in use (another Blender, Ekur or data). Returns how many went.
-    public static int DropStaleImports(string cacheDirectory, DateTime startedUtc)
+    // After a warm that opened every core in Cores: each one's import under the current key was written or touched since
+    // the service started, so its other imports (<core>-<key>.blend, the name spartan.py gives them) were saved under keys
+    // no longer in use (another Blender, Ekur or data). Only cores that were warmed, and only when the warm left a current
+    // import: an import of a core outside Cores (a helmet donor) is the sweep's. Returns how many went.
+    public static int DropStaleImports(string cacheDirectory, DateTime startedUtc, IEnumerable<string> cores)
     {
         var imports = Path.Combine(cacheDirectory, "imports");
         if (!Directory.Exists(imports)) return 0;
+        var files = Directory.EnumerateFiles(imports).Select(Path.GetFileName).OfType<string>().ToList();
         var dropped = 0;
-        foreach (var file in Directory.EnumerateFiles(imports))
+        foreach (var core in cores)
         {
-            if (File.GetLastWriteTimeUtc(file) >= startedUtc) continue;
-            File.Delete(file);
-            dropped++;
+            var pattern = new Regex("^" + Regex.Escape(ImportSlug(core)) + "-[0-9a-f]{16}\\.blend$", RegexOptions.None, TimeSpan.FromSeconds(1));
+            var mine = files.Where(name => pattern.IsMatch(name)).Select(name => Path.Combine(imports, name)).ToList();
+            if (!mine.Exists(path => File.GetLastWriteTimeUtc(path) >= startedUtc)) continue;
+            foreach (var stale in mine.Where(path => File.GetLastWriteTimeUtc(path) < startedUtc))
+            {
+                File.Delete(stale);
+                dropped++;
+            }
         }
         return dropped;
     }
+
+    // A core's name as spartan.py's cached_import writes it: lower case, runs of other characters as one hyphen.
+    public static string ImportSlug(string core)
+        => Regex.Replace(core.ToLowerInvariant(), "[^a-z0-9]+", "-", RegexOptions.None, TimeSpan.FromSeconds(1)).Trim('-');
 
     private static int Empty(string directory)
     {
