@@ -202,3 +202,12 @@ def test_another_cores_import_that_fails_shows_its_output_and_fails_this_render(
     with pytest.raises(subprocess.CalledProcessError):
         rig.saved_import(tmp_path / "missing.blend", "Mark VII", tmp_path, ["blender"], run)
     assert "DONOR Error: no data" in capsys.readouterr().out
+
+
+def test_a_dotted_titles_copies_add_no_entry_of_their_own_and_are_kept_with_it():
+    # Blender names the copies of "Series 110.2" "Series 110.001", ...: no "Series 110" in the catalog from them.
+    first, copy = mesh("Series 110.2", "b_torso"), mesh("Series 110.001", "b_torso")
+    rows = rig.attachment_rows([first, copy], bone)
+    assert [r["display"] for r in rows] == ["Series 110.2"]
+    kept, missing = rig.chosen_attachments({"chest_attachment": "Series 110.2"}, [first, copy], bone)
+    assert kept == [first, copy] and missing == []

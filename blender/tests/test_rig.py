@@ -1156,22 +1156,62 @@ def test_an_armor_pick_a_body_region_took_is_lost_to_the_body_and_any_other_pick
     assert not rig.lost_to_body([glove, other], "Missing", {5}, lambda x: x.region)
 
 
+
 def test_a_pieces_name_keeps_its_own_dots_and_loses_only_blenders_copy_suffix():
-    # Halo names can hold a dot ("Series 110.2"); Blender marks a second copy with ".001".
     assert rig.base_name("-2012771059_Series 110.2") == "-2012771059_Series 110.2"
-    assert rig.base_name("-2012771059_Series 110.2.001") == "-2012771059_Series 110.2"
     assert rig.base_name("helmet_Rectifier.003") == "helmet_Rectifier"
     assert rig.base_name("helmet_Rectifier") == "helmet_Rectifier"
     assert rig.base_name("-1155203913.1234") == "-1155203913"
     assert rig.base_name("Mk. VII.12") == "Mk. VII.12"
 
 
+# The names Blender 5.0.1 gave three objects made with one name each (checked 2026-12-07): it reads a name's own
+# trailing ".<digits>" as its counter.
+BLENDER_COPIES = {
+    "x_Series 110.2": ["x_Series 110.2", "x_Series 110.001", "x_Series 110.003"],
+    "x_Foo.100": ["x_Foo.100", "x_Foo.001", "x_Foo.002"],
+    "x_Rectifier": ["x_Rectifier", "x_Rectifier.001", "x_Rectifier.002"],
+}
+
+
+@pytest.mark.parametrize("original", BLENDER_COPIES)
+def test_a_piece_and_every_copy_blender_makes_of_it_are_that_piece(original):
+    wanted = original[2:]
+    for name in BLENDER_COPIES[original]:
+        assert rig.ends_with_piece(name, wanted), name
+        assert rig.is_piece(name[2:], wanted), name
+
+
+def test_another_piece_is_not_the_piece():
+    assert not rig.is_piece("Series 110.2", "Series 110.3")
+    assert not rig.is_piece("Series 99", "Series 110.2")
+    assert not rig.ends_with_piece("x_Rectifier Mk2", "Rectifier")
+    assert not rig.ends_with_piece("x_Series 110", "Series 110.2"), "the original of another piece"
+
+
+def test_the_meshes_of_a_dotted_piece_are_its_own_and_its_copies():
+    def mesh(name):
+        return SimpleNamespace(name=name)
+
+    dotted, copy = mesh("Series 110.2"), mesh("Series 110.001")
+    assert rig.named_meshes([dotted, copy, mesh("Other")], "Series 110.2") == [dotted, copy]
+
+
+def test_when_the_undotted_piece_is_there_too_only_the_exact_dotted_name_counts():
+    def mesh(name):
+        return SimpleNamespace(name=name)
+
+    dotted, undotted, copy = mesh("Series 110.2"), mesh("Series 110"), mesh("Series 110.001")
+    assert rig.named_meshes([dotted, undotted, copy], "Series 110.2") == [dotted]
+    assert rig.named_meshes([dotted, undotted, copy], "Series 110") == [undotted, copy]
+
+
 def test_a_pick_with_a_dot_in_its_name_is_found_and_can_be_lost_to_the_body():
     def mesh(name, region):
         return SimpleNamespace(name=name, region=region)
 
-    dotted, copy = mesh("l_hand_Series 110.2", 5), mesh("l_hand_Series 110.2.001", 5)
+    dotted, copy = mesh("l_hand_Series 110.2", 5), mesh("l_hand_Series 110.001", 5)
 
     assert rig.lost_to_body([dotted], "Series 110.2", {5}, lambda x: x.region)
     assert rig.lost_to_body([copy], "Series 110.2", {5}, lambda x: x.region)
-    assert not rig.lost_to_body([dotted], "Series 110", {5}, lambda x: x.region)
+    assert not rig.lost_to_body([dotted], "Series 99", {5}, lambda x: x.region)

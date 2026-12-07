@@ -138,19 +138,19 @@ public class IntegrationTests
     {
         // Chimera's "Series 110.2" (both regions it sits in): a real player's loadout that failed with "No permutation"
         // while the renderer cut piece names at their first dot (2026-12-04 and 12-07).
-        var output = Path.Combine(_work, "chimera-series-110-2.png");
-        var loadout = new Loadout
-        {
-            Core = "Chimera",
-            Output = "png",
-            Size = "small",
-            Armor = new() { ["-2012771059"] = "Series 110.2", ["225833582"] = "Series 110.2" },
-        };
+        var plain = Path.Combine(_work, "chimera-default.png");
+        var dotted = Path.Combine(_work, "chimera-series-110-2.png");
+        var loadout = new Loadout { Core = "Chimera", Output = "png", Size = "small" };
 
-        await _runner.RunAsync(loadout, output, CancellationToken.None);
+        await _runner.RunAsync(loadout, plain, CancellationToken.None);
+        await _runner.RunAsync(loadout with { Armor = new() { ["-2012771059"] = "Series 110.2", ["225833582"] = "Series 110.2" } }, dotted, CancellationToken.None);
 
-        Keep(output);
-        Assert.That(new FileInfo(output).Length, Is.GreaterThan(20_000), "a Spartan, not an empty frame");
+        Keep(plain);
+        Keep(dotted);
+        var bytes = await File.ReadAllBytesAsync(dotted);
+        Assert.That(bytes.AsSpan(0, 8).ToArray(), Is.EqualTo(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }), "PNG signature");
+        Assert.That(bytes.Length, Is.GreaterThan(20_000), "a Spartan, not an empty frame");
+        Assert.That(bytes, Is.Not.EqualTo(await File.ReadAllBytesAsync(plain)), "the dotted piece, not the default one, is worn");
     }
 
     [Test]

@@ -146,13 +146,24 @@ def as_id(value):
         return None
 
 
+_piece_names = None
+
+
+def piece_names():
+    # The game's name of each (region id, permutation id), as strings, from Ekur's regions_and_permutations.json: the
+    # names the catalog lists and clients ask for.
+    global _piece_names
+    if _piece_names is None:
+        _piece_names = {}
+        for rid, region in json.loads(ext.read_text()).items():
+            for pid, perm in (region.get("permutations") or {}).items():
+                _piece_names[(str(rid), str(pid))] = perm.get("name")
+    return _piece_names
+
+
 def listing():
     # Every mesh in the region and kit collections with its ids and the display name of its permutation.
-    rp = json.loads(ext.read_text())
-    display = {}
-    for rid, region in rp.items():
-        for pid, perm in (region.get("permutations") or {}).items():
-            display[(str(rid), str(pid))] = perm.get("name")
+    display = piece_names()
     rows = []
     for col in bpy.data.collections:
         if not col.name.startswith(("[REGION]", "[KIT]")):
@@ -163,14 +174,13 @@ def listing():
                 continue
             pid = x.get("permutation_name")
             want = display.get((str(x.get("region_name")), str(pid)))
-            base = rig.base_name(x.name)
             key = rest.split("_", 1)[1] if "_" in rest else rest
             pid, want = rig.catalog_piece(kind, key, x.name, pid, want)
             rows.append({
                 "collection": col.name, "kind": kind, "key": key,
                 "object": x.name, "region": x.get("region_name"), "permutation": pid,
                 "display": want, "hashed": bool(HASHED.fullmatch(x.name)),
-                "nameMatches": bool(want) and base.endswith("_" + want),
+                "nameMatches": bool(want) and rig.ends_with_piece(x.name, want),
                 "truncated": len(x.name) >= 63,
             })
     return rows
@@ -236,7 +246,12 @@ for col in bpy.data.collections:
     wanted = armor.get(region_key(col))
     if wanted and rig.lost_to_body([x for x in col.objects if x.type == "MESH"], wanted, body_regions, lambda x: prop_id(x, "region_name")):
         wanted = None
-    chosen = next((x for x in objs if wanted and rig.base_name(x.name).endswith("_" + wanted)), None)
+    # The piece by its ids (the name the game gives them, as the catalog lists it), then by its object's name: exact, then
+    # Blender's copies (rig.ends_with_piece). Names alone are not enough: Blender renames copies of a dotted name.
+    chosen = wanted and (
+        next((x for x in objs if piece_names().get((str(x.get("region_name")), str(x.get("permutation_name")))) == wanted), None)
+        or next((x for x in objs if x.name.endswith("_" + wanted)), None)
+        or next((x for x in objs if rig.ends_with_piece(x.name, wanted)), None))
     if wanted and chosen is None:
         chosen = borrow_helmet(col, wanted) if region_key(col) == "helmet" else None
     if wanted and chosen is None:

@@ -28,6 +28,32 @@ def base_name(object_name):
     return re.sub(r"\.\d{3,}$", "", object_name)
 
 
+def is_piece(object_name, wanted):
+    """Whether an object is the piece `wanted` or one of Blender's copies of it ("Rectifier.001" is "Rectifier").
+    Blender reads a name's own trailing ".<digits>" as its counter, so the copies of "Series 110.2" are named
+    "Series 110.001", "Series 110.002", ...: those count too. Such a name could also be a copy of a "Series 110", so
+    callers that can tell try the exact name first."""
+    if object_name == wanted or base_name(object_name) == wanted:
+        return True
+    stem = re.sub(r"\.\d+$", "", wanted)
+    return stem != wanted and re.fullmatch(re.escape(stem) + r"\.\d{3,}", object_name) is not None
+
+
+def named_meshes(objects, wanted):
+    """The objects that are the piece `wanted` and Blender's copies of it (is_piece). A dotted name's copies
+    ("Series 110.001" for "Series 110.2") look like copies of the undotted piece too, so when that piece is also here
+    ("Series 110"), only the exact name counts."""
+    stem = re.sub(r"\.\d+$", "", wanted)
+    if stem != wanted and any(x.name == stem for x in objects):
+        return [x for x in objects if x.name == wanted]
+    return [x for x in objects if is_piece(x.name, wanted)]
+
+
+def ends_with_piece(object_name, wanted):
+    """is_piece for a name with a prefix, "<region>_<piece>": the piece is any tail after an underscore."""
+    return any(is_piece(object_name[i + 1:], wanted) for i, c in enumerate(object_name) if c == "_")
+
+
 def named_after_region(object_name, key):
     """The piece an attachment linked into a region is: "l_shoulder_pad_Karmawall Augmentor" in l_shoulder_pad is
     "Karmawall Augmentor". None for a mesh not named so, or named only by an item id."""
@@ -53,8 +79,10 @@ def attachment_rows(objects, bone_of):
     """The catalog rows (kind, key, region, permutation, display) of a core's attachments that have a title."""
     rows = []
     for obj in objects:
-        name, slot = base_name(obj.name), attachment_slot(bone_of(obj) or "")
-        if slot and not (ITEM_ID.fullmatch(name) or MESH_IDS.fullmatch(name)):
+        # Blender's copies (".001") are left to their original, which carries the whole name: a dotted title's copies
+        # have lost part of it ("Series 110.001" for "Series 110.2")
+        name, slot = obj.name, attachment_slot(bone_of(obj) or "")
+        if base_name(name) == name and slot and not (ITEM_ID.fullmatch(name) or MESH_IDS.fullmatch(name)):
             rows.append({"kind": "REGION", "key": slot, "region": 0, "permutation": piece_id(name), "display": name})
     return rows
 
@@ -66,8 +94,8 @@ def chosen_attachments(armor, objects, bone_of):
     for key, wanted in armor.items():
         if key not in slots:
             continue
-        found = [x for x in objects if base_name(x.name) == wanted and attachment_slot(bone_of(x) or "") == key]
         # One item: its meshes carry the one name, numbered by Blender
+        found = named_meshes([x for x in objects if attachment_slot(bone_of(x) or "") == key], wanted)
         kept += found
         if not found:
             missing.append((key, wanted))
@@ -399,7 +427,7 @@ def body_pieces(objects, overrides, region_of, permutation_of):
 def lost_to_body(meshes, wanted, replaced, region_of):
     # Whether the armor piece named 'wanted' sits in a region the body replaced (a glove under a prosthetic hand): the body
     # wins it, as in the game, instead of the render failing for a piece it cannot find
-    return any(region_of(x) in replaced and base_name(x.name).endswith("_" + wanted) for x in meshes)
+    return any(region_of(x) in replaced and ends_with_piece(x.name, wanted) for x in meshes)
 
 
 def missing_pieces(collections, kept, hashed, region_of, key_of, replaced=()):
