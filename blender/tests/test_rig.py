@@ -1434,24 +1434,60 @@ def test_the_rest_pose_puts_every_bone_back():
     assert (bone.location, bone.rotation_quaternion, bone.rotation_euler, bone.rotation_axis_angle, bone.scale) == ((0, 0, 0), (1, 0, 0, 0), (0, 0, 0), (0, 0, 1, 0), (1, 1, 1))
 
 
+def _bone(name, parent=None, local=((1, 0), (0, 1)), **flags):
+    flags = {"use_inherit_rotation": True, "inherit_scale": "FULL", "use_local_location": True, "use_connect": False, **flags}
+    return SimpleNamespace(name=name, parent=parent, matrix_local=[list(r) for r in local], **flags)
+
+
 def test_an_own_clip_is_kept_by_its_name_the_skeleton_and_the_neutral_pose(tmp_path):
     script = tmp_path / "floss.py"
     script.write_text("v1")
-    root = SimpleNamespace(name="root", parent=None, matrix_local=[[1, 0], [0, 1]])
-    arm = SimpleNamespace(name="arm", parent=root, matrix_local=[[1, 0], [0.5, 1]])
-    armature = SimpleNamespace(matrix_world=[[1, 0], [0, 1]])
-    state = rig.skeleton_state(armature, [root, arm], {"arm": [[0, 1], [1, 0]]})
-    assert state == {"armature": [[1.0, 0.0], [0.0, 1.0]], "bones": [["root", None, [[1.0, 0.0], [0.0, 1.0]]], ["arm", "root", [[1.0, 0.0], [0.5, 1.0]]]],
-                     "base": {"arm": [[0.0, 1.0], [1.0, 0.0]]}}
+    root = _bone("root")
+    arm = _bone("arm", root, ((1, 0), (0.5, 1)))
+    armature = SimpleNamespace(name="Armature", matrix_world=[[1, 0], [0, 1]], pose=SimpleNamespace(bones=[SimpleNamespace(name="arm", constraints=[])]))
+    base = {"arm": [[0, 1], [1, 0]]}
+    state = rig.skeleton_state(armature, [root, arm], base)
+    assert state["armature"] == ["Armature", [[1.0, 0.0], [0.0, 1.0]]]
+    assert state["bones"][1] == ["arm", "root", [[1.0, 0.0], [0.5, 1.0]], [True, "FULL", True, False], []]
+    assert state["base"] == {"arm": [[0.0, 1.0], [1.0, 0.0]]}
 
-    path = rig.own_clip_file(tmp_path, [script], "Floss", state)
+    def key(st, name="Floss", version="blender 5.0.1"):
+        return rig.own_clip_file(tmp_path, [script], name, st, version)
+
+    path = key(state)
     assert path.parent == tmp_path / "clips" and path.suffix == ".blend"
-    assert rig.own_clip_file(tmp_path, [script], "Floss", state) == path
-    assert rig.own_clip_file(tmp_path, [script], "Dab", state) != path
-    moved = rig.skeleton_state(armature, [root, SimpleNamespace(name="arm", parent=root, matrix_local=[[1, 0], [0.6, 1]])], {"arm": [[0, 1], [1, 0]]})
-    assert rig.own_clip_file(tmp_path, [script], "Floss", moved) != path, "another skeleton keys its own"
+    assert key(state) == path
+    assert key(state, name="Dab") != path
+    assert key(state, version="blender 5.1") != path, "a clip saved by another Blender is not loaded"
+    assert key(rig.skeleton_state(armature, [root, _bone("arm", root, ((1, 0), (0.6, 1)))], base)) != path, "another skeleton keys its own"
+    assert key(rig.skeleton_state(armature, [root, _bone("arm", root, ((1, 0), (0.5, 1)), inherit_scale="NONE")], base)) != path, "so does another bone flag"
+    renamed = SimpleNamespace(name="Armature.001", matrix_world=armature.matrix_world, pose=armature.pose)
+    assert key(rig.skeleton_state(renamed, [root, arm], base)) != path, "a clip's slot is named after the armature it keyed"
+    constrained = SimpleNamespace(name="Armature", matrix_world=armature.matrix_world, pose=SimpleNamespace(bones=[SimpleNamespace(name="arm", constraints=[SimpleNamespace(type="COPY_ROTATION")])]))
+    assert key(rig.skeleton_state(constrained, [root, arm], base)) != path, "so does a constraint"
     script.write_text("v2")
-    assert rig.own_clip_file(tmp_path, [script], "Floss", state) != path, "a changed script keys it again"
+    assert key(state) != path, "a changed script keys it again"
+
+
+def test_a_cached_own_clip_that_cannot_be_loaded_is_keyed_again(tmp_path):
+    path = tmp_path / "clip.blend"
+    path.write_bytes(b"not a blend")
+    keyed, written = [], []
+
+    def load(p):
+        raise RuntimeError("cannot read")
+
+    action = rig.cached_or_keyed(path, load, lambda: keyed.append(1) or "keyed", written.append)
+    assert (action, keyed, written) == ("keyed", [1], ["keyed"])
+    assert rig.cached_or_keyed(None, load, lambda: "keyed", written.append) == "keyed", "no cache: keyed, not written"
+    assert written == ["keyed"]
+
+
+def test_a_cached_own_clip_is_loaded_and_not_keyed(tmp_path):
+    path = tmp_path / "clip.blend"
+    path.write_bytes(b"blend")
+    action = rig.cached_or_keyed(path, lambda p: "loaded", lambda: pytest.fail("keyed"), lambda a: pytest.fail("written"))
+    assert action == "loaded"
 
 
 def test_a_loaded_own_clip_leaves_the_rig_as_keying_does():
