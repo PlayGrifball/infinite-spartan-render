@@ -542,6 +542,14 @@ def unwrap(obj):
 
 def bake_object(obj, passes, size, images):
     unwrap(obj)
+    show = rig.render_alone(bpy.data.objects, obj)
+    try:
+        bake_passes(obj, passes, size, images)
+    finally:
+        show()
+
+
+def bake_passes(obj, passes, size, images):
     mats = [s.material for s in obj.material_slots if s.material]
     for key, bake_type, space in passes:
         img = bpy.data.images.new(f"{obj.name}_{key}", size, size, alpha=False)

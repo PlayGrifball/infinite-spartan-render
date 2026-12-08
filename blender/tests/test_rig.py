@@ -1253,6 +1253,17 @@ def test_a_reused_bake_touches_its_textures_and_its_unwrap():
     assert touched == ["a_color.png", "a_rough.png", "a_uv.bin"]
 
 
+def test_a_piece_bakes_alone_with_every_other_mesh_hidden_from_render_and_shown_again_after():
+    def thing(kind, hidden=False):
+        return SimpleNamespace(type=kind, hide_render=hidden)
+
+    piece, other, already_hidden, armature = thing("MESH"), thing("MESH"), thing("MESH", True), thing("ARMATURE")
+    restore = rig.render_alone([piece, other, already_hidden, armature], piece)
+    assert (piece.hide_render, other.hide_render, already_hidden.hide_render, armature.hide_render) == (False, True, True, False)
+    restore()
+    assert (piece.hide_render, other.hide_render, already_hidden.hide_render, armature.hide_render) == (False, False, True, False)
+
+
 def test_a_box_holds_its_points_with_a_margin_and_a_point_outside_every_box_is_uncovered():
     pad = rig.box([(0.09, -0.30, 0.58), (0.19, -0.11, 0.77)])
     assert rig.inside_any((0.10, -0.20, 0.60), [pad])
