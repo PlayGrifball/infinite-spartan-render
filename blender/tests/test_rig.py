@@ -1251,3 +1251,19 @@ def test_a_reused_bake_touches_its_textures_and_its_unwrap():
     touched = []
     rig.touch_reused(["a_color.png", "a_rough.png"], "a_uv.bin", touched.append)
     assert touched == ["a_color.png", "a_rough.png", "a_uv.bin"]
+
+
+def test_a_box_holds_its_points_with_a_margin_and_a_point_outside_every_box_is_uncovered():
+    pad = rig.box([(0.09, -0.30, 0.58), (0.19, -0.11, 0.77)])
+    assert rig.inside_any((0.10, -0.20, 0.60), [pad])
+    assert rig.inside_any((0.075, -0.20, 0.60), [pad]), "within the 1.5 cm margin"
+    assert not rig.inside_any((-0.09, -0.20, 0.60), [pad]), "behind the pad"
+
+
+def test_the_uncovered_share_is_what_lies_outside_every_box():
+    # Chimera's right knee: the kit mesh wraps the joint (x -0.09..0.13), every knee pad is front-only (x 0.09..0.19)
+    pads = [rig.box([(0.09, -0.30, 0.58), (0.19, -0.11, 0.77)])]
+    kit = [(-0.09, -0.2, 0.6), (-0.05, -0.2, 0.7), (0.0, -0.2, 0.7), (0.12, -0.2, 0.7)]
+    assert rig.uncovered_share(kit, pads) == 0.75
+    assert rig.uncovered_share([(0.12, -0.2, 0.7)], pads) == 0
+    assert rig.uncovered_share([], pads) == 0

@@ -132,6 +132,24 @@ def region_key(col):
 PLACEHOLDER = re.compile(r"\d{3}-\d{3}-[a-z]+-[0-9a-f]{8}")
 
 
+def uncovered_kits(objs):
+    # Some cores keep part of the body in an armor region's kit mesh (the hashed "<id>_<id>_<region>" one, which is
+    # never the piece shown): Chimera's right knee joint is in its knee pad region's kit, and every knee pad is
+    # front-only, so the back of the knee was missing. A kit mesh with geometry no piece of its region covers (5% of it
+    # or more) stays, whole, under the piece shown: compared on 2026-12-08, trimming it to the uncovered faces left
+    # jagged notches beside the pad, the whole kit sits cleanly under it. Ekur's placeholder boxes (24 vertices, no
+    # material) are no kit. Helmets are left out by the caller: another helmet replaces the whole head.
+    named = [x for x in objs if not HASHED.fullmatch(x.name)]
+    kits = [x for x in objs if HASHED.fullmatch(x.name) and len(x.data.vertices) > 24 and x.material_slots]
+    if not named or not kits:
+        return []
+    boxes = [rig.box([x.matrix_world @ v.co for v in x.data.vertices]) for x in named if x.data.vertices]
+    kept = [k for k in kits if rig.uncovered_share([k.matrix_world @ v.co for v in k.data.vertices], boxes) >= 0.05]
+    for k in kept:
+        print("UNCOVERED", k.name, flush=True)
+    return kept
+
+
 def default_permutation(objs, core):
     # Placeholder boxes (24 vertices, no material) sort before the real pieces; skip them.
     real = [x for x in objs if not HASHED.fullmatch(x.name) and not PLACEHOLDER.search(x.name)] or objs
@@ -258,6 +276,8 @@ for col in bpy.data.collections:
         sys.exit(f"No permutation '{wanted}' in region '{region_key(col)}'")
     chosen = chosen or default_permutation(objs, core)
     keep.append(chosen)
+    if region_key(col) != "helmet":
+        keep += [k for k in uncovered_kits(objs) if k not in keep]
 
 missing_parts = {r: p for r, p in parts.items() if r not in matched_parts}  # a body region took the part's place, or it has no mesh
 if missing_parts:

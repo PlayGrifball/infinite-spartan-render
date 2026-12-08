@@ -480,6 +480,20 @@ def bake_key(cache, scripts, kind, parts):
     return Path(cache) / digest.hexdigest()[:32]
 
 
+def box(points, margin=0.015):
+    """The bounding box of `points` (x, y, z), grown by `margin` on every side: ((lo, hi), (lo, hi), (lo, hi))."""
+    return tuple((min(p[i] for p in points) - margin, max(p[i] for p in points) + margin) for i in range(3))
+
+
+def inside_any(point, boxes):
+    return any(all(b[i][0] <= point[i] <= b[i][1] for i in range(3)) for b in boxes)
+
+
+def uncovered_share(points, boxes):
+    """How much of `points` lies outside every box: a kit mesh's share that no piece of its region covers."""
+    return sum(1 for p in points if not inside_any(p, boxes)) / len(points) if points else 0
+
+
 def own_mesh(obj):
     """Give `obj` a mesh of its own when another object shares it: the bake rewrites the mesh (a bake UV layer, the plain
     material), so a shared one would hand the other piece this one's leftovers, and the per-piece cache would keep them."""
