@@ -107,9 +107,17 @@ def test_only_what_is_exported_stays_in_the_scene():
     mesh, armature, marker, camera = (SimpleNamespace(name=n) for n in ("mesh", "armature", "marker", "camera"))
     scene = [mesh, marker, armature, camera]
 
-    rig.remove_all_but(scene, [mesh, armature], scene.remove)
+    batches = []
+
+    def batch_remove(xs):
+        batches.append(xs)
+        for x in xs:
+            scene.remove(x)
+
+    rig.remove_all_but(scene, [mesh, armature], batch_remove)
 
     assert scene == [mesh, armature]
+    assert batches == [[marker, camera]], "one batch: removed one by one they took 15 s"
 
 
 def test_find_stance_returns_the_first_matching_file_and_none_when_there_is_none(tmp_path):
