@@ -103,8 +103,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             process.BeginErrorReadLine();
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            // A run that draws the other framing too draws two pictures
-            var limit = otherFramingPath is null ? o.TimeoutSeconds : 2 * o.TimeoutSeconds;
+            var limit = TimeoutFor(o.TimeoutSeconds, otherFramingPath);
             timeout.CancelAfter(TimeSpan.FromSeconds(limit));
             try
             {
@@ -129,6 +128,9 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             catch (UnauthorizedAccessException) { }
         }
     }
+
+    // A run that draws the other framing too draws two pictures
+    private static int TimeoutFor(int seconds, string? otherFramingPath) => otherFramingPath is null ? seconds : 2 * seconds;
 
     // Throws unless the picture asked for was written. Blender dying on the other framing, after the picture asked for
     // was drawn, leaves that picture standing: the other framing's half-written file goes, and its own job draws it.
