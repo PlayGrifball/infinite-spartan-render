@@ -1258,10 +1258,18 @@ def test_a_piece_bakes_alone_with_every_other_mesh_hidden_from_render_and_shown_
         return SimpleNamespace(type=kind, hide_render=hidden)
 
     piece, other, already_hidden, armature = thing("MESH"), thing("MESH"), thing("MESH", True), thing("ARMATURE")
-    restore = rig.render_alone([piece, other, already_hidden, armature], piece)
-    assert (piece.hide_render, other.hide_render, already_hidden.hide_render, armature.hide_render) == (False, True, True, False)
-    restore()
-    assert (piece.hide_render, other.hide_render, already_hidden.hide_render, armature.hide_render) == (False, False, True, False)
+    everything = [piece, other, already_hidden, armature]
+    seen = []
+    rig.bake_alone(everything, piece, lambda: seen.append([x.hide_render for x in everything]))
+    assert seen == [[False, True, True, False]]
+    assert [x.hide_render for x in everything] == [False, False, True, False]
+
+    def failing():
+        raise RuntimeError("bake failed")
+
+    with pytest.raises(RuntimeError):
+        rig.bake_alone(everything, piece, failing)
+    assert [x.hide_render for x in everything] == [False, False, True, False]
 
 
 def test_a_box_holds_its_points_with_a_margin_and_a_point_outside_every_box_is_uncovered():

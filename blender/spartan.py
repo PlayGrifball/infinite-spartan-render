@@ -542,11 +542,7 @@ def unwrap(obj):
 
 def bake_object(obj, passes, size, images):
     unwrap(obj)
-    show = rig.render_alone(bpy.data.objects, obj)
-    try:
-        bake_passes(obj, passes, size, images)
-    finally:
-        show()
+    rig.bake_alone(bpy.data.objects, obj, lambda: bake_passes(obj, passes, size, images))
 
 
 def bake_passes(obj, passes, size, images):
