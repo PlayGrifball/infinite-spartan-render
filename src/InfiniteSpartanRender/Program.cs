@@ -29,13 +29,7 @@ builder.Services.AddRateLimiter(limiter =>
             Window = TimeSpan.FromMinutes(1),
         }));
 });
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen(options =>
-{
-    options.SwaggerDoc("v1", new() { Title = "Infinite Spartan Render", Version = "v1" });
-    options.SupportNonNullableReferenceTypes();
-    options.CustomSchemaIds(type => type.FullName);
-});
+builder.Services.AddOpenApi("v1", ApiDocument.Configure);
 
 // Traces (requests minus health probes, one span per render) and metrics (ASP.NET Core, runtime, the render counters)
 // go out over OTLP only: the standard OTEL_* variables configure it, on when OTEL_EXPORTER_OTLP_ENDPOINT is set.
@@ -67,7 +61,7 @@ app.Use(async (context, next) =>
     }
     await next();
 });
-app.UseSwagger();
+app.MapOpenApi("/swagger/{documentName}/swagger.json");
 app.UseSwaggerUI(o => o.SwaggerEndpoint("v1/swagger.json", "Infinite Spartan Render"));
 
 static bool IsId(string id) => id.Length == 32 && id.All(char.IsAsciiHexDigitLower);

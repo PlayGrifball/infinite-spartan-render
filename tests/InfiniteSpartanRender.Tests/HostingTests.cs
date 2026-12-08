@@ -81,19 +81,104 @@ public class HostingTests
     }
 
     [Test]
-    public async Task TheOpenApiDocument_DescribesTheThreeEndpoints()
+    public async Task TheOpenApiDocument_NamesTheApi_ItsOperations_AndItsSchemas()
+    {
+        var doc = await OpenApiDocument();
+
+        Assert.That(doc.GetProperty("openapi").GetString(), Does.StartWith("3.2"));
+        Assert.That(doc.GetProperty("info").GetProperty("title").GetString(), Is.EqualTo("Infinite Spartan Render"));
+        Assert.That(doc.GetProperty("info").GetProperty("version").GetString(), Is.EqualTo("v1"));
+        Assert.That(doc.TryGetProperty("servers", out var servers) && servers.GetArrayLength() > 0, Is.False);
+
+        var operations = doc.GetProperty("paths").EnumerateObject()
+            .SelectMany(path => path.Value.EnumerateObject().Select(op =>
+                $"{op.Name} {path.Name} {op.Value.GetProperty("operationId").GetString()}: {op.Value.GetProperty("summary").GetString()}"));
+        Assert.That(operations, Is.EquivalentTo(new[]
+        {
+            "post /spartans SubmitSpartan: Ask for a render (png) or a model (glb) of a Spartan loadout",
+            "get /catalog GetCatalog: What a loadout may name: the cores with their pieces, the coating ids, the visor titles and the weapons.",
+            "get /spartans/{id} GetSpartanJob: The state of a job: queued, running, done or failed",
+            "get /spartans/{id}/file GetSpartanFile: The finished PNG or GLB",
+            "post /spartan-sets SubmitSpartanSet: Ask for a Spartan in a chosen stance and in the neutral one: a GLB, a body PNG and a headshot PNG of each",
+            "get /spartan-sets/{id} GetSpartanSet: The state of a set and the url of each of its five files",
+        }));
+
+        var schemas = doc.GetProperty("components").GetProperty("schemas");
+        Assert.That(schemas.EnumerateObject().Select(s => s.Name), Is.EquivalentTo(new[]
+        {
+            "Catalog", "CatalogBody", "CatalogCore", "CatalogPiece", "CatalogPose", "CatalogRegion", "CatalogWeapon",
+            "ErrorResponse", "JobResponse", "JobStatusResponse", "Loadout", "PartId", "SetItemResponse", "SetResponse",
+            "SpartanSetRequest",
+        }.Select(name => "InfiniteSpartanRender." + name)));
+        Assert.That(Descendants(doc).Where(p => p.Name == "$ref").Select(p => p.Value.GetString()!.Split('/')[^1]),
+            Is.SubsetOf(schemas.EnumerateObject().Select(s => s.Name)));
+    }
+
+    [TestCase("/spartans", "InfiniteSpartanRender.Loadout")]
+    [TestCase("/spartan-sets", "InfiniteSpartanRender.SpartanSetRequest")]
+    public async Task TheOpenApiDocument_DescribesWhatIsPosted_AndAnswered(string path, string schema)
+    {
+        var post = (await OpenApiDocument()).GetProperty("paths").GetProperty(path).GetProperty("post");
+
+        var body = post.GetProperty("requestBody");
+        Assert.That(body.GetProperty("required").GetBoolean(), Is.True);
+        Assert.That(body.GetProperty("content").EnumerateObject().Select(c => c.Name), Is.EqualTo(new[] { "application/json" }));
+        Assert.That(body.GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(),
+            Is.EqualTo("#/components/schemas/" + schema));
+        Assert.That(post.GetProperty("responses").EnumerateObject().Select(r => r.Name), Is.EquivalentTo(new[] { "202", "400", "429", "503" }));
+    }
+
+    [Test]
+    public async Task TheOpenApiDocument_CallsANumberANumber()
+    {
+        var doc = await OpenApiDocument();
+        var schemas = doc.GetProperty("components").GetProperty("schemas");
+        var loadout = schemas.GetProperty("InfiniteSpartanRender.Loadout").GetProperty("properties");
+
+        Assert.That(loadout.EnumerateObject().Select(p => p.Name), Is.EquivalentTo(new[]
+        {
+            "bodyType", "leftArm", "rightArm", "leftLeg", "rightLeg", "core", "armor", "parts", "coating", "visor",
+            "disableDamage", "output", "size", "framing", "stance", "weapon", "weaponCoating", "extraPoses", "weaponCoatings",
+            "hasExtraPoses",
+        }));
+        Assert.That(Types(loadout.GetProperty("stance")), Is.EquivalentTo(new[] { "integer", "null" }));
+        Assert.That(loadout.GetProperty("stance").GetProperty("format").GetString(), Is.EqualTo("int32"));
+        Assert.That(Types(loadout.GetProperty("extraPoses").GetProperty("items")), Is.EqualTo(new[] { "integer" }));
+        Assert.That(Types(schemas.GetProperty("InfiniteSpartanRender.PartId").GetProperty("properties").GetProperty("region")), Is.EqualTo(new[] { "integer" }));
+        Assert.That(loadout.GetProperty("hasExtraPoses").GetProperty("readOnly").GetBoolean(), Is.True);
+        Assert.That(loadout.GetProperty("core").TryGetProperty("readOnly", out _), Is.False);
+        Assert.That(Descendants(doc).Where(p => p.Name == "pattern"), Is.Empty);
+    }
+
+    [Test]
+    public async Task SwaggerUi_ShowsTheDocument()
     {
         using var factory = Factory("/nonexistent/blender", withData: false);
         var client = factory.CreateClient();
 
-        var doc = await client.GetFromJsonAsync<JsonElement>("/swagger/v1/swagger.json");
-
-        var paths = doc.GetProperty("paths");
-        Assert.That(paths.TryGetProperty("/spartans", out _), Is.True);
-        Assert.That(paths.TryGetProperty("/spartans/{id}", out _), Is.True);
-        Assert.That(paths.TryGetProperty("/spartans/{id}/file", out _), Is.True);
         Assert.That((await client.GetAsync("/swagger/index.html")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await client.GetStringAsync("/swagger/index.js"), Does.Contain("v1/swagger.json").And.Contain("Infinite Spartan Render"));
     }
+
+    private async Task<JsonElement> OpenApiDocument()
+    {
+        using var factory = Factory("/nonexistent/blender", withData: false);
+        var doc = await factory.CreateClient().GetFromJsonAsync<JsonElement>("/swagger/v1/swagger.json");
+        // The whole document in the test log, to read what a change did to it
+        await TestContext.Progress.WriteLineAsync(doc.GetRawText());
+        return doc;
+    }
+
+    private static string?[] Types(JsonElement schema) => schema.GetProperty("type") is { ValueKind: JsonValueKind.Array } types
+        ? [.. types.EnumerateArray().Select(t => t.GetString())]
+        : [schema.GetProperty("type").GetString()];
+
+    private static IEnumerable<JsonProperty> Descendants(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => element.EnumerateObject().SelectMany(p => Descendants(p.Value).Prepend(p)),
+        JsonValueKind.Array => element.EnumerateArray().SelectMany(Descendants),
+        _ => [],
+    };
 
     [Test]
     public async Task RendersAreCounted_ByOutcome()
