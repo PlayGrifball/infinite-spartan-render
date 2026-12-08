@@ -11,11 +11,12 @@ namespace InfiniteSpartanRender.Tests;
 // A picture whose other framing (body or head) waits in the queue draws both in one Blender run
 public class BothFramingsTests
 {
+    // Draws pictures (catalog builds and other runs just write their file); picture run n waits for Gates[n] when held
     private sealed class DrawsBoth : IBlenderRunner
     {
-        public readonly TaskCompletionSource Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public readonly ConcurrentQueue<(string Framing, string? Other)> Runs = new();
+        public readonly TaskCompletionSource[] Gates = [.. Enumerable.Range(0, 4).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))];
+        public readonly TaskCompletionSource[] Started = [.. Enumerable.Range(0, 4).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))];
+        public readonly ConcurrentQueue<(string Core, string Framing, string? Other)> Runs = new();
         public bool Hold;
         public bool DrawOther = true;
 
@@ -24,28 +25,36 @@ public class BothFramingsTests
 
         public async Task RunAsync(Loadout loadout, string outputPath, string? otherFramingPath, CancellationToken cancellationToken)
         {
-            Runs.Enqueue((loadout.Framing, otherFramingPath));
-            Started.TrySetResult();
-            if (Hold) await Gate.Task.WaitAsync(cancellationToken);
+            if (loadout.Output == "png")
+            {
+                var n = Runs.Count;
+                Runs.Enqueue((loadout.Core, loadout.Framing, otherFramingPath));
+                Started[n].TrySetResult();
+                if (Hold) await Gates[n].Task.WaitAsync(cancellationToken);
+            }
             await File.WriteAllTextAsync(outputPath, loadout.Framing, cancellationToken);
             if (otherFramingPath is not null && DrawOther)
                 await File.WriteAllTextAsync(otherFramingPath, "other", cancellationToken);
         }
     }
 
+    private static readonly string[] BodyOnly = ["body"];
+    private static readonly string[] BlockerThenBody = ["Yoroi body", "Mark VII body"];
+    private static readonly string[] BlockerBodyThenHead = ["Yoroi body", "Mark VII body", "Mark VII head"];
+
     private readonly DrawsBoth _runner = new();
     private string _cache = "";
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
 
-    [SetUp]
-    public void SetUp()
+    private void Start(int maxConcurrentJobs = 1)
     {
         _cache = Path.Combine(Path.GetTempPath(), "isr-" + Guid.NewGuid().ToString("N"));
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Render:CacheDirectory", _cache);
             b.UseSetting("Render:WarmImports", "false");
+            b.UseSetting("Render:MaxConcurrentJobs", maxConcurrentJobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
             b.ConfigureServices(s => s.Replace(ServiceDescriptor.Singleton<IBlenderRunner>(_runner)));
         });
         _client = _factory.CreateClient();
@@ -54,8 +63,9 @@ public class BothFramingsTests
     [TearDown]
     public void TearDown()
     {
-        _client.Dispose();
-        _factory.Dispose();
+        foreach (var gate in _runner.Gates) gate.TrySetResult();
+        _client?.Dispose();
+        _factory?.Dispose();
         if (Directory.Exists(_cache)) Directory.Delete(_cache, true);
     }
 
@@ -69,11 +79,13 @@ public class BothFramingsTests
         return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
     }
 
+    private async Task<string> State(string id) => (await _client.GetFromJsonAsync<JsonElement>($"/spartans/{id}")).GetProperty("state").GetString()!;
+
     private async Task WaitDone(string id)
     {
         for (var i = 0; i < 100; i++)
         {
-            if ((await _client.GetFromJsonAsync<JsonElement>($"/spartans/{id}")).GetProperty("state").GetString() == "done") return;
+            if (await State(id) == "done") return;
             await Task.Delay(50);
         }
         Assert.Fail("render never finished");
@@ -81,22 +93,38 @@ public class BothFramingsTests
 
     private async Task<string> FileOf(string id) => await _client.GetStringAsync($"/spartans/{id}/file");
 
+    private IEnumerable<string> Drawn() => _runner.Runs.Select(r => $"{r.Core} {r.Framing}");
+
+    // Another Spartan's picture holds the slot while the body and head are queued behind it, as a set's are
+    private async Task<(string Body, string Head)> QueueBehindBlocker(string headCore = "Mark VII")
+    {
+        _runner.Hold = true;
+        var blocker = await Submit(Picture("body", core: "Yoroi"));
+        await _runner.Started[0].Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var body = await Submit(Picture("body"));
+        var head = await Submit(Picture("head", core: headCore));
+        _runner.Gates[0].SetResult();
+        await WaitDone(blocker);
+        return (body, head);
+    }
+
     [Test]
     public async Task AHeadWaitingBehindItsBody_IsDrawnInTheBodysRun()
     {
-        _runner.Hold = true;
-        var body = await Submit(Picture("body"));
-        await _runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var head = await Submit(Picture("head"));
-        _runner.Gate.SetResult();
+        Start();
+        var (body, head) = await QueueBehindBlocker();
+        await _runner.Started[1].Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var whileDrawn = await State(head);
+        _runner.Gates[1].SetResult();
         await WaitDone(body);
         await WaitDone(head);
-
         var (headFile, bodyFile) = (await FileOf(head), await FileOf(body));
+
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(_runner.Runs.Select(r => r.Framing), Is.EqualTo(new[] { "body" }), "one Blender run");
-            Assert.That(_runner.Runs.Single().Other, Is.Not.Null);
+            Assert.That(Drawn(), Is.EqualTo(BlockerThenBody), "the head has no run of its own");
+            Assert.That(_runner.Runs.Last().Other, Is.Not.Null);
+            Assert.That(whileDrawn, Is.EqualTo("running"), "the head is drawn with the body");
             Assert.That(headFile, Is.EqualTo("other"), "the head is the body run's other framing");
             Assert.That(bodyFile, Is.EqualTo("body"));
         }
@@ -105,43 +133,58 @@ public class BothFramingsTests
     [Test]
     public async Task APictureWithNothingWaiting_DrawsOnlyItself()
     {
-        var body = await Submit(Picture("body"));
-        await WaitDone(body);
+        Start();
+        await WaitDone(await Submit(Picture("body")));
 
-        Assert.That(_runner.Runs.Single(), Is.EqualTo(("body", (string?)null)));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_runner.Runs.Select(r => r.Framing), Is.EqualTo(BodyOnly));
+            Assert.That(_runner.Runs.Single().Other, Is.Null);
+        }
     }
 
     [Test]
     public async Task AnotherSpartansHead_IsNotTheOtherFraming()
     {
-        _runner.Hold = true;
-        var body = await Submit(Picture("body"));
-        await _runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var head = await Submit(Picture("head", core: "Yoroi"));
-        _runner.Gate.SetResult();
+        Start();
+        var (body, head) = await QueueBehindBlocker(headCore: "Mark IV");
+        foreach (var gate in _runner.Gates) gate.TrySetResult();
         await WaitDone(body);
         await WaitDone(head);
 
-        Assert.That(_runner.Runs.Select(r => r.Other), Is.EqualTo(new string?[] { null, null }));
+        Assert.That(_runner.Runs.Select(r => r.Other), Is.All.Null);
     }
 
     [Test]
     public async Task WhenBlenderCannotDrawTheOtherFraming_ItsOwnJobDrawsIt()
     {
-        _runner.Hold = true;
+        Start();
         _runner.DrawOther = false;
+        var (body, head) = await QueueBehindBlocker();
+        foreach (var gate in _runner.Gates) gate.TrySetResult();
+        await WaitDone(body);
+        await WaitDone(head);
+        var headFile = await FileOf(head);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Drawn(), Is.EqualTo(BlockerBodyThenHead));
+            Assert.That(headFile, Is.EqualTo("head"));
+        }
+    }
+
+    [Test]
+    public async Task WithSeveralJobsAtOnce_NoPictureIsPaired()
+    {
+        // Two slots: the head could be taken into the other slot while the body's run draws it
+        Start(maxConcurrentJobs: 2);
+        _runner.Hold = true;
         var body = await Submit(Picture("body"));
-        await _runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var head = await Submit(Picture("head"));
-        _runner.Gate.SetResult();
+        foreach (var gate in _runner.Gates) gate.TrySetResult();
         await WaitDone(body);
         await WaitDone(head);
 
-        var headFile = await FileOf(head);
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(_runner.Runs.Select(r => r.Framing), Is.EqualTo(new[] { "body", "head" }));
-            Assert.That(headFile, Is.EqualTo("head"));
-        }
+        Assert.That(_runner.Runs.Select(r => r.Other), Is.All.Null);
     }
 }

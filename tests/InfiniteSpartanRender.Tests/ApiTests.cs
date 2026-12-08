@@ -1221,6 +1221,43 @@ public class BlenderRunnerTests
         Assert.That((await File.ReadAllTextAsync(output)).Trim(), Is.EqualTo(CacheGeneration.DataVersion(data)).And.Not.Empty);
     }
 
+    [Test]
+    public async Task APictureDrawnBeforeBlenderDiesOnItsOtherFraming_IsStillDone()
+    {
+        var output = Path.Combine(_dir, "out.png");
+        var other = Path.Combine(_dir, "head.png");
+        // The picture asked for is drawn (its render phase ends), then Blender dies drawing the other framing
+        var runner = RunnerFor("echo x > \"$8\"; echo \"ISR_PHASE render 1.0\"; echo half > \"$9\"; exit 137");
+
+        await runner.RunAsync(Mark7, output, other, CancellationToken.None);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(output), Is.True);
+            Assert.That(File.Exists(other), Is.False, "a half-drawn other framing is dropped: its own job draws it");
+        }
+    }
+
+    [Test]
+    public void APictureBlenderDiesOnBeforeItsRenderEnds_Fails()
+    {
+        var output = Path.Combine(_dir, "out.png");
+        var runner = RunnerFor("echo x > \"$8\"; exit 137");
+
+        Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7, output, Path.Combine(_dir, "head.png"), CancellationToken.None));
+    }
+
+    [Test]
+    public async Task APairedRun_HasTwiceTheTimeout()
+    {
+        var output = Path.Combine(_dir, "out.png");
+        var runner = RunnerFor("sleep 1.5; echo x > \"$8\"", timeoutSeconds: 1);
+
+        Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync(Mark7, output, CancellationToken.None));
+        await runner.RunAsync(Mark7, output, Path.Combine(_dir, "head.png"), CancellationToken.None);
+        Assert.That(File.Exists(output), Is.True);
+    }
+
     private BlenderRunner RunnerFor(string script, int timeoutSeconds = 30, string cache = "/cache", string? data = null)
     {
         data ??= Directory.CreateDirectory(Path.Combine(_dir, "empty-data")).FullName;
