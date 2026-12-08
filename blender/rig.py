@@ -270,6 +270,24 @@ def texture_size(full):
     return 2048 if full else 512
 
 
+def cpu_limit(cpu_max):
+    """The CPUs a cgroup v2 `cpu.max` ("<quota> <period>", or "max <period>") allows, at least 1; None when unlimited or
+    unreadable. Cycles starts a thread per host CPU: above the limit they are throttled, and a body render took 49 s
+    with 16 threads on 4 CPUs, 38 s with 4 - the same pixels."""
+    try:
+        quota, period = cpu_max.split()
+        return None if quota == "max" else max(1, int(quota) // int(period))
+    except (AttributeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def limit_threads(render, cpus):
+    """Cycles' threads (bakes and renders) fixed to the container's CPUs, left automatic when there is no limit."""
+    if cpus:
+        render.threads_mode = "FIXED"
+        render.threads = cpus
+
+
 def has_light(rgba):
     return any(any(rgba[channel::4]) for channel in range(3))
 

@@ -1350,3 +1350,24 @@ def test_a_region_without_a_kit_reads_no_points():
     def never(_):
         raise AssertionError("read")
     assert rig.uncovered_kits([_mesh("1_Series 110.2", 1, _PAD)], _HASHED, _PLACEHOLDER, lambda x: x.region, never, never) == []
+
+
+@pytest.mark.parametrize(("cpu_max", "cpus"), [
+    ("400000 100000\n", 4),
+    ("800000 100000", 8),
+    ("50000 100000", 1),
+    ("max 100000", None),
+    ("", None),
+    (None, None),
+    ("400000 0", None),
+])
+def test_the_cpus_a_container_may_use_come_from_its_cgroup_cpu_max(cpu_max, cpus):
+    assert rig.cpu_limit(cpu_max) == cpus
+
+
+def test_cycles_threads_are_fixed_to_the_cpus_and_left_automatic_without_a_limit():
+    limited, unlimited = SimpleNamespace(threads_mode="AUTO", threads=16), SimpleNamespace(threads_mode="AUTO", threads=16)
+    rig.limit_threads(limited, 4)
+    rig.limit_threads(unlimited, None)
+    assert (limited.threads_mode, limited.threads) == ("FIXED", 4)
+    assert (unlimited.threads_mode, unlimited.threads) == ("AUTO", 16)
