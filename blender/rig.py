@@ -270,6 +270,41 @@ def texture_size(full):
     return 2048 if full else 512
 
 
+STARTUP_OBJECTS = (("Camera", "CAMERA"), ("Light", "LIGHT"))
+
+
+def remove_startup_camera_and_lights(objects, batch_remove):
+    """Removes Blender's startup camera and lamp before a picture sets up its own; a light or camera an import brought
+    stays."""
+    batch_remove([x for x in objects if (x.name, x.type) in STARTUP_OBJECTS])
+
+
+# The lamp of Blender 5.0's startup scene, which lit every picture before the pictures had one of their own: a 1000 W
+# point light of radius 0.1 m, up and to the front-right of the Spartan. Kept so the pictures look as they always have.
+FILL_LAMP = {"location": (4.076245307922363, 1.0054539442062378, 5.903861999511719), "energy": 1000.0, "radius": 0.10000000149011612}
+
+
+def set_fill_lamp(obj):
+    """Makes `obj`, a new point light, the pictures' fill lamp (FILL_LAMP), with the startup lamp's other render
+    settings as Blender 5.0 has them (read from its startup scene), so a release with other defaults keeps the look."""
+    obj.location = FILL_LAMP["location"]
+    obj.visible_camera = False
+    obj.visible_diffuse = obj.visible_glossy = obj.visible_shadow = obj.visible_transmission = obj.visible_volume_scatter = True
+    light = obj.data
+    light.energy = FILL_LAMP["energy"]
+    light.color = (1.0, 1.0, 1.0)
+    light.shadow_soft_size = FILL_LAMP["radius"]
+    light.use_shadow = True
+    light.use_soft_falloff = True
+    light.specular_factor = light.diffuse_factor = light.volume_factor = 1.0
+    light.exposure = 0.0
+    light.use_temperature = False
+    light.normalize = True
+    light.cycles.max_bounces = 1024
+    light.cycles.use_multiple_importance_sampling = True
+    light.cycles.is_caustics_light = False
+
+
 def cpu_limit(cpu_max):
     """The CPUs a cgroup v2 `cpu.max` ("<quota> <period>", or "max <period>") allows, at least 1; None when unlimited or
     unreadable; a part of a CPU counts as one. Cycles starts a thread per host CPU: above the limit they are throttled,

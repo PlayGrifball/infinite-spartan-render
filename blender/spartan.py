@@ -703,6 +703,8 @@ lo = mathutils.Vector([min(p[i] for p in pts) for i in range(3)])
 hi = mathutils.Vector([max(p[i] for p in pts) for i in range(3)])
 c = (lo + hi) / 2
 height = hi.z - lo.z
+# Blender's startup scene brings a camera and a lamp: the picture's camera and lights are ours, set up below
+rig.remove_startup_camera_and_lights(bpy.data.objects, bpy.data.batch_remove)
 cd = bpy.data.cameras.new("cam")
 cd.lens = 85
 cam = bpy.data.objects.new("cam", cd)
@@ -715,6 +717,9 @@ for rot, energy in (((0.8, 0, 2.2), 4), ((1.0, 0, 0.6), 2)):
     s.data.energy = energy
     s.rotation_euler = rot
     sc.collection.objects.link(s)
+fill = bpy.data.objects.new("fill", bpy.data.lights.new("fill", "POINT"))
+rig.set_fill_lamp(fill)
+sc.collection.objects.link(fill)
 w = bpy.data.worlds.new("w")
 w.use_nodes = True
 w.node_tree.nodes["Background"].inputs[0].default_value = (0.3, 0.3, 0.32, 1)
