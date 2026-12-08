@@ -1432,3 +1432,29 @@ def test_the_rest_pose_puts_every_bone_back():
     bone = SimpleNamespace(location=(1, 2, 3), rotation_quaternion=(0, 1, 0, 0), rotation_euler=(1, 0, 0), rotation_axis_angle=(1, 1, 0, 0), scale=(2, 2, 2))
     rig.rest_pose([bone])
     assert (bone.location, bone.rotation_quaternion, bone.rotation_euler, bone.rotation_axis_angle, bone.scale) == ((0, 0, 0), (1, 0, 0, 0), (0, 0, 0), (0, 0, 1, 0), (1, 1, 1))
+
+
+def test_an_own_clip_is_kept_by_its_name_the_skeleton_and_the_neutral_pose(tmp_path):
+    script = tmp_path / "floss.py"
+    script.write_text("v1")
+    root = SimpleNamespace(name="root", parent=None, matrix_local=[[1, 0], [0, 1]])
+    arm = SimpleNamespace(name="arm", parent=root, matrix_local=[[1, 0], [0.5, 1]])
+    armature = SimpleNamespace(matrix_world=[[1, 0], [0, 1]])
+    state = rig.skeleton_state(armature, [root, arm], {"arm": [[0, 1], [1, 0]]})
+    assert state == {"armature": [[1.0, 0.0], [0.0, 1.0]], "bones": [["root", None, [[1.0, 0.0], [0.0, 1.0]]], ["arm", "root", [[1.0, 0.0], [0.5, 1.0]]]],
+                     "base": {"arm": [[0.0, 1.0], [1.0, 0.0]]}}
+
+    path = rig.own_clip_file(tmp_path, [script], "Floss", state)
+    assert path.parent == tmp_path / "clips" and path.suffix == ".blend"
+    assert rig.own_clip_file(tmp_path, [script], "Floss", state) == path
+    assert rig.own_clip_file(tmp_path, [script], "Dab", state) != path
+    moved = rig.skeleton_state(armature, [root, SimpleNamespace(name="arm", parent=root, matrix_local=[[1, 0], [0.6, 1]])], {"arm": [[0, 1], [1, 0]]})
+    assert rig.own_clip_file(tmp_path, [script], "Floss", moved) != path, "another skeleton keys its own"
+    script.write_text("v2")
+    assert rig.own_clip_file(tmp_path, [script], "Floss", state) != path, "a changed script keys it again"
+
+
+def test_a_loaded_own_clip_leaves_the_rig_as_keying_does():
+    bone = SimpleNamespace(rotation_mode="XYZ", matrix_basis="posed")
+    rig.keyed_rig_state([bone], "identity")
+    assert (bone.rotation_mode, bone.matrix_basis) == ("QUATERNION", "identity")

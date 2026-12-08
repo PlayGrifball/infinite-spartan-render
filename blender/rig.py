@@ -567,6 +567,30 @@ def own_materials(objects, others):
                 slot.material = slot.material.copy()
 
 
+def skeleton_state(armature, bones, base):
+    """What our own clips are keyed from: the armature's place, each bone's parent and rest matrix, and the neutral
+    pose (bone name to matrix_basis), as plain numbers."""
+    def flat(matrix):
+        return [[float(x) for x in row] for row in matrix]
+
+    return {"armature": flat(armature.matrix_world),
+            "bones": [[b.name, b.parent.name if b.parent else None, flat(b.matrix_local)] for b in bones],
+            "base": {name: flat(matrix) for name, matrix in sorted(base.items())}}
+
+
+def own_clip_file(cache, scripts, name, state):
+    """Where an own clip keyed from this skeleton state is kept: a .blend of its action, under the bake cache."""
+    folder = bake_key(Path(cache) / "clips", scripts, "clip", [name, state])
+    return folder.with_name(folder.name + ".blend")
+
+
+def keyed_rig_state(bones, identity):
+    """The rig as keying an own clip leaves it: quaternion bones, every one at rest (identity)."""
+    for bone in bones:
+        bone.rotation_mode = "QUATERNION"
+        bone.matrix_basis = identity
+
+
 def bake_key(cache, scripts, kind, parts):
     # Baked textures depend on what is baked and on the scripts that built its materials, not on the stance.
     digest = hashlib.sha256()

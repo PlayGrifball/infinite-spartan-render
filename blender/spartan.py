@@ -438,10 +438,34 @@ anim_import = importlib.import_module(MOD + ".src.model.importer.animation.impor
 neutral_pose = {}
 
 
+# What our own clips are keyed by: a changed script keys them again
+CLIP_SCRIPTS = [Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent / f for f in ("spartan.py", "rig.py", "floss.py", "clips.py", "vecmath.py")]
+
+
+def own_clip(name):
+    # Ours, not the game's (the floss): keyed from the neutral stance's arms and hands. Keying one takes seconds, and the
+    # same skeleton and neutral stance key the same clip: one keyed before is loaded from the cache, and the rig left as
+    # keying leaves it (quaternion bones, at rest)
+    cache = os.environ.get("ISR_BAKE_CACHE")
+    path = rig.own_clip_file(cache, CLIP_SCRIPTS, name, rig.skeleton_state(armature, armature.data.bones, neutral_pose)) if cache else None
+    if path is not None and path.exists():
+        with bpy.data.libraries.load(str(path), link=False) as (kept, loaded):
+            loaded.actions = list(kept.actions)
+        rig.keyed_rig_state(armature.pose.bones, mathutils.Matrix.Identity(4))
+        os.utime(path)
+        return loaded.actions[0]
+    action = floss.make(armature, neutral_pose, name, OWN_CLIPS[name])
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(f"{path.stem}.{os.getpid()}.part.blend")
+        bpy.data.libraries.write(str(part), {action})
+        os.replace(part, path)
+    return action
+
+
 def load_clip(path, name):
     if path is None:
-        # Ours, not the game's (the floss): keyed from the neutral stance's arms and hands
-        return floss.make(armature, neutral_pose, name, OWN_CLIPS[name])
+        return own_clip(name)
     action = rig.read_clip(anim_data, anim_import, armature, path, name, still=output != "glb")
     if name == "neutral":
         sc.frame_set(1)
