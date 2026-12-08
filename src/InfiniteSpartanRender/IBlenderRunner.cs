@@ -82,8 +82,10 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Blender did not start");
             var tail = new Queue<string>();
             var span = Activity.Current;
-            // The picture asked for is written once its render phase ends (the more pictures' are other_*)
-            var drawn = false;
+            // The run gets one picture's time; the more pictures theirs once the picture asked for is drawn
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
+            var run = new RunState(morePictures);
             void Keep(string? line)
             {
                 if (line is null) return;
@@ -91,19 +93,20 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
                 {
                     RenderTelemetry.PhaseDuration.Record(seconds, new KeyValuePair<string, object?>("phase", phase), new KeyValuePair<string, object?>("output", loadout.Output));
                     span?.AddEvent(new ActivityEvent($"phase {phase}", tags: new ActivityTagsCollection { ["seconds"] = seconds }));
-                    if (phase == "render") lock (tail) drawn = true;
+                    if (phase == "render")
+                    {
+                        run.PictureDrawn();
+                        ExtendFor(timeout, o.TimeoutSeconds * (morePictures?.Count ?? 0));
+                    }
                     return;
                 }
-                lock (tail) { tail.Enqueue(line); if (tail.Count > 30) tail.Dequeue(); }
+                if (!run.MoreDrawn(line)) run.Tail(line);
             }
             process.OutputDataReceived += (_, e) => Keep(e.Data);
             process.ErrorDataReceived += (_, e) => Keep(e.Data);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var limit = TimeoutFor(o.TimeoutSeconds, morePictures);
-            timeout.CancelAfter(TimeSpan.FromSeconds(limit));
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
@@ -112,13 +115,15 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             {
                 process.Kill(entireProcessTree: true);
                 if (cancellationToken.IsCancellationRequested) throw;
-                throw new TimeoutException($"Blender did not finish in {limit} seconds");
+                // Blender hung on a more picture, after the picture asked for: that picture stands
+                if (run.Stands(outputPath)) return;
+                throw new TimeoutException($"Blender did not finish in time ({o.TimeoutSeconds} seconds a picture)");
             }
 
-            bool pictureDone;
-            string text;
-            lock (tail) (pictureDone, text) = (drawn, string.Join('\n', tail));
-            CheckExit(process.ExitCode, outputPath, morePictures, pictureDone, text);
+            if (process.ExitCode == 0 && File.Exists(outputPath)) return;
+            // Blender died on a more picture, after the picture asked for: that picture stands
+            if (process.ExitCode != 0 && run.Stands(outputPath)) return;
+            throw new InvalidOperationException($"Blender exited with {process.ExitCode}: {run.TailText()}");
         }
         finally
         {
@@ -128,19 +133,49 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         }
     }
 
-    // Each picture a run draws gets the time of one
-    private static int TimeoutFor(int seconds, IReadOnlyDictionary<string, string>? morePictures) => seconds * (1 + (morePictures?.Count ?? 0));
-
-    // Throws unless the picture asked for was written. Blender dying on a more picture, after the picture asked for was
-    // drawn, leaves that picture standing: the more pictures' files go (one may be half written), and their jobs draw them.
-    private static void CheckExit(int exitCode, string outputPath, IReadOnlyDictionary<string, string>? morePictures, bool pictureDone, string tail)
+    private static void ExtendFor(CancellationTokenSource timeout, int seconds)
     {
-        if (exitCode != 0 && morePictures is { Count: > 0 } && pictureDone && File.Exists(outputPath))
+        try { if (seconds > 0) timeout.CancelAfter(TimeSpan.FromSeconds(seconds)); }
+        catch (ObjectDisposedException) { }
+    }
+
+    // What a run's output says (written by Blender's output threads, read after it ends): whether the picture asked for
+    // was drawn (its render phase ended; the more pictures' are other_*), which more pictures were (ISR_DRAWN name), and
+    // the last lines, for a failure's message.
+    private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures)
+    {
+        private readonly Lock _lock = new();
+        private readonly Queue<string> _tail = new();
+        private readonly HashSet<string> _drawnMore = [];
+        private bool _drawn;
+
+        public void PictureDrawn() { lock (_lock) _drawn = true; }
+
+        public bool MoreDrawn(string line)
         {
-            foreach (var path in morePictures.Values) File.Delete(path);
-            return;
+            if (!line.StartsWith("ISR_DRAWN ", StringComparison.Ordinal)) return false;
+            lock (_lock) _drawnMore.Add(line["ISR_DRAWN ".Length..].Trim());
+            return true;
         }
-        if (exitCode != 0 || !File.Exists(outputPath))
-            throw new InvalidOperationException($"Blender exited with {exitCode}: {tail}");
+
+        public void Tail(string line)
+        {
+            lock (_lock) { _tail.Enqueue(line); if (_tail.Count > 30) _tail.Dequeue(); }
+        }
+
+        public string TailText() { lock (_lock) return string.Join('\n', _tail); }
+
+        // After Blender died or hung: the picture asked for stands when it was drawn and more pictures were asked for.
+        // The more pictures not drawn go (one may be half written): their jobs draw them.
+        public bool Stands(string outputPath)
+        {
+            lock (_lock)
+            {
+                if (!_drawn || morePictures is not { Count: > 0 } || !File.Exists(outputPath)) return false;
+                foreach (var (name, path) in morePictures)
+                    if (!_drawnMore.Contains(name)) File.Delete(path);
+                return true;
+            }
+        }
     }
 }

@@ -764,13 +764,17 @@ def unarmed_neutral_pose():
 
 picture(framing, out)
 neutral = False
-try:
-    for which, path, pose in rig.more_pictures(more, framing, armed=bool(weapon) or stance_id != DEFAULT_STANCE):
-        if which == "head" and not head:
-            continue
+for which, path, pose in rig.more_pictures(more, framing, armed=bool(weapon) or stance_id != DEFAULT_STANCE):
+    if which == "head" and not head:
+        continue
+    try:
         if pose == "neutral" and not neutral:
             unarmed_neutral_pose()
             neutral = True
         picture(which, path, "other_", body=[x for x in keep if x not in weapon_of] if neutral else None)
-except Exception as e:  # noqa: BLE001 - the picture asked for is done: each picture not drawn is drawn by its own job
-    print("MORE PICTURES FAILED", e, flush=True)
+        # The service keeps only the more pictures named here, should Blender die before it ends
+        print("ISR_DRAWN", f"neutral-{which}" if pose == "neutral" else which, flush=True)
+    except Exception as e:  # noqa: BLE001 - the picture asked for is done: a picture not drawn is drawn by its own job
+        print("MORE PICTURE FAILED", which, pose, e, flush=True)
+        if pose == "neutral" and not neutral:
+            break

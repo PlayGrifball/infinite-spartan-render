@@ -260,7 +260,8 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     {
         if (loadout.Output != "png") yield break;
         yield return (loadout.Framing == "head" ? "body" : "head", loadout with { Framing = loadout.Framing == "head" ? "body" : "head" });
-        if (loadout.Stance is null && string.IsNullOrEmpty(loadout.Weapon)) yield break;
+        // The neutral stance by its id is the neutral pose, as a set takes it
+        if ((loadout.Stance is null || loadout.Stance == SpartanSetRequest.NeutralStance) && string.IsNullOrEmpty(loadout.Weapon)) yield break;
         var neutral = loadout with { Stance = null, Weapon = null, WeaponCoating = null };
         foreach (var framing in new[] { "body", "head" })
             yield return ($"neutral-{framing}", neutral with { Framing = framing });
@@ -283,9 +284,11 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         return claimed;
     }
 
-    // Each claimed job whose picture was drawn gets its file; the rest wait in the queue again, for their own runs
-    private void KeepMorePictures(string id, Dictionary<string, string> claimed, bool drawn)
+    // Each claimed job whose picture was drawn gets its file; the rest wait in the queue again, for their own runs. How
+    // many were kept.
+    private int KeepMorePictures(string id, Dictionary<string, string> claimed, bool drawn)
     {
+        var kept = 0;
         foreach (var other in claimed.Values)
         {
             var partial = PathFor(other + ".partial", "png");
@@ -298,9 +301,11 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             {
                 logger.LogWarning(e, "Keeping the picture {Other} drawn with {Id} failed: its own job draws it", other, id);
             }
-            if (!File.Exists(PathFor(other, "png")) && _jobs.TryGetValue(other, out var status) && status.State == JobState.Running)
+            if (File.Exists(PathFor(other, "png"))) kept++;
+            else if (_jobs.TryGetValue(other, out var status) && status.State == JobState.Running)
                 _jobs.TryUpdate(other, status with { State = JobState.Queued, At = DateTimeOffset.UtcNow }, status);
         }
+        return kept;
     }
 
     private async Task RunJob(QueuedJob job, CancellationToken cancellationToken)
@@ -336,8 +341,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             await runner.RunAsync(loadout, partial, claimed.Count == 0 ? null : claimed.ToDictionary(c => c.Key, c => PathFor(c.Value + ".partial", "png")), cancellationToken);
             File.Move(partial, final, overwrite: true);
             // Their jobs, still in the queue, find their files and are done; a picture Blender did not draw, its job draws
-            KeepMorePictures(id, claimed, drawn: true);
-            activity?.SetTag("render.more", claimed.Count);
+            activity?.SetTag("render.more", KeepMorePictures(id, claimed, drawn: true));
             Record("done");
             _jobs[id] = new JobStatus(id, JobState.Done, null, DateTimeOffset.UtcNow);
         }
