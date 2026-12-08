@@ -119,6 +119,7 @@ if output == "warm":
         sys.exit(0)
 import_core()
 sc = bpy.context.scene
+rig.limit_threads(sc.render, rig.read_cpu_limit("/sys/fs/cgroup/cpu.max"))
 phase("import")
 if output == "warm":
     Path(out).write_text("warm")
@@ -482,6 +483,9 @@ def posed(name):
 
 
 if output == "glb":
+    # Only what the model carries from here: every scene update while posing and every bake call evaluates all objects,
+    # and the import's thousands of marker empties made each bake pass 0.3 s slower
+    rig.remove_all_but(bpy.data.objects, [*keep, *weapon_of, armature], bpy.data.batch_remove)
     neutral_path = rig.find_stance(DATA, DEFAULT_STANCE)
     if neutral_path is None:
         sys.exit(f"The default stance {DEFAULT_STANCE} is missing from the data folder")
@@ -542,11 +546,7 @@ def unwrap(obj):
 
 def bake_object(obj, passes, size, images):
     unwrap(obj)
-    show = rig.render_alone(bpy.data.objects, obj)
-    try:
-        bake_passes(obj, passes, size, images)
-    finally:
-        show()
+    rig.bake_alone(bpy.data.objects, obj, lambda: bake_passes(obj, passes, size, images))
 
 
 def bake_passes(obj, passes, size, images):
@@ -685,7 +685,6 @@ if output == "glb":
     phase("mesh")
     bake_to_plain_materials(rig.texture_size(full))
     rig.mute_clips(weapon_of, False)
-    rig.remove_all_but(bpy.data.objects, [*keep, armature], bpy.data.objects.remove)
     rig.export_glb(bpy.ops.export_scene.gltf, out, keep, armature)
     if blades:
         # NOSONAR below: out is the render job's own output path, given by the service, which the exporter just wrote

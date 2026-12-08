@@ -107,9 +107,17 @@ def test_only_what_is_exported_stays_in_the_scene():
     mesh, armature, marker, camera = (SimpleNamespace(name=n) for n in ("mesh", "armature", "marker", "camera"))
     scene = [mesh, marker, armature, camera]
 
-    rig.remove_all_but(scene, [mesh, armature], scene.remove)
+    batches = []
+
+    def batch_remove(xs):
+        batches.append(xs)
+        for x in xs:
+            scene.remove(x)
+
+    rig.remove_all_but(scene, [mesh, armature], batch_remove)
 
     assert scene == [mesh, armature]
+    assert batches == [[marker, camera]], "one batch: removed one by one they took 15 s"
 
 
 def test_find_stance_returns_the_first_matching_file_and_none_when_there_is_none(tmp_path):
@@ -1258,10 +1266,18 @@ def test_a_piece_bakes_alone_with_every_other_mesh_hidden_from_render_and_shown_
         return SimpleNamespace(type=kind, hide_render=hidden)
 
     piece, other, already_hidden, armature = thing("MESH"), thing("MESH"), thing("MESH", True), thing("ARMATURE")
-    restore = rig.render_alone([piece, other, already_hidden, armature], piece)
-    assert (piece.hide_render, other.hide_render, already_hidden.hide_render, armature.hide_render) == (False, True, True, False)
-    restore()
-    assert (piece.hide_render, other.hide_render, already_hidden.hide_render, armature.hide_render) == (False, False, True, False)
+    everything = [piece, other, already_hidden, armature]
+    seen = []
+    rig.bake_alone(everything, piece, lambda: seen.append([x.hide_render for x in everything]))
+    assert seen == [[False, True, True, False]]
+    assert [x.hide_render for x in everything] == [False, False, True, False]
+
+    def failing():
+        raise RuntimeError("bake failed")
+
+    with pytest.raises(RuntimeError):
+        rig.bake_alone(everything, piece, failing)
+    assert [x.hide_render for x in everything] == [False, False, True, False]
 
 
 def test_a_box_holds_its_points_with_a_margin_and_a_point_outside_every_box_is_uncovered():
@@ -1334,3 +1350,34 @@ def test_a_region_without_a_kit_reads_no_points():
     def never(_):
         raise AssertionError("read")
     assert rig.uncovered_kits([_mesh("1_Series 110.2", 1, _PAD)], _HASHED, _PLACEHOLDER, lambda x: x.region, never, never) == []
+
+
+@pytest.mark.parametrize(("cpu_max", "cpus"), [
+    ("400000 100000\n", 4),
+    ("800000 100000", 8),
+    ("50000 100000", 1),
+    ("150000 100000", 2),
+    ("390000 100000", 4),
+    ("max 100000", None),
+    ("", None),
+    (None, None),
+    ("400000 0", None),
+])
+def test_the_cpus_a_container_may_use_come_from_its_cgroup_cpu_max(cpu_max, cpus):
+    assert rig.cpu_limit(cpu_max) == cpus
+
+
+def test_cycles_threads_are_fixed_to_the_cpus_and_left_automatic_without_a_limit():
+    limited, unlimited = SimpleNamespace(threads_mode="AUTO", threads=16), SimpleNamespace(threads_mode="AUTO", threads=16)
+    rig.limit_threads(limited, 4)
+    rig.limit_threads(unlimited, None)
+    assert (limited.threads_mode, limited.threads) == ("FIXED", 4)
+    assert (unlimited.threads_mode, unlimited.threads) == ("AUTO", 16)
+
+
+def test_an_unreadable_cpu_max_leaves_the_threads_automatic(tmp_path):
+    assert rig.read_cpu_limit(tmp_path / "missing") is None
+    assert rig.read_cpu_limit(tmp_path) is None, "a folder: reading it fails"
+    limit = tmp_path / "cpu.max"
+    limit.write_text("400000 100000\n")
+    assert rig.read_cpu_limit(limit) == 4

@@ -235,13 +235,12 @@ def show_armature_modifiers(objects):
             if modifier.type == "ARMATURE":
                 modifier.show_viewport = True
 
-def remove_all_but(objects, kept, remove):
+def remove_all_but(objects, kept, batch_remove):
     # The exporter evaluates the whole scene for every frame of every clip, and an imported core brings thousands of
-    # marker empties: with them gone an animated model exports in a third of the time.
+    # marker empties: with them gone an animated model exports in a third of the time. In one batch (bpy.data.batch_remove):
+    # removed one by one they took 15 s.
     keep = {id(x) for x in kept}
-    for x in list(objects):
-        if id(x) not in keep:
-            remove(x)
+    batch_remove([x for x in objects if id(x) not in keep])
 
 def export_glb(gltf_export, path, objects, armature):
     for obj in objects:
@@ -269,6 +268,32 @@ def export_glb(gltf_export, path, objects, armature):
 def texture_size(full):
     # 24 parts x 4 maps at 1024 is ~500 MB on the GPU, which kills a phone's tab.
     return 2048 if full else 512
+
+
+def cpu_limit(cpu_max):
+    """The CPUs a cgroup v2 `cpu.max` ("<quota> <period>", or "max <period>") allows, at least 1; None when unlimited or
+    unreadable; a part of a CPU counts as one. Cycles starts a thread per host CPU: above the limit they are throttled,
+    and a body render took 49 s with 16 threads on 4 CPUs, 38 s with 4 - the same pixels."""
+    try:
+        quota, period = cpu_max.split()
+        return None if quota == "max" else max(1, math.ceil(int(quota) / int(period)))
+    except (AttributeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def read_cpu_limit(path):
+    """cpu_limit of the file at `path`: None when it is missing or cannot be read, so the threads stay automatic."""
+    try:
+        return cpu_limit(Path(path).read_text())
+    except OSError:
+        return None
+
+
+def limit_threads(render, cpus):
+    """Cycles' threads (bakes and renders) fixed to the container's CPUs, left automatic when there is no limit."""
+    if cpus:
+        render.threads_mode = "FIXED"
+        render.threads = cpus
 
 
 def has_light(rgba):
@@ -537,20 +562,19 @@ def touch_reused(files, unwrap, touch=os.utime):
         touch(path)
 
 
-def render_alone(objects, obj):
-    """Hides every other mesh from render while `obj` bakes; returns the function that shows them again. Each bake call
-    makes Cycles sync every renderable mesh and its shaders (Ekur's are large), though no pass reads another object (no
-    light, no selected-to-active): the textures come out the same, in about half the time. The armature stays: it poses
-    the piece."""
+def bake_alone(objects, obj, bake):
+    """Runs `bake` with every mesh but `obj` hidden from render, and shows them again after. Each bake call makes Cycles
+    sync every renderable mesh and its shaders (Ekur's are large), though no pass reads another object (no light, no
+    selected-to-active): the textures come out the same, in about half the time. The armature stays: it poses the
+    piece."""
     hidden = [x for x in objects if x.type == "MESH" and x is not obj and not x.hide_render]
     for x in hidden:
         x.hide_render = True
-
-    def restore():
+    try:
+        bake()
+    finally:
         for x in hidden:
             x.hide_render = False
-
-    return restore
 
 
 def piece_bake_key(cache, scripts, version, core, piece, coating, visor, disable_damage, size):
