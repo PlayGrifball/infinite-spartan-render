@@ -1356,6 +1356,8 @@ def test_a_region_without_a_kit_reads_no_points():
     ("400000 100000\n", 4),
     ("800000 100000", 8),
     ("50000 100000", 1),
+    ("150000 100000", 2),
+    ("390000 100000", 4),
     ("max 100000", None),
     ("", None),
     (None, None),
@@ -1371,3 +1373,11 @@ def test_cycles_threads_are_fixed_to_the_cpus_and_left_automatic_without_a_limit
     rig.limit_threads(unlimited, None)
     assert (limited.threads_mode, limited.threads) == ("FIXED", 4)
     assert (unlimited.threads_mode, unlimited.threads) == ("AUTO", 16)
+
+
+def test_an_unreadable_cpu_max_leaves_the_threads_automatic(tmp_path):
+    assert rig.read_cpu_limit(tmp_path / "missing") is None
+    assert rig.read_cpu_limit(tmp_path) is None, "a folder: reading it fails"
+    limit = tmp_path / "cpu.max"
+    limit.write_text("400000 100000\n")
+    assert rig.read_cpu_limit(limit) == 4
