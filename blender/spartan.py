@@ -482,6 +482,9 @@ def posed(name):
 
 
 if output == "glb":
+    # Only what the model carries from here: every scene update while posing and every bake call evaluates all objects,
+    # and the import's thousands of marker empties made each bake pass 0.3 s slower
+    rig.remove_all_but(bpy.data.objects, [*keep, *weapon_of, armature], bpy.data.batch_remove)
     neutral_path = rig.find_stance(DATA, DEFAULT_STANCE)
     if neutral_path is None:
         sys.exit(f"The default stance {DEFAULT_STANCE} is missing from the data folder")
@@ -681,7 +684,6 @@ if output == "glb":
     phase("mesh")
     bake_to_plain_materials(rig.texture_size(full))
     rig.mute_clips(weapon_of, False)
-    rig.remove_all_but(bpy.data.objects, [*keep, armature], bpy.data.batch_remove)
     rig.export_glb(bpy.ops.export_scene.gltf, out, keep, armature)
     if blades:
         # NOSONAR below: out is the render job's own output path, given by the service, which the exporter just wrote
