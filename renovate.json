@@ -1,0 +1,136 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigestsToSemver",
+    ":enableVulnerabilityAlerts"
+  ],
+  "ignorePaths": [
+    "**/node_modules/**"
+  ],
+  "schedule": [
+    "* 0-5 1 * *"
+  ],
+  "customManagers": [
+    {
+      "description": "The .NET images (FROM ...:<major>.0), looked up in .NET's release list: the image tags exist from the first preview",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)Dockerfile$/"
+      ],
+      "matchStrings": [
+        "(?<depName>mcr\\.microsoft\\.com/dotnet/(?:aspnet|runtime|sdk)):(?<currentValue>\\d+\\.\\d+)(?:\\s|$)"
+      ],
+      "packageNameTemplate": "dotnet-runtime",
+      "datasourceTemplate": "dotnet-version",
+      "extractVersionTemplate": "^(?<version>\\d+\\.\\d+)\\.\\d+$",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)$"
+    },
+    {
+      "description": "The projects' TargetFramework (net<major>.0), moved with the images in the .NET major PR",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/\\.csproj$/",
+        "/(^|/)Directory\\.Build\\.props$/"
+      ],
+      "matchStrings": [
+        "<TargetFramework>net(?<currentValue>\\d+\\.\\d+)</TargetFramework>"
+      ],
+      "depNameTemplate": "TargetFramework",
+      "packageNameTemplate": "dotnet-runtime",
+      "datasourceTemplate": "dotnet-version",
+      "extractVersionTemplate": "^(?<version>\\d+\\.\\d+)\\.\\d+$",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Minors and patches go into one PR",
+      "matchPackageNames": [
+        "*"
+      ],
+      "groupName": "all dependencies",
+      "groupSlug": "all-dependencies"
+    },
+    {
+      "description": "Other majors get a PR each: they can need code changes and must not hold back the patches",
+      "matchPackageNames": [
+        "*"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": null,
+      "groupSlug": null
+    },
+    {
+      "description": "Packages tied to the .NET version: minors in the big PR, majors split out",
+      "matchPackageNames": [
+        "AspNet.Security.OAuth.**",
+        "EFCore.NamingConventions",
+        "Microsoft.Data.Sqlite",
+        "Microsoft.Data.Sqlite.**",
+        "Microsoft.AspNetCore.**",
+        "Microsoft.EntityFrameworkCore",
+        "Microsoft.EntityFrameworkCore.**",
+        "Microsoft.Extensions.**",
+        "Npgsql",
+        "Npgsql.**",
+        "Serilog.AspNetCore",
+        "Serilog.Extensions.Hosting",
+        "Serilog.Extensions.Logging",
+        "Serilog.Settings.Configuration",
+        "dotnet-ef",
+        "dotnet-sdk",
+        "dotnet-runtime",
+        "mcr.microsoft.com/dotnet/**",
+        "Microsoft.SourceLink.**"
+      ],
+      "separateMajorMinor": true
+    },
+    {
+      "description": ".NET majors get one PR, TargetFramework and images with them. The Postgres EF Core provider (and Npgsql) releases one major per EF Core major; Microsoft.EntityFrameworkCore is listed on its own because .** only matches names with the dot",
+      "matchPackageNames": [
+        "AspNet.Security.OAuth.**",
+        "EFCore.NamingConventions",
+        "Microsoft.Data.Sqlite",
+        "Microsoft.Data.Sqlite.**",
+        "Microsoft.AspNetCore.**",
+        "Microsoft.EntityFrameworkCore",
+        "Microsoft.EntityFrameworkCore.**",
+        "Microsoft.Extensions.**",
+        "Npgsql",
+        "Npgsql.**",
+        "Serilog.AspNetCore",
+        "Serilog.Extensions.Hosting",
+        "Serilog.Extensions.Logging",
+        "Serilog.Settings.Configuration",
+        "dotnet-ef",
+        "dotnet-sdk",
+        "dotnet-runtime",
+        "mcr.microsoft.com/dotnet/**",
+        "Microsoft.SourceLink.**"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": ".NET major",
+      "groupSlug": "dotnet"
+    },
+    {
+      "description": "The .NET images' versions come from the regex manager above; the docker manager only keeps digests current",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "mcr.microsoft.com/dotnet/**"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "enabled": false
+    }
+  ]
+}
