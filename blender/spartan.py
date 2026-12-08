@@ -586,6 +586,10 @@ def bake_to_plain_materials(size):
         if rig.blade_only(obj.material_slots, blades):
             plain_blade(obj)
             continue
+        # The bake rewrites the mesh (a bake UV layer, the plain material): a mesh another kept piece shares would hand that
+        # piece this one's leftovers, and the per-piece cache would keep them, so each baked piece gets its own
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
         rig.bake_layer(obj.data.uv_layers, BAKE_UV)
         part_size = rig.part_texture_size(size, obj in weapon_of, extent([obj]), body_height)
         folder = bake_folder(part_size, obj)
@@ -599,6 +603,7 @@ def bake_to_plain_materials(size):
                 img.pack()
                 images[key] = img
                 os.utime(files[key])
+            os.utime(unwrap)  # with the textures, or the sweep drops it after CacheDays and the piece bakes again
             phase("bake_reused")
         else:
             bake_object(obj, passes, part_size, images)

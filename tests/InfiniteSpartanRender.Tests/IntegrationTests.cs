@@ -85,10 +85,11 @@ public class IntegrationTests
     public void TearDown()
     {
         WriteTimings();
-        // Three tests render Mark VII: the first imports it (minutes), the others open the saved import.
+        // The Mark VII renders (the other cores' tests left out): the first imports it (minutes), every later one opens the
+        // saved import. Whatever their number, at most one is slow.
         double[] imports;
-        lock (_phases) imports = _phases.Where(p => p.Phase == "import" && !p.Test.Contains("Yoroi") && !p.Test.Contains("WithoutABodyType") && !p.Test.Contains("Warm") && !p.Test.Contains("Visor") && !p.Test.Contains("Weapon")).Select(p => p.Seconds).ToArray();
-        if (imports.Length == 3) Assert.That(imports.Count(s => s < 60), Is.GreaterThanOrEqualTo(2), "a core's import is reused: " + string.Join(", ", imports));
+        lock (_phases) imports = _phases.Where(p => p.Phase == "import" && !p.Test.Contains("Yoroi") && !p.Test.Contains("WithoutABodyType") && !p.Test.Contains("Warm") && !p.Test.Contains("Visor") && !p.Test.Contains("Weapon") && !p.Test.Contains("Dot")).Select(p => p.Seconds).ToArray();
+        if (imports.Length >= 2) Assert.That(imports.Count(s => s >= 60), Is.LessThanOrEqualTo(1), "a core's import is reused: " + string.Join(", ", imports));
         if (_work.Length > 0 && Directory.Exists(_work)) Directory.Delete(_work, recursive: true);
     }
 
