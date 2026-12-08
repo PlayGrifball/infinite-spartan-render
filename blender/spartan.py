@@ -447,20 +447,24 @@ def own_clip(name):
     # same skeleton and neutral stance key the same clip: one keyed before is loaded from the cache, and the rig left as
     # keying leaves it (quaternion bones, at rest)
     cache = os.environ.get("ISR_BAKE_CACHE")
-    path = rig.own_clip_file(cache, CLIP_SCRIPTS, name, rig.skeleton_state(armature, armature.data.bones, neutral_pose)) if cache else None
-    if path is not None and path.exists():
-        with bpy.data.libraries.load(str(path), link=False) as (kept, loaded):
+    state = rig.skeleton_state(armature, armature.data.bones, neutral_pose)
+    path = rig.own_clip_file(cache, CLIP_SCRIPTS, name, state, tool_version()) if cache else None
+
+    def load(found):
+        with bpy.data.libraries.load(str(found), link=False) as (kept, loaded):
             loaded.actions = list(kept.actions)
+        action = loaded.actions[0]
         rig.keyed_rig_state(armature.pose.bones, mathutils.Matrix.Identity(4))
-        os.utime(path)
-        return loaded.actions[0]
-    action = floss.make(armature, neutral_pose, name, OWN_CLIPS[name])
-    if path is not None:
+        os.utime(found)
+        return action
+
+    def write(action):
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_name(f"{path.stem}.{os.getpid()}.part.blend")
         bpy.data.libraries.write(str(part), {action})
         os.replace(part, path)
-    return action
+
+    return rig.cached_or_keyed(path, load, lambda: floss.make(armature, neutral_pose, name, OWN_CLIPS[name]), write)
 
 
 def load_clip(path, name):

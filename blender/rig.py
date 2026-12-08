@@ -568,20 +568,37 @@ def own_materials(objects, others):
 
 
 def skeleton_state(armature, bones, base):
-    """What our own clips are keyed from: the armature's place, each bone's parent and rest matrix, and the neutral
-    pose (bone name to matrix_basis), as plain numbers."""
+    """What our own clips are keyed from, as plain values: the armature's name (a clip's slot is named after it) and
+    place; each bone's parent, rest matrix, inherit flags and pose constraints; and the neutral pose (bone name to
+    matrix_basis)."""
     def flat(matrix):
         return [[float(x) for x in row] for row in matrix]
 
-    return {"armature": flat(armature.matrix_world),
-            "bones": [[b.name, b.parent.name if b.parent else None, flat(b.matrix_local)] for b in bones],
+    constraints = {b.name: [c.type for c in b.constraints] for b in armature.pose.bones}
+    return {"armature": [armature.name, flat(armature.matrix_world)],
+            "bones": [[b.name, b.parent.name if b.parent else None, flat(b.matrix_local),
+                       [b.use_inherit_rotation, b.inherit_scale, b.use_local_location, b.use_connect], constraints.get(b.name, [])] for b in bones],
             "base": {name: flat(matrix) for name, matrix in sorted(base.items())}}
 
 
-def own_clip_file(cache, scripts, name, state):
-    """Where an own clip keyed from this skeleton state is kept: a .blend of its action, under the bake cache."""
-    folder = bake_key(Path(cache) / "clips", scripts, "clip", [name, state])
+def own_clip_file(cache, scripts, name, state, version):
+    """Where an own clip keyed from this skeleton state is kept: a .blend of its action, under the bake cache; version
+    is the Blender and data (tool_version), as for bakes."""
+    folder = bake_key(Path(cache) / "clips", scripts, "clip", [name, state, version])
     return folder.with_name(folder.name + ".blend")
+
+
+def cached_or_keyed(path, load, key, write):
+    """An own clip loaded from path, or keyed (and written there) when there is none or it cannot be loaded."""
+    if path is not None and path.exists():
+        try:
+            return load(path)
+        except (OSError, RuntimeError, IndexError, ValueError) as e:
+            print("CLIP CACHE UNREADABLE", path, e, flush=True)
+    action = key()
+    if path is not None:
+        write(action)
+    return action
 
 
 def keyed_rig_state(bones, identity):
