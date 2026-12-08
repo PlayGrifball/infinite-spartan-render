@@ -1278,3 +1278,16 @@ def test_a_kit_holding_body_no_piece_covers_is_kept_and_one_the_pieces_cover_is_
     }
     assert rig.kits_to_keep(["pad"], ["right kit", "left kit"], shape.get) == ["right kit"]
     assert rig.kits_to_keep([], ["right kit"], shape.get) == [], "no piece to compare with"
+
+
+def test_a_regions_kits_are_its_hashed_meshes_not_its_named_pieces_nor_placeholder_boxes():
+    def mesh(name, points, materials=1):
+        return SimpleNamespace(name=name, data=SimpleNamespace(vertices=points), material_slots=[0] * materials, points=points)
+
+    pad = mesh("-2012771059_Series 110.2", [(0.09, -0.30, 0.58), (0.19, -0.11, 0.77)])
+    wrap = [(-0.09, -0.2, 0.6)] * 20 + [(0.12, -0.2, 0.7)] * 10
+    kit = mesh("1035284876_1704860283_-2012771059", wrap)
+    box = mesh("1035284876_1_-2012771059", [(-0.09, -0.2, 0.6)] * 24, materials=0)
+    hashed = lambda n: n.count("_") == 2 and n.split("_")[0].lstrip("-").isdigit()
+
+    assert rig.uncovered_kits([pad, kit, box], hashed, lambda x: x.points) == [kit]

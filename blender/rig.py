@@ -494,6 +494,17 @@ def uncovered_share(points, boxes):
     return sum(1 for p in points if not inside_any(p, boxes)) / len(points) if points else 0
 
 
+def uncovered_kits(objs, hashed, points_of):
+    """A region's kit meshes to keep under the piece shown. Some cores keep part of the body in an armor region's kit mesh
+    (the hashed "<id>_<id>_<region>" one, which is never the piece shown): Chimera's right knee joint is in its knee
+    pad region's kit, and every knee pad is front-only, so the back of the knee was missing. A kit mesh with geometry
+    no named piece of the region covers stays, whole (trimmed to its uncovered faces it left jagged notches beside the
+    pad, 2026-12-08). Ekur's placeholder boxes (24 vertices, no material) are no kit. `hashed` tells a kit's name."""
+    named = [x for x in objs if not hashed(x.name)]
+    kits = [x for x in objs if hashed(x.name) and len(x.data.vertices) > 24 and x.material_slots]
+    return kits_to_keep(named, kits, points_of)
+
+
 def kits_to_keep(pieces, kits, points_of, share=0.05):
     """The kit meshes of a region that hold geometry none of its pieces covers (`share` of their points or more outside
     every piece's box): body that must stay under whatever piece is shown. `points_of` gives an object's points."""

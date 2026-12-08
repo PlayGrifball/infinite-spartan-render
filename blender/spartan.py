@@ -133,15 +133,9 @@ PLACEHOLDER = re.compile(r"\d{3}-\d{3}-[a-z]+-[0-9a-f]{8}")
 
 
 def uncovered_kits(objs):
-    # Some cores keep part of the body in an armor region's kit mesh (the hashed "<id>_<id>_<region>" one, which is
-    # never the piece shown): Chimera's right knee joint is in its knee pad region's kit, and every knee pad is
-    # front-only, so the back of the knee was missing. A kit mesh with geometry no piece of its region covers (5% of it
-    # or more) stays, whole, under the piece shown: compared on 2026-12-08, trimming it to the uncovered faces left
-    # jagged notches beside the pad, the whole kit sits cleanly under it. Ekur's placeholder boxes (24 vertices, no
-    # material) are no kit. Helmets are left out by the caller: another helmet replaces the whole head.
-    named = [x for x in objs if not HASHED.fullmatch(x.name)]
-    kits = [x for x in objs if HASHED.fullmatch(x.name) and len(x.data.vertices) > 24 and x.material_slots]
-    kept = rig.kits_to_keep(named, kits, lambda x: [x.matrix_world @ v.co for v in x.data.vertices])
+    # Body a region's kit mesh holds and no piece covers stays under the piece shown (rig.uncovered_kits: Chimera's right
+    # knee). Helmets are left out by the caller: another helmet replaces the whole head.
+    kept = rig.uncovered_kits(objs, HASHED.fullmatch, lambda x: [x.matrix_world @ v.co for v in x.data.vertices])
     for k in kept:
         print("UNCOVERED", k.name, flush=True)
     return kept
