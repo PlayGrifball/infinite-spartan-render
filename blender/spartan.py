@@ -491,14 +491,16 @@ SCRIPTS = [Path(sys.argv[sys.argv.index("--python") + 1]).resolve(), Path(sys.ar
 
 
 def bake_folder(size, obj):
-    # The baked textures depend on the loadout, not the stance (a pose moves vertices, not UVs): the armor's per armor, a held weapon's per weapon.
+    # The baked textures depend on what is baked, not on the stance (a pose moves vertices, not UVs): an armor piece's per
+    # piece (rig.piece_bake_key: a loadout that changes one piece bakes only that one), a held weapon's per weapon.
     cache = os.environ.get("ISR_BAKE_CACHE")
     if not cache:
         return None
     if obj in weapon_of:
         name, weapon_coat = weapon_of[obj]
         return rig.bake_key(cache, SCRIPTS, "weapon", [tool_version(), rig.weapon_entry(WEAPONS, name), weapon_coat, disable_damage, size])
-    return rig.bake_key(cache, SCRIPTS, "armor", [tool_version(), core, sorted(armor.items()), sorted(parts.items()), coating, visor, disable_damage, size])
+    piece = [obj.name, str(obj.get("region_name")), str(obj.get("permutation_name"))]
+    return rig.piece_bake_key(cache, SCRIPTS, tool_version(), core, piece, coating, visor, disable_damage, size)
 
 
 BAKE_UV = "bake"
@@ -584,6 +586,7 @@ def bake_to_plain_materials(size):
         if rig.blade_only(obj.material_slots, blades):
             plain_blade(obj)
             continue
+        rig.own_mesh(obj)
         rig.bake_layer(obj.data.uv_layers, BAKE_UV)
         part_size = rig.part_texture_size(size, obj in weapon_of, extent([obj]), body_height)
         folder = bake_folder(part_size, obj)
@@ -596,7 +599,7 @@ def bake_to_plain_materials(size):
                 img.colorspace_settings.name = space
                 img.pack()
                 images[key] = img
-                os.utime(files[key])
+            rig.touch_reused(files.values(), unwrap)
             phase("bake_reused")
         else:
             bake_object(obj, passes, part_size, images)

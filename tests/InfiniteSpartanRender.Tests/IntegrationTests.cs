@@ -85,10 +85,11 @@ public class IntegrationTests
     public void TearDown()
     {
         WriteTimings();
-        // Three tests render Mark VII: the first imports it (minutes), the others open the saved import.
+        // The Mark VII renders (the other cores' tests left out): the first imports it (minutes), every later one opens the
+        // saved import. Whatever their number, at most one is slow.
         double[] imports;
-        lock (_phases) imports = _phases.Where(p => p.Phase == "import" && !p.Test.Contains("Yoroi") && !p.Test.Contains("WithoutABodyType") && !p.Test.Contains("Warm") && !p.Test.Contains("Visor") && !p.Test.Contains("Weapon")).Select(p => p.Seconds).ToArray();
-        if (imports.Length == 3) Assert.That(imports.Count(s => s < 60), Is.GreaterThanOrEqualTo(2), "a core's import is reused: " + string.Join(", ", imports));
+        lock (_phases) imports = _phases.Where(p => p.Phase == "import" && !p.Test.Contains("Yoroi") && !p.Test.Contains("WithoutABodyType") && !p.Test.Contains("Warm") && !p.Test.Contains("Visor") && !p.Test.Contains("Weapon") && !p.Test.Contains("Dot")).Select(p => p.Seconds).ToArray();
+        if (imports.Length >= 2) Assert.That(imports.Count(s => s >= 60), Is.LessThanOrEqualTo(1), "a core's import is reused: " + string.Join(", ", imports));
         if (_work.Length > 0 && Directory.Exists(_work)) Directory.Delete(_work, recursive: true);
     }
 
@@ -301,6 +302,34 @@ public class IntegrationTests
         Assert.That(reused, Is.GreaterThan(0), "and loads the first one's textures");
         Assert.That(System.Text.Encoding.ASCII.GetString(await File.ReadAllBytesAsync(neutral), 0, 4), Is.EqualTo("glTF"));
         Assert.That(new FileInfo(neutral).Length, Is.GreaterThan(100_000));
+    }
+
+    [Test]
+    public async Task AnotherHelmet_BakesOnlyItsOwnPieces_AndReusesTheRest()
+    {
+        var first = Path.Combine(_work, "piece-default.glb");
+        var second = Path.Combine(_work, "piece-achilles.glb");
+        await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb" }, first, CancellationToken.None);
+        int mark;
+        lock (_phases) mark = _phases.Count;
+
+        await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb", Armor = new() { ["helmet"] = "Achilles" } }, second, CancellationToken.None);
+
+        int baked, reused;
+        lock (_phases)
+        {
+            var phases = _phases.Skip(mark).ToArray();
+            baked = phases.Count(p => p.Phase == "bake");
+            reused = phases.Count(p => p.Phase == "bake_reused");
+        }
+        Keep(second);
+        using (Assert.EnterMultipleScope())
+        {
+            // A bake is one sample per pass (5) of one piece; a reused piece is one sample
+            Assert.That(reused, Is.GreaterThan(5), "the pieces the helmet does not touch come from the first GLB's bakes");
+            Assert.That(baked, Is.GreaterThan(0).And.LessThanOrEqualTo(5 * 3), "only the new helmet's few pieces are baked");
+            Assert.That(System.Text.Encoding.ASCII.GetString(await File.ReadAllBytesAsync(second), 0, 4), Is.EqualTo("glTF"));
+        }
     }
 
     [Test]
