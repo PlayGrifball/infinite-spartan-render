@@ -8,6 +8,12 @@ public interface IBlenderRunner
 {
     // Writes the render (or model) for the loadout to outputPath, or throws with Blender's last output.
     Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken);
+
+    // A picture, and the same pose in the other framing (body or head) to otherFramingPath when it can be drawn: one
+    // run spares the other picture's job Blender's start, the import and the materials. A runner that cannot draws only
+    // the picture asked for.
+    Task RunAsync(Loadout loadout, string outputPath, string? otherFramingPath, CancellationToken cancellationToken)
+        => RunAsync(loadout, outputPath, cancellationToken);
 }
 
 public sealed class RenderOptions
@@ -40,10 +46,15 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
 {
     // Blender's Python ignores PYTHON* variables unless told otherwise; with them, PYTHONPYCACHEPREFIX can move the
     // bytecode off a read-only root instead of each import trying to mkdir __pycache__ beside the add-on.
-    public static string[] Arguments(string scriptPath, string loadoutPath, string outputPath) =>
-        ["-b", "--factory-startup", "--python-use-system-env", "--python", scriptPath, "--", loadoutPath, outputPath];
+    public static string[] Arguments(string scriptPath, string loadoutPath, string outputPath, string? otherFramingPath = null) =>
+        otherFramingPath is null
+            ? ["-b", "--factory-startup", "--python-use-system-env", "--python", scriptPath, "--", loadoutPath, outputPath]
+            : ["-b", "--factory-startup", "--python-use-system-env", "--python", scriptPath, "--", loadoutPath, outputPath, otherFramingPath];
 
-    public async Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken)
+    public Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken)
+        => RunAsync(loadout, outputPath, null, cancellationToken);
+
+    public async Task RunAsync(Loadout loadout, string outputPath, string? otherFramingPath, CancellationToken cancellationToken)
     {
         var o = options.Value;
         var work = Path.Combine(o.WorkDirectory, Guid.NewGuid().ToString("N"));
@@ -58,7 +69,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
-            foreach (var arg in Arguments(o.ScriptPath, loadoutPath, outputPath))
+            foreach (var arg in Arguments(o.ScriptPath, loadoutPath, outputPath, otherFramingPath))
                 start.ArgumentList.Add(arg);
             start.Environment["HOME"] = work;
             start.Environment["ISR_DATA"] = o.DataDirectory;
@@ -72,6 +83,8 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Blender did not start");
             var tail = new Queue<string>();
             var span = Activity.Current;
+            // The picture asked for is written once its render phase ends (the other framing's are other_*)
+            var drawn = false;
             void Keep(string? line)
             {
                 if (line is null) return;
@@ -79,6 +92,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
                 {
                     RenderTelemetry.PhaseDuration.Record(seconds, new KeyValuePair<string, object?>("phase", phase), new KeyValuePair<string, object?>("output", loadout.Output));
                     span?.AddEvent(new ActivityEvent($"phase {phase}", tags: new ActivityTagsCollection { ["seconds"] = seconds }));
+                    if (phase == "render") lock (tail) drawn = true;
                     return;
                 }
                 lock (tail) { tail.Enqueue(line); if (tail.Count > 30) tail.Dequeue(); }
@@ -89,7 +103,8 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             process.BeginErrorReadLine();
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
+            var limit = TimeoutFor(o.TimeoutSeconds, otherFramingPath);
+            timeout.CancelAfter(TimeSpan.FromSeconds(limit));
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
@@ -98,15 +113,13 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             {
                 process.Kill(entireProcessTree: true);
                 if (cancellationToken.IsCancellationRequested) throw;
-                throw new TimeoutException($"Blender did not finish in {o.TimeoutSeconds} seconds");
+                throw new TimeoutException($"Blender did not finish in {limit} seconds");
             }
 
-            if (process.ExitCode != 0 || !File.Exists(outputPath))
-            {
-                string text;
-                lock (tail) text = string.Join('\n', tail);
-                throw new InvalidOperationException($"Blender exited with {process.ExitCode}: {text}");
-            }
+            bool pictureDone;
+            string text;
+            lock (tail) (pictureDone, text) = (drawn, string.Join('\n', tail));
+            CheckExit(process.ExitCode, outputPath, otherFramingPath, pictureDone, text);
         }
         finally
         {
@@ -114,5 +127,21 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    // A run that draws the other framing too draws two pictures
+    private static int TimeoutFor(int seconds, string? otherFramingPath) => otherFramingPath is null ? seconds : 2 * seconds;
+
+    // Throws unless the picture asked for was written. Blender dying on the other framing, after the picture asked for
+    // was drawn, leaves that picture standing: the other framing's half-written file goes, and its own job draws it.
+    private static void CheckExit(int exitCode, string outputPath, string? otherFramingPath, bool pictureDone, string tail)
+    {
+        if (exitCode != 0 && otherFramingPath is not null && pictureDone && File.Exists(outputPath))
+        {
+            File.Delete(otherFramingPath);
+            return;
+        }
+        if (exitCode != 0 || !File.Exists(outputPath))
+            throw new InvalidOperationException($"Blender exited with {exitCode}: {tail}");
     }
 }

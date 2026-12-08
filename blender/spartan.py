@@ -43,6 +43,8 @@ def phase(name):
 
 
 loadout_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
+# A picture may also draw the same pose in the other framing (body or head) into this file, sparing its own job the setup
+other_out = (sys.argv[sys.argv.index("--") + 1:][2:3] or [None])[0]
 loadout = json.loads(Path(loadout_path).read_text())
 core = loadout["Core"]
 armor = loadout.get("Armor") or {}
@@ -698,18 +700,12 @@ depsgraph = bpy.context.evaluated_depsgraph_get()
 head = [x for x in keep if any(col.name.endswith("_helmet") for col in x.users_collection)]
 if framing == "head" and not head:
     sys.exit("Headshot requested but this core has no helmet region")
-pts = [x.matrix_world @ mathutils.Vector(c) for x in (head if framing == "head" else keep) for c in x.evaluated_get(depsgraph).bound_box]
-lo = mathutils.Vector([min(p[i] for p in pts) for i in range(3)])
-hi = mathutils.Vector([max(p[i] for p in pts) for i in range(3)])
-c = (lo + hi) / 2
-height = hi.z - lo.z
 # Blender's startup scene brings a camera and a lamp: the picture's camera and lights are ours, set up below
 rig.remove_startup_camera_and_lights(bpy.data.objects, bpy.data.batch_remove)
 cd = bpy.data.cameras.new("cam")
 cd.lens = 85
 cam = bpy.data.objects.new("cam", cd)
 sc.collection.objects.link(cam)
-cam.location = (c.x + (max(hi - lo) * 3.4 if framing == "head" else height * 2.6), c.y, c.z)
 cam.rotation_euler = (1.5708, 0, 1.5708)
 sc.camera = cam
 for rot, energy in (((0.8, 0, 2.2), 4), ((1.0, 0, 0.6), 2)):
@@ -730,7 +726,6 @@ sc.cycles.samples = 128 if full else 48
 sc.cycles.use_denoising = True
 scale = 3 if full else 1
 sc.render.resolution_x = 700 * scale
-sc.render.resolution_y = (700 if framing == "head" else 1000) * scale
 sc.render.film_transparent = True
 # Khronos PBR Neutral keeps saturated colours (the energy sword's blue, armour paint) where the default AgX washes
 # bright ones toward white
@@ -739,7 +734,27 @@ sc.view_settings.look = "None"
 sc.render.image_settings.file_format = "PNG"
 sc.render.image_settings.color_mode = "RGBA"
 sc.render.use_file_extension = False
-sc.render.filepath = out
-phase("scene")
-bpy.ops.render.render(write_still=True)
-phase("render")
+
+
+def picture(which, path, phases=""):
+    # The camera back from the whole Spartan or from its helmet, the picture as tall as that framing's, drawn to path.
+    # The other framing's phases are other_*: the service counts the picture asked for as drawn once its render ends.
+    pts = [x.matrix_world @ mathutils.Vector(c) for x in (head if which == "head" else keep) for c in x.evaluated_get(depsgraph).bound_box]
+    lo = mathutils.Vector([min(p[i] for p in pts) for i in range(3)])
+    hi = mathutils.Vector([max(p[i] for p in pts) for i in range(3)])
+    c = (lo + hi) / 2
+    cam.location = (c.x + (max(hi - lo) * 3.4 if which == "head" else (hi.z - lo.z) * 2.6), c.y, c.z)
+    sc.render.resolution_y = (700 if which == "head" else 1000) * scale
+    sc.render.filepath = path
+    phase(phases + "scene")
+    bpy.ops.render.render(write_still=True)
+    phase(phases + "render")
+
+
+picture(framing, out)
+other = rig.other_framing(framing)
+if other_out and (other == "body" or head):
+    try:
+        picture(other, other_out, "other_")
+    except Exception as e:  # noqa: BLE001 - the picture asked for is done: the other framing's own job draws it
+        print("OTHER FRAMING FAILED", other, e, flush=True)
