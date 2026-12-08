@@ -125,16 +125,17 @@
       "enabled": false
     },
     {
-      "description": "Serilog majors get their own PR, like other majors, and one together: its packages require each other",
+      "description": "Serilog and the packages whose majors only follow .NET's numbering go in the big PR, majors included, so a real Serilog major arrives with the packages that need it",
       "matchPackageNames": [
         "Serilog",
-        "Serilog.**"
+        "Serilog.AspNetCore",
+        "Serilog.Extensions.Hosting",
+        "Serilog.Extensions.Logging",
+        "Serilog.Settings.Configuration"
       ],
-      "matchUpdateTypes": [
-        "major"
-      ],
-      "groupName": "Serilog major",
-      "groupSlug": "serilog"
+      "groupName": "all dependencies",
+      "groupSlug": "all-dependencies",
+      "separateMajorMinor": false
     }
   ]
 }
