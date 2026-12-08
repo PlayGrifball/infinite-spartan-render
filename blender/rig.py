@@ -270,6 +270,11 @@ def texture_size(full):
     return 2048 if full else 512
 
 
+def other_framing(framing):
+    """The picture of the same pose a body picture also draws, and the reverse: one Blender run draws both."""
+    return "body" if framing == "head" else "head"
+
+
 STARTUP_OBJECTS = (("Camera", "CAMERA"), ("Light", "LIGHT"))
 
 

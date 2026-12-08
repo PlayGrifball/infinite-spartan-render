@@ -1189,6 +1189,15 @@ public class BlenderRunnerTests
     }
 
     [Test]
+    public void Blender_is_given_the_other_framings_file_after_the_output_when_it_draws_both()
+    {
+        var args = BlenderRunner.Arguments("/app/blender/spartan.py", "/w/loadout.json", "/w/out.png", "/w/head.png");
+
+        Assert.That(string.Join(' ', args),
+            Is.EqualTo("-b --factory-startup --python-use-system-env --python /app/blender/spartan.py -- /w/loadout.json /w/out.png /w/head.png"));
+    }
+
+    [Test]
     public async Task BlenderIsToldWhereToKeepImportedCoresAndBakedTextures_UnderTheCache()
     {
         var output = Path.Combine(_dir, "out.png");

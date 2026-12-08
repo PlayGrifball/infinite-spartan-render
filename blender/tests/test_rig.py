@@ -1406,3 +1406,8 @@ def test_the_fill_lamp_is_blenders_startup_lamp_spelled_out():
     cycles = obj.data.cycles
     assert (cycles.max_bounces, cycles.use_multiple_importance_sampling, cycles.is_caustics_light) == (1024, True, False)
     assert (obj.visible_diffuse, obj.visible_glossy, obj.visible_shadow, obj.visible_transmission, obj.visible_volume_scatter) == (True,) * 5
+
+
+def test_a_body_picture_also_draws_the_head_and_a_head_picture_the_body():
+    assert rig.other_framing("body") == "head"
+    assert rig.other_framing("head") == "body"

@@ -254,11 +254,29 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
 
     private static KeyValuePair<string, object?> Caller(string? caller) => new("caller", caller ?? "none");
 
+    // The same picture in the other framing (body or head), when its job is waiting in the queue: one Blender run draws
+    // both, sparing that job Blender's start, the import and the materials. Null for a model, or when nothing waits.
+    private string? WaitingOtherFraming(Loadout loadout)
+    {
+        if (loadout.Output != "png") return null;
+        var other = IdOf(loadout with { Framing = loadout.Framing == "head" ? "body" : "head" });
+        return _jobs.TryGetValue(other, out var status) && status.State == JobState.Queued && !File.Exists(PathFor(other, "png")) ? other : null;
+    }
+
     private async Task RunJob(QueuedJob job, CancellationToken cancellationToken)
     {
         var (id, loadout, parent, caller) = job;
-        _jobs[id] = new JobStatus(id, JobState.Running, null, DateTimeOffset.UtcNow);
         var final = PathFor(id, loadout.Output);
+        if (File.Exists(final))
+        {
+            // Drawn meanwhile with the picture of its other framing
+            RenderTelemetry.Jobs.Add(1, new KeyValuePair<string, object?>("outcome", "drawn_with_other"), Caller(caller));
+            _jobs[id] = new JobStatus(id, JobState.Done, null, DateTimeOffset.UtcNow);
+            return;
+        }
+        _jobs[id] = new JobStatus(id, JobState.Running, null, DateTimeOffset.UtcNow);
+        var other = WaitingOtherFraming(loadout);
+        var otherPartial = other is null ? null : PathFor(other + ".partial", "png");
         // Ends in the real extension: Blender and its exporters append one when it is missing.
         var partial = PathFor(id + ".partial", loadout.Output);
         using var activity = RenderTelemetry.Source.StartActivity("render", ActivityKind.Internal, parent);
@@ -276,14 +294,21 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         }
         try
         {
-            await runner.RunAsync(loadout, partial, cancellationToken);
+            await runner.RunAsync(loadout, partial, otherPartial, cancellationToken);
             File.Move(partial, final, overwrite: true);
+            // Its job, still in the queue, finds the file and is done; when Blender could not draw it, that job draws it
+            if (other is not null && File.Exists(otherPartial))
+            {
+                File.Move(otherPartial, PathFor(other, "png"), overwrite: true);
+                activity?.SetTag("render.other", other);
+            }
             Record("done");
             _jobs[id] = new JobStatus(id, JobState.Done, null, DateTimeOffset.UtcNow);
         }
         catch (OperationCanceledException)
         {
             File.Delete(partial);
+            if (otherPartial is not null) File.Delete(otherPartial);
             _jobs.TryRemove(id, out _);
             Record("cancelled");
         }
@@ -293,6 +318,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             activity?.SetStatus(ActivityStatusCode.Error);
             Record("failed");
             File.Delete(partial);
+            if (otherPartial is not null) File.Delete(otherPartial);
             _jobs[id] = new JobStatus(id, JobState.Failed, FailureMessage, DateTimeOffset.UtcNow);
         }
     }

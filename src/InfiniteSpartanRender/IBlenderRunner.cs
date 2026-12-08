@@ -8,6 +8,12 @@ public interface IBlenderRunner
 {
     // Writes the render (or model) for the loadout to outputPath, or throws with Blender's last output.
     Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken);
+
+    // A picture, and the same pose in the other framing (body or head) to otherFramingPath when it can be drawn: one
+    // run spares the other picture's job Blender's start, the import and the materials. A runner that cannot draws only
+    // the picture asked for.
+    Task RunAsync(Loadout loadout, string outputPath, string? otherFramingPath, CancellationToken cancellationToken)
+        => RunAsync(loadout, outputPath, cancellationToken);
 }
 
 public sealed class RenderOptions
@@ -40,10 +46,15 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
 {
     // Blender's Python ignores PYTHON* variables unless told otherwise; with them, PYTHONPYCACHEPREFIX can move the
     // bytecode off a read-only root instead of each import trying to mkdir __pycache__ beside the add-on.
-    public static string[] Arguments(string scriptPath, string loadoutPath, string outputPath) =>
-        ["-b", "--factory-startup", "--python-use-system-env", "--python", scriptPath, "--", loadoutPath, outputPath];
+    public static string[] Arguments(string scriptPath, string loadoutPath, string outputPath, string? otherFramingPath = null) =>
+        otherFramingPath is null
+            ? ["-b", "--factory-startup", "--python-use-system-env", "--python", scriptPath, "--", loadoutPath, outputPath]
+            : ["-b", "--factory-startup", "--python-use-system-env", "--python", scriptPath, "--", loadoutPath, outputPath, otherFramingPath];
 
-    public async Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken)
+    public Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken)
+        => RunAsync(loadout, outputPath, null, cancellationToken);
+
+    public async Task RunAsync(Loadout loadout, string outputPath, string? otherFramingPath, CancellationToken cancellationToken)
     {
         var o = options.Value;
         var work = Path.Combine(o.WorkDirectory, Guid.NewGuid().ToString("N"));
@@ -58,7 +69,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
-            foreach (var arg in Arguments(o.ScriptPath, loadoutPath, outputPath))
+            foreach (var arg in Arguments(o.ScriptPath, loadoutPath, outputPath, otherFramingPath))
                 start.ArgumentList.Add(arg);
             start.Environment["HOME"] = work;
             start.Environment["ISR_DATA"] = o.DataDirectory;
