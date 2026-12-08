@@ -1264,6 +1264,17 @@ def test_the_uncovered_share_is_what_lies_outside_every_box():
     # Chimera's right knee: the kit mesh wraps the joint (x -0.09..0.13), every knee pad is front-only (x 0.09..0.19)
     pads = [rig.box([(0.09, -0.30, 0.58), (0.19, -0.11, 0.77)])]
     kit = [(-0.09, -0.2, 0.6), (-0.05, -0.2, 0.7), (0.0, -0.2, 0.7), (0.12, -0.2, 0.7)]
-    assert rig.uncovered_share(kit, pads) == 0.75
-    assert rig.uncovered_share([(0.12, -0.2, 0.7)], pads) == 0
-    assert rig.uncovered_share([], pads) == 0
+    assert rig.uncovered_share(kit, pads) == pytest.approx(0.75)
+    assert rig.uncovered_share([(0.12, -0.2, 0.7)], pads) == pytest.approx(0)
+    assert rig.uncovered_share([], pads) == pytest.approx(0)
+
+
+def test_a_kit_holding_body_no_piece_covers_is_kept_and_one_the_pieces_cover_is_not():
+    # Chimera: the right knee kit wraps the joint, the left one is a front-only plate; both knee pads are front-only
+    shape = {
+        "pad": [(0.09, -0.30, 0.58), (0.19, -0.11, 0.77)],
+        "right kit": [(-0.09, -0.30, 0.56), (0.13, -0.11, 0.78), (-0.05, -0.2, 0.7)],
+        "left kit": [(0.10, -0.25, 0.60), (0.16, -0.15, 0.70)],
+    }
+    assert rig.kits_to_keep(["pad"], ["right kit", "left kit"], shape.get) == ["right kit"]
+    assert rig.kits_to_keep([], ["right kit"], shape.get) == [], "no piece to compare with"

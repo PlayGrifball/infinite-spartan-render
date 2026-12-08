@@ -494,6 +494,13 @@ def uncovered_share(points, boxes):
     return sum(1 for p in points if not inside_any(p, boxes)) / len(points) if points else 0
 
 
+def kits_to_keep(pieces, kits, points_of, share=0.05):
+    """The kit meshes of a region that hold geometry none of its pieces covers (`share` of their points or more outside
+    every piece's box): body that must stay under whatever piece is shown. `points_of` gives an object's points."""
+    boxes = [box(p) for p in map(points_of, pieces) if p]
+    return [k for k in kits if boxes and uncovered_share(points_of(k), boxes) >= share]
+
+
 def own_mesh(obj):
     """Give `obj` a mesh of its own when another object shares it: the bake rewrites the mesh (a bake UV layer, the plain
     material), so a shared one would hand the other piece this one's leftovers, and the per-piece cache would keep them."""

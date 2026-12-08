@@ -141,10 +141,7 @@ def uncovered_kits(objs):
     # material) are no kit. Helmets are left out by the caller: another helmet replaces the whole head.
     named = [x for x in objs if not HASHED.fullmatch(x.name)]
     kits = [x for x in objs if HASHED.fullmatch(x.name) and len(x.data.vertices) > 24 and x.material_slots]
-    if not named or not kits:
-        return []
-    boxes = [rig.box([x.matrix_world @ v.co for v in x.data.vertices]) for x in named if x.data.vertices]
-    kept = [k for k in kits if rig.uncovered_share([k.matrix_world @ v.co for v in k.data.vertices], boxes) >= 0.05]
+    kept = rig.kits_to_keep(named, kits, lambda x: [x.matrix_world @ v.co for v in x.data.vertices])
     for k in kept:
         print("UNCOVERED", k.name, flush=True)
     return kept
