@@ -83,6 +83,8 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Blender did not start");
             var tail = new Queue<string>();
             var span = Activity.Current;
+            // The picture asked for is written once its render phase ends (the other framing's are other_*)
+            var drawn = false;
             void Keep(string? line)
             {
                 if (line is null) return;
@@ -90,6 +92,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
                 {
                     RenderTelemetry.PhaseDuration.Record(seconds, new KeyValuePair<string, object?>("phase", phase), new KeyValuePair<string, object?>("output", loadout.Output));
                     span?.AddEvent(new ActivityEvent($"phase {phase}", tags: new ActivityTagsCollection { ["seconds"] = seconds }));
+                    if (phase == "render") lock (tail) drawn = true;
                     return;
                 }
                 lock (tail) { tail.Enqueue(line); if (tail.Count > 30) tail.Dequeue(); }
@@ -100,7 +103,9 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             process.BeginErrorReadLine();
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
+            // A run that draws the other framing too draws two pictures
+            var limit = otherFramingPath is null ? o.TimeoutSeconds : 2 * o.TimeoutSeconds;
+            timeout.CancelAfter(TimeSpan.FromSeconds(limit));
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
@@ -109,7 +114,17 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             {
                 process.Kill(entireProcessTree: true);
                 if (cancellationToken.IsCancellationRequested) throw;
-                throw new TimeoutException($"Blender did not finish in {o.TimeoutSeconds} seconds");
+                throw new TimeoutException($"Blender did not finish in {limit} seconds");
+            }
+
+            bool pictureDone;
+            lock (tail) pictureDone = drawn;
+            if (process.ExitCode != 0 && otherFramingPath is not null && pictureDone && File.Exists(outputPath))
+            {
+                // Blender died on the other framing, after the picture asked for: that picture stands, and the other
+                // framing's own job draws it
+                File.Delete(otherFramingPath);
+                return;
             }
 
             if (process.ExitCode != 0 || !File.Exists(outputPath))

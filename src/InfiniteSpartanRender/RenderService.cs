@@ -255,12 +255,21 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
     private static KeyValuePair<string, object?> Caller(string? caller) => new("caller", caller ?? "none");
 
     // The same picture in the other framing (body or head), when its job is waiting in the queue: one Blender run draws
-    // both, sparing that job Blender's start, the import and the materials. Null for a model, or when nothing waits.
-    private string? WaitingOtherFraming(Loadout loadout)
+    // both, sparing that job Blender's start, the import and the materials. The job is marked running while it is drawn.
+    // Null for a model, when nothing waits, or with several slots (the job could be taken into another meanwhile).
+    private string? ClaimOtherFraming(Loadout loadout)
     {
-        if (loadout.Output != "png") return null;
+        if (loadout.Output != "png" || options.Value.MaxConcurrentJobs > 1) return null;
         var other = IdOf(loadout with { Framing = loadout.Framing == "head" ? "body" : "head" });
-        return _jobs.TryGetValue(other, out var status) && status.State == JobState.Queued && !File.Exists(PathFor(other, "png")) ? other : null;
+        return _jobs.TryGetValue(other, out var status) && status.State == JobState.Queued && !File.Exists(PathFor(other, "png"))
+            && _jobs.TryUpdate(other, status with { State = JobState.Running, At = DateTimeOffset.UtcNow }, status) ? other : null;
+    }
+
+    // A claimed job not drawn after all waits in the queue again, for its own run
+    private void Unclaim(string? other)
+    {
+        if (other is not null && !File.Exists(PathFor(other, "png")) && _jobs.TryGetValue(other, out var status) && status.State == JobState.Running)
+            _jobs.TryUpdate(other, status with { State = JobState.Queued, At = DateTimeOffset.UtcNow }, status);
     }
 
     private async Task RunJob(QueuedJob job, CancellationToken cancellationToken)
@@ -275,7 +284,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             return;
         }
         _jobs[id] = new JobStatus(id, JobState.Running, null, DateTimeOffset.UtcNow);
-        var other = WaitingOtherFraming(loadout);
+        var other = ClaimOtherFraming(loadout);
         var otherPartial = other is null ? null : PathFor(other + ".partial", "png");
         // Ends in the real extension: Blender and its exporters append one when it is missing.
         var partial = PathFor(id + ".partial", loadout.Output);
@@ -299,9 +308,17 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             // Its job, still in the queue, finds the file and is done; when Blender could not draw it, that job draws it
             if (other is not null && File.Exists(otherPartial))
             {
-                File.Move(otherPartial, PathFor(other, "png"), overwrite: true);
-                activity?.SetTag("render.other", other);
+                try
+                {
+                    File.Move(otherPartial, PathFor(other, "png"), overwrite: true);
+                    activity?.SetTag("render.other", other);
+                }
+                catch (IOException e)
+                {
+                    logger.LogWarning(e, "Keeping the other framing {Other} drawn with {Id} failed: its own job draws it", other, id);
+                }
             }
+            Unclaim(other);
             Record("done");
             _jobs[id] = new JobStatus(id, JobState.Done, null, DateTimeOffset.UtcNow);
         }
@@ -309,6 +326,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         {
             File.Delete(partial);
             if (otherPartial is not null) File.Delete(otherPartial);
+            Unclaim(other);
             _jobs.TryRemove(id, out _);
             Record("cancelled");
         }
@@ -319,6 +337,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             Record("failed");
             File.Delete(partial);
             if (otherPartial is not null) File.Delete(otherPartial);
+            Unclaim(other);
             _jobs[id] = new JobStatus(id, JobState.Failed, FailureMessage, DateTimeOffset.UtcNow);
         }
     }

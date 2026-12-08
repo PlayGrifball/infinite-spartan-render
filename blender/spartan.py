@@ -736,8 +736,9 @@ sc.render.image_settings.color_mode = "RGBA"
 sc.render.use_file_extension = False
 
 
-def picture(which, path):
-    # The camera back from the whole Spartan or from its helmet, the picture as tall as that framing's, drawn to path
+def picture(which, path, phases=""):
+    # The camera back from the whole Spartan or from its helmet, the picture as tall as that framing's, drawn to path.
+    # The other framing's phases are other_*: the service counts the picture asked for as drawn once its render ends.
     pts = [x.matrix_world @ mathutils.Vector(c) for x in (head if which == "head" else keep) for c in x.evaluated_get(depsgraph).bound_box]
     lo = mathutils.Vector([min(p[i] for p in pts) for i in range(3)])
     hi = mathutils.Vector([max(p[i] for p in pts) for i in range(3)])
@@ -745,15 +746,15 @@ def picture(which, path):
     cam.location = (c.x + (max(hi - lo) * 3.4 if which == "head" else (hi.z - lo.z) * 2.6), c.y, c.z)
     sc.render.resolution_y = (700 if which == "head" else 1000) * scale
     sc.render.filepath = path
-    phase("scene")
+    phase(phases + "scene")
     bpy.ops.render.render(write_still=True)
-    phase("render")
+    phase(phases + "render")
 
 
 picture(framing, out)
 other = rig.other_framing(framing)
 if other_out and (other == "body" or head):
     try:
-        picture(other, other_out)
+        picture(other, other_out, "other_")
     except Exception as e:  # noqa: BLE001 - the picture asked for is done: the other framing's own job draws it
         print("OTHER FRAMING FAILED", other, e, flush=True)
