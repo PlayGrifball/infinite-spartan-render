@@ -132,10 +132,13 @@ def region_key(col):
 PLACEHOLDER = re.compile(r"\d{3}-\d{3}-[a-z]+-[0-9a-f]{8}")
 
 
-def uncovered_kits(objs):
+def uncovered_kits(col):
     # Body a region's kit mesh holds and no piece covers stays under the piece shown (rig.uncovered_kits: Chimera's right
-    # knee). Helmets are left out by the caller: another helmet replaces the whole head.
-    kept = rig.uncovered_kits(objs, HASHED.fullmatch, lambda x: [x.matrix_world @ v.co for v in x.data.vertices])
+    # knee), whatever chose that piece: an armor name, a part's ids, or the default.
+    meshes = [x for x in col.objects if x.type == "MESH"]
+    kept = rig.uncovered_kits(meshes, HASHED.fullmatch, PLACEHOLDER.search, lambda x: prop_id(x, "region_name"),
+                              lambda x: [x.matrix_world @ mathutils.Vector(c) for c in x.bound_box],
+                              lambda x: [x.matrix_world @ v.co for v in x.data.vertices])
     for k in kept:
         print("UNCOVERED", k.name, flush=True)
     return kept
@@ -267,8 +270,12 @@ for col in bpy.data.collections:
         sys.exit(f"No permutation '{wanted}' in region '{region_key(col)}'")
     chosen = chosen or default_permutation(objs, core)
     keep.append(chosen)
-    if region_key(col) != "helmet":
-        keep += [k for k in uncovered_kits(objs) if k not in keep]
+
+# Every region but the helmet (another helmet replaces the whole head), its full mesh list: a part chosen by ids or a
+# region a body piece took still needs the body its kit holds
+for col in bpy.data.collections:
+    if col.name.startswith("[REGION]") and region_key(col) != "helmet":
+        keep += [k for k in uncovered_kits(col) if k not in keep]
 
 missing_parts = {r: p for r, p in parts.items() if r not in matched_parts}  # a body region took the part's place, or it has no mesh
 if missing_parts:

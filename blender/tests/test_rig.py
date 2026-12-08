@@ -1269,6 +1269,7 @@ def test_the_uncovered_share_is_what_lies_outside_every_box():
     assert rig.uncovered_share([], pads) == pytest.approx(0)
 
 
+
 def test_a_kit_holding_body_no_piece_covers_is_kept_and_one_the_pieces_cover_is_not():
     # Chimera: the right knee kit wraps the joint, the left one is a front-only plate; both knee pads are front-only
     shape = {
@@ -1276,18 +1277,49 @@ def test_a_kit_holding_body_no_piece_covers_is_kept_and_one_the_pieces_cover_is_
         "right kit": [(-0.09, -0.30, 0.56), (0.13, -0.11, 0.78), (-0.05, -0.2, 0.7)],
         "left kit": [(0.10, -0.25, 0.60), (0.16, -0.15, 0.70)],
     }
-    assert rig.kits_to_keep(["pad"], ["right kit", "left kit"], shape.get) == ["right kit"]
-    assert rig.kits_to_keep([], ["right kit"], shape.get) == [], "no piece to compare with"
+    assert rig.kits_to_keep(["pad"], ["right kit", "left kit"], shape.get, shape.get) == ["right kit"]
+    assert rig.kits_to_keep([], ["right kit"], shape.get, shape.get) == [], "no piece to compare with"
+
+
+def _mesh(name, region, points, material=True):
+    return SimpleNamespace(name=name, region=region, points=points, data=SimpleNamespace(vertices=points),
+                           material_slots=[SimpleNamespace(material="m" if material else None)])
+
+
+_HASHED = lambda n: n.count("_") == 2 and n.split("_")[0].lstrip("-").isdigit()
+_PLACEHOLDER = lambda n: "fwl" in n
+_WRAP = [(-0.09, -0.2, 0.6)] * 20 + [(0.12, -0.2, 0.7)] * 10
+_PAD = [(0.09, -0.30, 0.58), (0.19, -0.11, 0.77)]
+
+
+def _kits(objs):
+    return rig.uncovered_kits(objs, _HASHED, _PLACEHOLDER, lambda x: x.region, lambda x: x.points, lambda x: x.points)
 
 
 def test_a_regions_kits_are_its_hashed_meshes_not_its_named_pieces_nor_placeholder_boxes():
-    def mesh(name, points, materials=1):
-        return SimpleNamespace(name=name, data=SimpleNamespace(vertices=points), material_slots=[0] * materials, points=points)
+    pad = _mesh("-2012771059_Series 110.2", 1, _PAD)
+    kit = _mesh("1035284876_1704860283_-2012771059", 1, _WRAP)
+    box = _mesh("1035284876_1_-2012771059", 1, [(-0.09, -0.2, 0.6)] * 24, material=False)
+    assert _kits([pad, kit, box]) == [kit]
 
-    pad = mesh("-2012771059_Series 110.2", [(0.09, -0.30, 0.58), (0.19, -0.11, 0.77)])
-    wrap = [(-0.09, -0.2, 0.6)] * 20 + [(0.12, -0.2, 0.7)] * 10
-    kit = mesh("1035284876_1704860283_-2012771059", wrap)
-    box = mesh("1035284876_1_-2012771059", [(-0.09, -0.2, 0.6)] * 24, materials=0)
-    hashed = lambda n: n.count("_") == 2 and n.split("_")[0].lstrip("-").isdigit()
 
-    assert rig.uncovered_kits([pad, kit, box], hashed, lambda x: x.points) == [kit]
+def test_a_kit_is_judged_only_against_its_own_regions_pieces():
+    # Another region in the same collection, with a piece around the joint, does not hide this region's uncovered kit
+    pad = _mesh("1_Series 110.2", 1, _PAD)
+    kit = _mesh("10_20_1", 1, _WRAP)
+    elsewhere = _mesh("2_Wide", 2, [(-0.2, -0.4, 0.5), (0.2, 0.0, 0.8)])
+    assert _kits([pad, kit, elsewhere]) == [kit]
+
+
+def test_a_named_placeholder_covers_nothing_and_a_slot_without_material_makes_no_kit():
+    pad = _mesh("1_Series 110.2", 1, _PAD)
+    stand_in = _mesh("1_008-001-fwl-ae9a6cbf", 1, [(-0.2, -0.4, 0.5), (0.2, 0.0, 0.8)])
+    kit = _mesh("10_20_1", 1, _WRAP)
+    bare = _mesh("10_21_1", 1, _WRAP, material=False)
+    assert _kits([pad, stand_in, kit, bare]) == [kit]
+
+
+def test_a_region_without_a_kit_reads_no_points():
+    def never(_):
+        raise AssertionError("read")
+    assert rig.uncovered_kits([_mesh("1_Series 110.2", 1, _PAD)], _HASHED, _PLACEHOLDER, lambda x: x.region, never, never) == []
