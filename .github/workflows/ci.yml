@@ -38,6 +38,13 @@ jobs:
       ISR_ARTIFACTS: ${{ github.workspace }}/renders
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The runner image carries the SDK main built it with: install the one global.json asks for, into the job's temp
+      # folder (writable), so a change of SDK is tested before the image is rebuilt
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
       # The runner image is built from main, with main's Ekur: install the add-on at the commit this one pins, into a
       # writable copy of Blender's user folder, so a change of EKUR_COMMIT is tested before it ships
       - name: Ekur add-on at the pinned commit
