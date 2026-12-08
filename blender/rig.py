@@ -537,6 +537,22 @@ def touch_reused(files, unwrap, touch=os.utime):
         touch(path)
 
 
+def render_alone(objects, obj):
+    """Hides every other mesh from render while `obj` bakes; returns the function that shows them again. Each bake call
+    makes Cycles sync every renderable mesh and its shaders (Ekur's are large), though no pass reads another object (no
+    light, no selected-to-active): the textures come out the same, in about half the time. The armature stays: it poses
+    the piece."""
+    hidden = [x for x in objects if x.type == "MESH" and x is not obj and not x.hide_render]
+    for x in hidden:
+        x.hide_render = True
+
+    def restore():
+        for x in hidden:
+            x.hide_render = False
+
+    return restore
+
+
 def piece_bake_key(cache, scripts, version, core, piece, coating, visor, disable_damage, size):
     """Where one armor piece's baked textures are kept. They depend on the piece (its object, region and permutation,
     which also tell a body type's, a prosthetic's and a kit's meshes apart), the core, what colours it (the coating,
