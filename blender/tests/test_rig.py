@@ -1215,3 +1215,17 @@ def test_a_pick_with_a_dot_in_its_name_is_found_and_can_be_lost_to_the_body():
     assert rig.lost_to_body([dotted], "Series 110.2", {5}, lambda x: x.region)
     assert rig.lost_to_body([copy], "Series 110.2", {5}, lambda x: x.region)
     assert not rig.lost_to_body([dotted], "Series 99", {5}, lambda x: x.region)
+
+
+def test_a_pieces_bake_key_follows_the_piece_and_what_colours_it_not_the_rest_of_the_loadout(tmp_path):
+    script = tmp_path / "spartan.py"
+    script.write_text("x")
+    cache = tmp_path / "bakes"
+    base = dict(version="v", core="Mark VII", piece=["chest_Hermes", "-1", "2"], coating="c", visor="v1", disable_damage=False, size=1024)
+    key = rig.piece_bake_key(cache, [script], **base)
+
+    assert rig.piece_bake_key(cache, [script], **base) == key, "the same piece, coated the same, is the same bake"
+    for change in (dict(piece=["helmet_Rectifier", "-3", "4"]), dict(coating="other"), dict(visor="v2"), dict(disable_damage=True),
+                   dict(size=512), dict(core="Yoroi"), dict(version="w")):
+        assert rig.piece_bake_key(cache, [script], **{**base, **change}) != key, change
+    assert key.parent == cache

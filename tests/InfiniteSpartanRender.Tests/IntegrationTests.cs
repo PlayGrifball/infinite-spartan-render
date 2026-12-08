@@ -304,6 +304,34 @@ public class IntegrationTests
     }
 
     [Test]
+    public async Task AnotherHelmet_BakesOnlyItsOwnPieces_AndReusesTheRest()
+    {
+        var first = Path.Combine(_work, "piece-default.glb");
+        var second = Path.Combine(_work, "piece-achilles.glb");
+        await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb" }, first, CancellationToken.None);
+        int mark;
+        lock (_phases) mark = _phases.Count;
+
+        await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb", Armor = new() { ["helmet"] = "Achilles" } }, second, CancellationToken.None);
+
+        int baked, reused;
+        lock (_phases)
+        {
+            var phases = _phases.Skip(mark).ToArray();
+            baked = phases.Count(p => p.Phase == "bake");
+            reused = phases.Count(p => p.Phase == "bake_reused");
+        }
+        Keep(second);
+        using (Assert.EnterMultipleScope())
+        {
+            // A bake is one sample per pass (5) of one piece; a reused piece is one sample
+            Assert.That(reused, Is.GreaterThan(5), "the pieces the helmet does not touch come from the first GLB's bakes");
+            Assert.That(baked, Is.GreaterThan(0).And.LessThanOrEqualTo(5 * 3), "only the new helmet's few pieces are baked");
+            Assert.That(System.Text.Encoding.ASCII.GetString(await File.ReadAllBytesAsync(second), 0, 4), Is.EqualTo("glTF"));
+        }
+    }
+
+    [Test]
     public async Task AWarmedCore_IsReusedByTheFirstRender()
     {
         var marker = Path.Combine(_work, "warm.warm");

@@ -139,9 +139,10 @@ client, at the release's version (`publish.yml`, called by `helm-chart.yml`).
 
 Importing a core takes minutes and does not depend on the loadout or stance, so the imported scene is saved as
 `<cache>/imports/<core>-<key>.blend` (the key covers the core, Blender and the Ekur manifest) and later jobs for that
-core open it. A GLB's baked textures do not depend on the stance either, so they are kept per loadout in
-`<cache>/bakes/<key>/` (the key adds the loadout and the Blender script) and a GLB in another stance of the same armor
-loads them instead of baking again. The service warms every core in `Cores` at startup (one at a time, in a job slot) and daily, so the first request
+core open it. A GLB's baked textures depend neither on the stance nor on the rest of the loadout: each armor piece's
+are kept in `<cache>/bakes/<key>/`, the key being the piece (its object, region and permutation), the core, the
+coating, the visor, damage, its texture size and the Blender script; a held weapon's per weapon and coating. A GLB in
+another stance, or with another helmet, loads every piece it shares with an earlier one and bakes only the rest. The service warms every core in `Cores` at startup (one at a time, in a job slot) and daily, so the first request
 for a core does not wait for its import (a core already saved is only touched, with no import or open); `WarmImports` (default true) turns that off. The game data joins every key: its
 files' paths, sizes and times, hashed once at startup, are part of the render ids and of the import and bake keys, so a
 changed data folder never reuses an old file (restart the service after changing it). Files made with another

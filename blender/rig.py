@@ -480,6 +480,14 @@ def bake_key(cache, scripts, kind, parts):
     return Path(cache) / digest.hexdigest()[:32]
 
 
+def piece_bake_key(cache, scripts, version, core, piece, coating, visor, disable_damage, size):
+    """Where one armor piece's baked textures are kept. They depend on the piece (its object, region and permutation,
+    which also tell a body type's, a prosthetic's and a kit's meshes apart), the core, what colours it (the coating,
+    the visor, damage) and its texture size - not on the rest of the loadout: the passes (colour, roughness, normal,
+    emission, metal) read the piece's own materials and no light, so another helmet changes nothing on the chest."""
+    return bake_key(cache, scripts, "piece", [version, core, piece, coating, visor, disable_damage, size])
+
+
 # The off hand's grip bone, which a two-handed pose puts where the gun's foregrip belongs.
 OFF_HAND_BONE = "b_l_grip"
 # The weapon marker a Spartan's off hand holds.
