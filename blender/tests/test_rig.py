@@ -1229,3 +1229,25 @@ def test_a_pieces_bake_key_follows_the_piece_and_what_colours_it_not_the_rest_of
                    dict(size=512), dict(core="Yoroi"), dict(version="w")):
         assert rig.piece_bake_key(cache, [script], **{**base, **change}) != key, change
     assert key.parent == cache
+
+
+def test_a_piece_sharing_its_mesh_gets_its_own_and_an_unshared_one_keeps_it():
+    copies = []
+
+    def mesh(users):
+        m = SimpleNamespace(users=users)
+        m.copy = lambda: copies.append(m) or SimpleNamespace(users=1)
+        return m
+
+    shared, alone = SimpleNamespace(data=mesh(2)), SimpleNamespace(data=mesh(1))
+    before = alone.data
+    rig.own_mesh(shared)
+    rig.own_mesh(alone)
+    assert shared.data.users == 1 and len(copies) == 1
+    assert alone.data is before
+
+
+def test_a_reused_bake_touches_its_textures_and_its_unwrap():
+    touched = []
+    rig.touch_reused(["a_color.png", "a_rough.png"], "a_uv.bin", touched.append)
+    assert touched == ["a_color.png", "a_rough.png", "a_uv.bin"]
