@@ -85,25 +85,9 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             // The run gets one picture's time; the more pictures theirs once the picture asked for is drawn
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
-            var run = new RunState(morePictures);
-            void Keep(string? line)
-            {
-                if (line is null) return;
-                if (PhaseTiming.TryParse(line, out var phase, out var seconds))
-                {
-                    RenderTelemetry.PhaseDuration.Record(seconds, new KeyValuePair<string, object?>("phase", phase), new KeyValuePair<string, object?>("output", loadout.Output));
-                    span?.AddEvent(new ActivityEvent($"phase {phase}", tags: new ActivityTagsCollection { ["seconds"] = seconds }));
-                    if (phase == "render")
-                    {
-                        run.PictureDrawn();
-                        ExtendFor(timeout, o.TimeoutSeconds * (morePictures?.Count ?? 0));
-                    }
-                    return;
-                }
-                if (!run.MoreDrawn(line)) run.Tail(line);
-            }
-            process.OutputDataReceived += (_, e) => Keep(e.Data);
-            process.ErrorDataReceived += (_, e) => Keep(e.Data);
+            var run = new RunState(morePictures, loadout.Output, span, () => ExtendFor(timeout, o.TimeoutSeconds * (morePictures?.Count ?? 0)));
+            process.OutputDataReceived += (_, e) => run.Read(e.Data);
+            process.ErrorDataReceived += (_, e) => run.Read(e.Data);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
@@ -142,25 +126,32 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
     // What a run's output says (written by Blender's output threads, read after it ends): whether the picture asked for
     // was drawn (its render phase ended; the more pictures' are other_*), which more pictures were (ISR_DRAWN name), and
     // the last lines, for a failure's message.
-    private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures)
+    private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures, string output, Activity? span, Action pictureDrawn)
     {
         private readonly Lock _lock = new();
         private readonly Queue<string> _tail = new();
         private readonly HashSet<string> _drawnMore = [];
         private bool _drawn;
 
-        public void PictureDrawn() { lock (_lock) _drawn = true; }
-
-        public bool MoreDrawn(string line)
+        // A phase is timed (the picture asked for is drawn when its render ends), a more picture drawn is noted, any
+        // other line is kept for a failure's message
+        public void Read(string? line)
         {
-            if (!line.StartsWith("ISR_DRAWN ", StringComparison.Ordinal)) return false;
-            lock (_lock) _drawnMore.Add(line["ISR_DRAWN ".Length..].Trim());
-            return true;
-        }
-
-        public void Tail(string line)
-        {
-            lock (_lock) { _tail.Enqueue(line); if (_tail.Count > 30) _tail.Dequeue(); }
+            if (line is null) return;
+            if (PhaseTiming.TryParse(line, out var phase, out var seconds))
+            {
+                RenderTelemetry.PhaseDuration.Record(seconds, new KeyValuePair<string, object?>("phase", phase), new KeyValuePair<string, object?>("output", output));
+                span?.AddEvent(new ActivityEvent($"phase {phase}", tags: new ActivityTagsCollection { ["seconds"] = seconds }));
+                if (phase != "render") return;
+                lock (_lock) _drawn = true;
+                pictureDrawn();
+                return;
+            }
+            lock (_lock)
+            {
+                if (line.StartsWith("ISR_DRAWN ", StringComparison.Ordinal)) _drawnMore.Add(line["ISR_DRAWN ".Length..].Trim());
+                else { _tail.Enqueue(line); if (_tail.Count > 30) _tail.Dequeue(); }
+            }
         }
 
         public string TailText() { lock (_lock) return string.Join('\n', _tail); }
