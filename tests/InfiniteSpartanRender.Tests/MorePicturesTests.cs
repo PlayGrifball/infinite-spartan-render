@@ -182,6 +182,22 @@ public class MorePicturesTests
     }
 
     [Test]
+    public async Task ThePictureOfTheNeutralStanceAskedForByItsId_IsUnarmed()
+    {
+        Start();
+        _runner.Hold = true;
+        var blocker = await Submit(Picture("body", core: "Yoroi"));
+        await _runner.Started[0].Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var neutralById = await Submit(Picture("body", stance: SpartanSetRequest.NeutralStance));
+        var neutralHead = await Submit(Picture("head"));
+        foreach (var gate in _runner.Gates) gate.TrySetResult();
+        await WaitDone(neutralById);
+        await WaitDone(neutralHead);
+
+        Assert.That(_runner.Runs.ElementAt(1).More, Is.Null, "the neutral stance by its id is the neutral pose: Blender draws no neutral pose after it");
+    }
+
+    [Test]
     public async Task APictureWithNothingWaiting_DrawsOnlyItself()
     {
         Start();
