@@ -119,8 +119,7 @@ if output == "warm":
         sys.exit(0)
 import_core()
 sc = bpy.context.scene
-CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
-rig.limit_threads(sc.render, rig.cpu_limit(CPU_MAX.read_text() if CPU_MAX.exists() else None))
+rig.limit_threads(sc.render, rig.read_cpu_limit("/sys/fs/cgroup/cpu.max"))
 phase("import")
 if output == "warm":
     Path(out).write_text("warm")

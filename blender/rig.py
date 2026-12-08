@@ -272,12 +272,20 @@ def texture_size(full):
 
 def cpu_limit(cpu_max):
     """The CPUs a cgroup v2 `cpu.max` ("<quota> <period>", or "max <period>") allows, at least 1; None when unlimited or
-    unreadable. Cycles starts a thread per host CPU: above the limit they are throttled, and a body render took 49 s
-    with 16 threads on 4 CPUs, 38 s with 4 - the same pixels."""
+    unreadable; a part of a CPU counts as one. Cycles starts a thread per host CPU: above the limit they are throttled,
+    and a body render took 49 s with 16 threads on 4 CPUs, 38 s with 4 - the same pixels."""
     try:
         quota, period = cpu_max.split()
-        return None if quota == "max" else max(1, int(quota) // int(period))
+        return None if quota == "max" else max(1, math.ceil(int(quota) / int(period)))
     except (AttributeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def read_cpu_limit(path):
+    """cpu_limit of the file at `path`: None when it is missing or cannot be read, so the threads stay automatic."""
+    try:
+        return cpu_limit(Path(path).read_text())
+    except OSError:
         return None
 
 
