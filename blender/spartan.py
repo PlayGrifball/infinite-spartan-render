@@ -43,8 +43,8 @@ def phase(name):
 
 
 loadout_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
-# A picture may also draw the same pose in the other framing (body or head) into this file, sparing its own job the setup
-other_out = (sys.argv[sys.argv.index("--") + 1:][2:3] or [None])[0]
+# A picture may also draw more of its set's pictures, each name=path (rig.more_pictures), sparing their jobs the setup
+more = rig.parse_more_pictures(sys.argv[sys.argv.index("--") + 1:][2:])
 loadout = json.loads(Path(loadout_path).read_text())
 core = loadout["Core"]
 armor = loadout.get("Armor") or {}
@@ -736,10 +736,11 @@ sc.render.image_settings.color_mode = "RGBA"
 sc.render.use_file_extension = False
 
 
-def picture(which, path, phases=""):
-    # The camera back from the whole Spartan or from its helmet, the picture as tall as that framing's, drawn to path.
-    # The other framing's phases are other_*: the service counts the picture asked for as drawn once its render ends.
-    pts = [x.matrix_world @ mathutils.Vector(c) for x in (head if which == "head" else keep) for c in x.evaluated_get(depsgraph).bound_box]
+def picture(which, path, phases="", body=None):
+    # The camera back from the whole Spartan (body: what it frames) or from its helmet, the picture as tall as that
+    # framing's, drawn to path. The more pictures' phases are other_*: the service counts the picture asked for as drawn
+    # once its render ends.
+    pts = [x.matrix_world @ mathutils.Vector(c) for x in (head if which == "head" else body or keep) for c in x.evaluated_get(depsgraph).bound_box]
     lo = mathutils.Vector([min(p[i] for p in pts) for i in range(3)])
     hi = mathutils.Vector([max(p[i] for p in pts) for i in range(3)])
     c = (lo + hi) / 2
@@ -751,10 +752,25 @@ def picture(which, path, phases=""):
     phase(phases + "render")
 
 
+def unarmed_neutral_pose():
+    # The neutral pose as its own run draws it: no weapon, the neutral stance loaded onto the rest pose
+    for x in weapon_of:
+        x.hide_render = True
+    rig.rest_pose(armature.pose.bones)
+    load_clip(rig.find_stance(DATA, DEFAULT_STANCE), "stance")
+    sc.frame_set(1)
+    bpy.context.view_layer.update()
+
+
 picture(framing, out)
-other = rig.other_framing(framing)
-if other_out and (other == "body" or head):
-    try:
-        picture(other, other_out, "other_")
-    except Exception as e:  # noqa: BLE001 - the picture asked for is done: the other framing's own job draws it
-        print("OTHER FRAMING FAILED", other, e, flush=True)
+neutral = False
+try:
+    for which, path, pose in rig.more_pictures(more, framing, armed=bool(weapon) or stance_id != DEFAULT_STANCE):
+        if which == "head" and not head:
+            continue
+        if pose == "neutral" and not neutral:
+            unarmed_neutral_pose()
+            neutral = True
+        picture(which, path, "other_", body=[x for x in keep if x not in weapon_of] if neutral else None)
+except Exception as e:  # noqa: BLE001 - the picture asked for is done: each picture not drawn is drawn by its own job
+    print("MORE PICTURES FAILED", e, flush=True)

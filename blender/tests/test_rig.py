@@ -1411,3 +1411,24 @@ def test_the_fill_lamp_is_blenders_startup_lamp_spelled_out():
 def test_a_body_picture_also_draws_the_head_and_a_head_picture_the_body():
     assert rig.other_framing("body") == "head"
     assert rig.other_framing("head") == "body"
+
+
+def test_more_pictures_come_as_name_equals_path_and_unknown_names_are_left_out():
+    more = rig.parse_more_pictures(["head=/c/h.png", "neutral-body=/c/n=b.png", "neutral-head=", "glb=/c/m.glb", "loose"])
+    assert more == {"head": "/c/h.png", "neutral-body": "/c/n=b.png"}
+
+
+def test_an_armed_body_draws_its_head_then_the_neutral_body_and_head():
+    more = {"neutral-head": "/nh", "head": "/h", "neutral-body": "/nb"}
+    assert rig.more_pictures(more, "body", armed=True) == [("head", "/h", "same"), ("body", "/nb", "neutral"), ("head", "/nh", "neutral")]
+    assert rig.more_pictures({"body": "/b"}, "head", armed=True) == [("body", "/b", "same")]
+
+
+def test_an_unarmed_picture_draws_no_neutral_pose_its_own_is_neutral():
+    assert rig.more_pictures({"head": "/h", "neutral-body": "/nb"}, "body", armed=False) == [("head", "/h", "same")]
+
+
+def test_the_rest_pose_puts_every_bone_back():
+    bone = SimpleNamespace(location=(1, 2, 3), rotation_quaternion=(0, 1, 0, 0), rotation_euler=(1, 0, 0), rotation_axis_angle=(1, 1, 0, 0), scale=(2, 2, 2))
+    rig.rest_pose([bone])
+    assert (bone.location, bone.rotation_quaternion, bone.rotation_euler, bone.rotation_axis_angle, bone.scale) == ((0, 0, 0), (1, 0, 0, 0), (0, 0, 0), (0, 0, 1, 0), (1, 1, 1))

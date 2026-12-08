@@ -254,22 +254,53 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
 
     private static KeyValuePair<string, object?> Caller(string? caller) => new("caller", caller ?? "none");
 
-    // The same picture in the other framing (body or head), when its job is waiting in the queue: one Blender run draws
-    // both, sparing that job Blender's start, the import and the materials. The job is marked running while it is drawn.
-    // Null for a model, when nothing waits, or with several slots (the job could be taken into another meanwhile).
-    private string? ClaimOtherFraming(Loadout loadout)
+    // More of a picture's set its run can draw (name to the loadout): the same pose in the other framing, and - for an
+    // armed picture (a stance or a weapon) - the unarmed neutral pose's body and head, the set's other two pictures.
+    internal static IEnumerable<(string Name, Loadout Loadout)> MorePictures(Loadout loadout)
     {
-        if (loadout.Output != "png" || options.Value.MaxConcurrentJobs > 1) return null;
-        var other = IdOf(loadout with { Framing = loadout.Framing == "head" ? "body" : "head" });
-        return _jobs.TryGetValue(other, out var status) && status.State == JobState.Queued && !File.Exists(PathFor(other, "png"))
-            && _jobs.TryUpdate(other, status with { State = JobState.Running, At = DateTimeOffset.UtcNow }, status) ? other : null;
+        if (loadout.Output != "png") yield break;
+        yield return (loadout.Framing == "head" ? "body" : "head", loadout with { Framing = loadout.Framing == "head" ? "body" : "head" });
+        if (loadout.Stance is null && string.IsNullOrEmpty(loadout.Weapon)) yield break;
+        var neutral = loadout with { Stance = null, Weapon = null, WeaponCoating = null };
+        foreach (var framing in new[] { "body", "head" })
+            yield return ($"neutral-{framing}", neutral with { Framing = framing });
     }
 
-    // A claimed job not drawn after all waits in the queue again, for its own run
-    private void Unclaim(string? other)
+    // The jobs of the more pictures waiting in the queue (name to job id), each marked running while this run draws it:
+    // one Blender run spares them Blender's start, the import and the materials. None with several slots (a job could be
+    // taken into another meanwhile).
+    private Dictionary<string, string> ClaimMorePictures(string id, Loadout loadout)
     {
-        if (other is not null && !File.Exists(PathFor(other, "png")) && _jobs.TryGetValue(other, out var status) && status.State == JobState.Running)
-            _jobs.TryUpdate(other, status with { State = JobState.Queued, At = DateTimeOffset.UtcNow }, status);
+        var claimed = new Dictionary<string, string>();
+        if (options.Value.MaxConcurrentJobs > 1) return claimed;
+        foreach (var (name, more) in MorePictures(loadout))
+        {
+            var other = IdOf(more);
+            if (other != id && !claimed.ContainsValue(other) && _jobs.TryGetValue(other, out var status) && status.State == JobState.Queued
+                && !File.Exists(PathFor(other, "png")) && _jobs.TryUpdate(other, status with { State = JobState.Running, At = DateTimeOffset.UtcNow }, status))
+                claimed[name] = other;
+        }
+        return claimed;
+    }
+
+    // Each claimed job whose picture was drawn gets its file; the rest wait in the queue again, for their own runs
+    private void KeepMorePictures(string id, Dictionary<string, string> claimed, bool drawn)
+    {
+        foreach (var other in claimed.Values)
+        {
+            var partial = PathFor(other + ".partial", "png");
+            try
+            {
+                if (drawn && File.Exists(partial)) File.Move(partial, PathFor(other, "png"), overwrite: true);
+                else File.Delete(partial);
+            }
+            catch (IOException e)
+            {
+                logger.LogWarning(e, "Keeping the picture {Other} drawn with {Id} failed: its own job draws it", other, id);
+            }
+            if (!File.Exists(PathFor(other, "png")) && _jobs.TryGetValue(other, out var status) && status.State == JobState.Running)
+                _jobs.TryUpdate(other, status with { State = JobState.Queued, At = DateTimeOffset.UtcNow }, status);
+        }
     }
 
     private async Task RunJob(QueuedJob job, CancellationToken cancellationToken)
@@ -278,14 +309,13 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         var final = PathFor(id, loadout.Output);
         if (File.Exists(final))
         {
-            // Drawn meanwhile with the picture of its other framing
+            // Drawn meanwhile in the run of another picture of its set
             RenderTelemetry.Jobs.Add(1, new KeyValuePair<string, object?>("outcome", "drawn_with_other"), Caller(caller));
             _jobs[id] = new JobStatus(id, JobState.Done, null, DateTimeOffset.UtcNow);
             return;
         }
         _jobs[id] = new JobStatus(id, JobState.Running, null, DateTimeOffset.UtcNow);
-        var other = ClaimOtherFraming(loadout);
-        var otherPartial = other is null ? null : PathFor(other + ".partial", "png");
+        var claimed = ClaimMorePictures(id, loadout);
         // Ends in the real extension: Blender and its exporters append one when it is missing.
         var partial = PathFor(id + ".partial", loadout.Output);
         using var activity = RenderTelemetry.Source.StartActivity("render", ActivityKind.Internal, parent);
@@ -303,30 +333,18 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         }
         try
         {
-            await runner.RunAsync(loadout, partial, otherPartial, cancellationToken);
+            await runner.RunAsync(loadout, partial, claimed.Count == 0 ? null : claimed.ToDictionary(c => c.Key, c => PathFor(c.Value + ".partial", "png")), cancellationToken);
             File.Move(partial, final, overwrite: true);
-            // Its job, still in the queue, finds the file and is done; when Blender could not draw it, that job draws it
-            if (other is not null && File.Exists(otherPartial))
-            {
-                try
-                {
-                    File.Move(otherPartial, PathFor(other, "png"), overwrite: true);
-                    activity?.SetTag("render.other", other);
-                }
-                catch (IOException e)
-                {
-                    logger.LogWarning(e, "Keeping the other framing {Other} drawn with {Id} failed: its own job draws it", other, id);
-                }
-            }
-            Unclaim(other);
+            // Their jobs, still in the queue, find their files and are done; a picture Blender did not draw, its job draws
+            KeepMorePictures(id, claimed, drawn: true);
+            activity?.SetTag("render.more", claimed.Count);
             Record("done");
             _jobs[id] = new JobStatus(id, JobState.Done, null, DateTimeOffset.UtcNow);
         }
         catch (OperationCanceledException)
         {
             File.Delete(partial);
-            if (otherPartial is not null) File.Delete(otherPartial);
-            Unclaim(other);
+            KeepMorePictures(id, claimed, drawn: false);
             _jobs.TryRemove(id, out _);
             Record("cancelled");
         }
@@ -336,8 +354,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             activity?.SetStatus(ActivityStatusCode.Error);
             Record("failed");
             File.Delete(partial);
-            if (otherPartial is not null) File.Delete(otherPartial);
-            Unclaim(other);
+            KeepMorePictures(id, claimed, drawn: false);
             _jobs[id] = new JobStatus(id, JobState.Failed, FailureMessage, DateTimeOffset.UtcNow);
         }
     }

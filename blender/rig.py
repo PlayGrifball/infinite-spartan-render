@@ -222,7 +222,12 @@ def add_pose_clips(armature, clips, load, posed=None):
         track.name = name
         track.strips.new(name, 1, action)
         animation.action = None
-    for bone in armature.pose.bones:
+    rest_pose(armature.pose.bones)
+
+
+def rest_pose(bones):
+    """Every pose bone back at rest."""
+    for bone in bones:
         bone.location = (0, 0, 0)
         bone.rotation_quaternion = (1, 0, 0, 0)
         bone.rotation_euler = (0, 0, 0)
@@ -273,6 +278,32 @@ def texture_size(full):
 def other_framing(framing):
     """The picture of the same pose a body picture also draws, and the reverse: one Blender run draws both."""
     return "body" if framing == "head" else "head"
+
+
+MORE_PICTURES = ("body", "head", "neutral-body", "neutral-head")
+
+
+def parse_more_pictures(args):
+    """The more pictures a run draws, from its name=path arguments: {name: path}, names from MORE_PICTURES."""
+    more = {}
+    for arg in args:
+        name, sep, path = arg.partition("=")
+        if sep and path and name in MORE_PICTURES:
+            more[name] = path
+    return more
+
+
+def more_pictures(more, framing, armed):
+    """The order a run draws its more pictures in, as (framing, path, pose): the same pose's other framing, then - for
+    an armed picture (a stance or a weapon) - the neutral pose's body and head, which an unarmed picture's run draws
+    as its own pose."""
+    pictures = []
+    other = other_framing(framing)
+    if other in more:
+        pictures.append((other, more[other], "same"))
+    if armed:
+        pictures += [(which, more[f"neutral-{which}"], "neutral") for which in ("body", "head") if f"neutral-{which}" in more]
+    return pictures
 
 
 STARTUP_OBJECTS = (("Camera", "CAMERA"), ("Light", "LIGHT"))

@@ -1189,12 +1189,13 @@ public class BlenderRunnerTests
     }
 
     [Test]
-    public void Blender_is_given_the_other_framings_file_after_the_output_when_it_draws_both()
+    public void Blender_is_given_the_more_pictures_as_name_equals_file_after_the_output()
     {
-        var args = BlenderRunner.Arguments("/app/blender/spartan.py", "/w/loadout.json", "/w/out.png", "/w/head.png");
+        var more = new Dictionary<string, string> { ["neutral-head"] = "/w/nh.png", ["head"] = "/w/head.png", ["neutral-body"] = "/w/nb.png" };
+        var args = BlenderRunner.Arguments("/app/blender/spartan.py", "/w/loadout.json", "/w/out.png", more);
 
         Assert.That(string.Join(' ', args),
-            Is.EqualTo("-b --factory-startup --python-use-system-env --python /app/blender/spartan.py -- /w/loadout.json /w/out.png /w/head.png"));
+            Is.EqualTo("-b --factory-startup --python-use-system-env --python /app/blender/spartan.py -- /w/loadout.json /w/out.png head=/w/head.png neutral-body=/w/nb.png neutral-head=/w/nh.png"));
     }
 
     [Test]
@@ -1222,14 +1223,14 @@ public class BlenderRunnerTests
     }
 
     [Test]
-    public async Task APictureDrawnBeforeBlenderDiesOnItsOtherFraming_IsStillDone()
+    public async Task APictureDrawnBeforeBlenderDiesOnAMorePicture_IsStillDone()
     {
         var output = Path.Combine(_dir, "out.png");
         var other = Path.Combine(_dir, "head.png");
-        // The picture asked for is drawn (its render phase ends), then Blender dies drawing the other framing
-        var runner = RunnerFor("echo x > \"$8\"; echo \"ISR_PHASE render 1.0\"; echo half > \"$9\"; exit 137");
+        // The picture asked for is drawn (its render phase ends), then Blender dies drawing the head
+        var runner = RunnerFor("echo x > \"$8\"; echo \"ISR_PHASE render 1.0\"; echo half > \"${9#head=}\"; exit 137");
 
-        await runner.RunAsync(Mark7, output, other, CancellationToken.None);
+        await runner.RunAsync(Mark7, output, Head(other), CancellationToken.None);
 
         using (Assert.EnterMultipleScope())
         {
@@ -1244,19 +1245,21 @@ public class BlenderRunnerTests
         var output = Path.Combine(_dir, "out.png");
         var runner = RunnerFor("echo x > \"$8\"; exit 137");
 
-        Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7, output, Path.Combine(_dir, "head.png"), CancellationToken.None));
+        Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7, output, Head(Path.Combine(_dir, "head.png")), CancellationToken.None));
     }
 
     [Test]
-    public async Task APairedRun_HasTwiceTheTimeout()
+    public async Task ARunWithMorePictures_HasTheTimeOfOneForEach()
     {
         var output = Path.Combine(_dir, "out.png");
         var runner = RunnerFor("sleep 1.5; echo x > \"$8\"", timeoutSeconds: 1);
 
         Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync(Mark7, output, CancellationToken.None));
-        await runner.RunAsync(Mark7, output, Path.Combine(_dir, "head.png"), CancellationToken.None);
+        await runner.RunAsync(Mark7, output, Head(Path.Combine(_dir, "head.png")), CancellationToken.None);
         Assert.That(File.Exists(output), Is.True);
     }
+
+    private static Dictionary<string, string> Head(string path) => new() { ["head"] = path };
 
     private BlenderRunner RunnerFor(string script, int timeoutSeconds = 30, string cache = "/cache", string? data = null)
     {
