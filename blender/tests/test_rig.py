@@ -1381,3 +1381,20 @@ def test_an_unreadable_cpu_max_leaves_the_threads_automatic(tmp_path):
     limit = tmp_path / "cpu.max"
     limit.write_text("400000 100000\n")
     assert rig.read_cpu_limit(limit) == 4
+
+
+def test_a_picture_drops_the_startup_camera_and_lamp_and_keeps_the_rest():
+    camera, lamp, piece, armature = (SimpleNamespace(type=t) for t in ("CAMERA", "LIGHT", "MESH", "ARMATURE"))
+    removed = []
+    rig.remove_startup_camera_and_lights([camera, lamp, piece, armature], removed.extend)
+    assert removed == [camera, lamp]
+
+
+def test_the_fill_lamp_is_blenders_startup_lamp_spelled_out():
+    obj = SimpleNamespace(data=SimpleNamespace())
+    rig.set_fill_lamp(obj)
+    assert obj.location == rig.FILL_LAMP["location"]
+    assert obj.visible_camera is False
+    assert (obj.data.energy, obj.data.shadow_soft_size, obj.data.color) == (1000.0, rig.FILL_LAMP["radius"], (1.0, 1.0, 1.0))
+    assert obj.data.use_shadow and obj.data.use_soft_falloff
+    assert (obj.data.specular_factor, obj.data.diffuse_factor, obj.data.volume_factor) == (1.0, 1.0, 1.0)

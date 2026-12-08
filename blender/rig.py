@@ -270,6 +270,31 @@ def texture_size(full):
     return 2048 if full else 512
 
 
+def remove_startup_camera_and_lights(objects, batch_remove):
+    """Removes the cameras and lights already in the scene (Blender's startup camera and lamp) before a picture sets up
+    its own."""
+    batch_remove([x for x in objects if x.type in ("CAMERA", "LIGHT")])
+
+
+# The lamp of Blender 5.0's startup scene, which lit every picture before the pictures had one of their own: a 1000 W
+# point light of radius 0.1 m, up and to the front-right of the Spartan. Kept so the pictures look as they always have.
+FILL_LAMP = {"location": (4.076245307922363, 1.0054539442062378, 5.903861999511719), "energy": 1000.0, "radius": 0.10000000149011612}
+
+
+def set_fill_lamp(obj):
+    """Makes `obj`, a new point light, the pictures' fill lamp (FILL_LAMP); Blender's other startup values are spelled
+    out, so a new release's defaults cannot change the look."""
+    obj.location = FILL_LAMP["location"]
+    obj.visible_camera = False
+    light = obj.data
+    light.energy = FILL_LAMP["energy"]
+    light.color = (1.0, 1.0, 1.0)
+    light.shadow_soft_size = FILL_LAMP["radius"]
+    light.use_shadow = True
+    light.use_soft_falloff = True
+    light.specular_factor = light.diffuse_factor = light.volume_factor = 1.0
+
+
 def cpu_limit(cpu_max):
     """The CPUs a cgroup v2 `cpu.max` ("<quota> <period>", or "max <period>") allows, at least 1; None when unlimited or
     unreadable; a part of a CPU counts as one. Cycles starts a thread per host CPU: above the limit they are throttled,
