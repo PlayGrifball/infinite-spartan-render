@@ -42,13 +42,14 @@ public class BothFramingsTests
     private static readonly string[] BlockerThenBody = ["Yoroi body", "Mark VII body"];
     private static readonly string[] BlockerBodyThenHead = ["Yoroi body", "Mark VII body", "Mark VII head"];
 
-    private readonly DrawsBoth _runner = new();
+    private DrawsBoth _runner = null!;
     private string _cache = "";
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
 
     private void Start(int maxConcurrentJobs = 1)
     {
+        _runner = new DrawsBoth();
         _cache = Path.Combine(Path.GetTempPath(), "isr-" + Guid.NewGuid().ToString("N"));
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {

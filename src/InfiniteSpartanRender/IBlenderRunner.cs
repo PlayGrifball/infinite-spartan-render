@@ -118,21 +118,9 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             }
 
             bool pictureDone;
-            lock (tail) pictureDone = drawn;
-            if (process.ExitCode != 0 && otherFramingPath is not null && pictureDone && File.Exists(outputPath))
-            {
-                // Blender died on the other framing, after the picture asked for: that picture stands, and the other
-                // framing's own job draws it
-                File.Delete(otherFramingPath);
-                return;
-            }
-
-            if (process.ExitCode != 0 || !File.Exists(outputPath))
-            {
-                string text;
-                lock (tail) text = string.Join('\n', tail);
-                throw new InvalidOperationException($"Blender exited with {process.ExitCode}: {text}");
-            }
+            string text;
+            lock (tail) (pictureDone, text) = (drawn, string.Join('\n', tail));
+            CheckExit(process.ExitCode, outputPath, otherFramingPath, pictureDone, text);
         }
         finally
         {
@@ -140,5 +128,18 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    // Throws unless the picture asked for was written. Blender dying on the other framing, after the picture asked for
+    // was drawn, leaves that picture standing: the other framing's half-written file goes, and its own job draws it.
+    private static void CheckExit(int exitCode, string outputPath, string? otherFramingPath, bool pictureDone, string tail)
+    {
+        if (exitCode != 0 && otherFramingPath is not null && pictureDone && File.Exists(outputPath))
+        {
+            File.Delete(otherFramingPath);
+            return;
+        }
+        if (exitCode != 0 || !File.Exists(outputPath))
+            throw new InvalidOperationException($"Blender exited with {exitCode}: {tail}");
     }
 }
