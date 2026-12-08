@@ -1,6 +1,6 @@
 # The Ekur fork commit the image builds; the final stage writes it next to the scripts, for the render ids
 ARG EKUR_COMMIT=df0e7ecc3bfed8952ce824b838923b67fa1053af
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 COPY global.json InfiniteSpartanRender.slnx ./
 COPY src/InfiniteSpartanRender/InfiniteSpartanRender.csproj src/InfiniteSpartanRender/
@@ -51,7 +51,7 @@ ENV DOTNET_ROOT=/usr/share/dotnet \
     BLENDER_USER_RESOURCES=/opt/blenderhome/.config/blender/5.0
 USER runner
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 RUN apt-get update && apt-get install -y --no-install-recommends libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libegl1 libx11-6 libxext6 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=blender /opt/blender /opt/blender
