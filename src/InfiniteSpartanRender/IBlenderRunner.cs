@@ -9,10 +9,10 @@ public interface IBlenderRunner
     // Writes the render (or model) for the loadout to outputPath, or throws with Blender's last output.
     Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken);
 
-    // A picture, and the same pose in the other framing (body or head) to otherFramingPath when it can be drawn: one
-    // run spares the other picture's job Blender's start, the import and the materials. A runner that cannot draws only
-    // the picture asked for.
-    Task RunAsync(Loadout loadout, string outputPath, string? otherFramingPath, CancellationToken cancellationToken)
+    // A picture, and more of its set's pictures (name to file: head or body, the same pose's other framing; neutral-body
+    // and neutral-head, the unarmed neutral pose's, for an armed picture) as far as they can be drawn: one run spares their
+    // jobs Blender's start, the import and the materials. A runner that cannot draws only the picture asked for.
+    Task RunAsync(Loadout loadout, string outputPath, IReadOnlyDictionary<string, string>? morePictures, CancellationToken cancellationToken)
         => RunAsync(loadout, outputPath, cancellationToken);
 }
 
@@ -46,15 +46,14 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
 {
     // Blender's Python ignores PYTHON* variables unless told otherwise; with them, PYTHONPYCACHEPREFIX can move the
     // bytecode off a read-only root instead of each import trying to mkdir __pycache__ beside the add-on.
-    public static string[] Arguments(string scriptPath, string loadoutPath, string outputPath, string? otherFramingPath = null) =>
-        otherFramingPath is null
-            ? ["-b", "--factory-startup", "--python-use-system-env", "--python", scriptPath, "--", loadoutPath, outputPath]
-            : ["-b", "--factory-startup", "--python-use-system-env", "--python", scriptPath, "--", loadoutPath, outputPath, otherFramingPath];
+    public static string[] Arguments(string scriptPath, string loadoutPath, string outputPath, IReadOnlyDictionary<string, string>? morePictures = null) =>
+        ["-b", "--factory-startup", "--python-use-system-env", "--python", scriptPath, "--", loadoutPath, outputPath,
+            .. (morePictures ?? new Dictionary<string, string>()).OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value}")];
 
     public Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken)
         => RunAsync(loadout, outputPath, null, cancellationToken);
 
-    public async Task RunAsync(Loadout loadout, string outputPath, string? otherFramingPath, CancellationToken cancellationToken)
+    public async Task RunAsync(Loadout loadout, string outputPath, IReadOnlyDictionary<string, string>? morePictures, CancellationToken cancellationToken)
     {
         var o = options.Value;
         var work = Path.Combine(o.WorkDirectory, Guid.NewGuid().ToString("N"));
@@ -69,7 +68,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
-            foreach (var arg in Arguments(o.ScriptPath, loadoutPath, outputPath, otherFramingPath))
+            foreach (var arg in Arguments(o.ScriptPath, loadoutPath, outputPath, morePictures))
                 start.ArgumentList.Add(arg);
             start.Environment["HOME"] = work;
             start.Environment["ISR_DATA"] = o.DataDirectory;
@@ -83,28 +82,15 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Blender did not start");
             var tail = new Queue<string>();
             var span = Activity.Current;
-            // The picture asked for is written once its render phase ends (the other framing's are other_*)
-            var drawn = false;
-            void Keep(string? line)
-            {
-                if (line is null) return;
-                if (PhaseTiming.TryParse(line, out var phase, out var seconds))
-                {
-                    RenderTelemetry.PhaseDuration.Record(seconds, new KeyValuePair<string, object?>("phase", phase), new KeyValuePair<string, object?>("output", loadout.Output));
-                    span?.AddEvent(new ActivityEvent($"phase {phase}", tags: new ActivityTagsCollection { ["seconds"] = seconds }));
-                    if (phase == "render") lock (tail) drawn = true;
-                    return;
-                }
-                lock (tail) { tail.Enqueue(line); if (tail.Count > 30) tail.Dequeue(); }
-            }
-            process.OutputDataReceived += (_, e) => Keep(e.Data);
-            process.ErrorDataReceived += (_, e) => Keep(e.Data);
+            // The run gets one picture's time; the more pictures theirs once the picture asked for is drawn
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
+            var run = new RunState(morePictures, loadout.Output, span, () => ExtendFor(timeout, o.TimeoutSeconds * (morePictures?.Count ?? 0)));
+            process.OutputDataReceived += (_, e) => run.Read(e.Data);
+            process.ErrorDataReceived += (_, e) => run.Read(e.Data);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var limit = TimeoutFor(o.TimeoutSeconds, otherFramingPath);
-            timeout.CancelAfter(TimeSpan.FromSeconds(limit));
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
@@ -113,13 +99,15 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             {
                 process.Kill(entireProcessTree: true);
                 if (cancellationToken.IsCancellationRequested) throw;
-                throw new TimeoutException($"Blender did not finish in {limit} seconds");
+                // Blender hung on a more picture, after the picture asked for: that picture stands
+                if (run.Stands(outputPath)) return;
+                throw new TimeoutException($"Blender did not finish in time ({o.TimeoutSeconds} seconds a picture)");
             }
 
-            bool pictureDone;
-            string text;
-            lock (tail) (pictureDone, text) = (drawn, string.Join('\n', tail));
-            CheckExit(process.ExitCode, outputPath, otherFramingPath, pictureDone, text);
+            if (process.ExitCode == 0 && File.Exists(outputPath)) return;
+            // Blender died on a more picture, after the picture asked for: that picture stands
+            if (process.ExitCode != 0 && run.Stands(outputPath)) return;
+            throw new InvalidOperationException($"Blender exited with {process.ExitCode}: {run.TailText()}");
         }
         finally
         {
@@ -129,19 +117,56 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         }
     }
 
-    // A run that draws the other framing too draws two pictures
-    private static int TimeoutFor(int seconds, string? otherFramingPath) => otherFramingPath is null ? seconds : 2 * seconds;
-
-    // Throws unless the picture asked for was written. Blender dying on the other framing, after the picture asked for
-    // was drawn, leaves that picture standing: the other framing's half-written file goes, and its own job draws it.
-    private static void CheckExit(int exitCode, string outputPath, string? otherFramingPath, bool pictureDone, string tail)
+    private static void ExtendFor(CancellationTokenSource timeout, int seconds)
     {
-        if (exitCode != 0 && otherFramingPath is not null && pictureDone && File.Exists(outputPath))
+        try { if (seconds > 0) timeout.CancelAfter(TimeSpan.FromSeconds(seconds)); }
+        catch (ObjectDisposedException) { }
+    }
+
+    // What a run's output says (written by Blender's output threads, read after it ends): whether the picture asked for
+    // was drawn (its render phase ended; the more pictures' are other_*), which more pictures were (ISR_DRAWN name), and
+    // the last lines, for a failure's message.
+    private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures, string output, Activity? span, Action pictureDrawn)
+    {
+        private readonly Lock _lock = new();
+        private readonly Queue<string> _tail = new();
+        private readonly HashSet<string> _drawnMore = [];
+        private bool _drawn;
+
+        // A phase is timed (the picture asked for is drawn when its render ends), a more picture drawn is noted, any
+        // other line is kept for a failure's message
+        public void Read(string? line)
         {
-            File.Delete(otherFramingPath);
-            return;
+            if (line is null) return;
+            if (PhaseTiming.TryParse(line, out var phase, out var seconds))
+            {
+                RenderTelemetry.PhaseDuration.Record(seconds, new KeyValuePair<string, object?>("phase", phase), new KeyValuePair<string, object?>("output", output));
+                span?.AddEvent(new ActivityEvent($"phase {phase}", tags: new ActivityTagsCollection { ["seconds"] = seconds }));
+                if (phase != "render") return;
+                lock (_lock) _drawn = true;
+                pictureDrawn();
+                return;
+            }
+            lock (_lock)
+            {
+                if (line.StartsWith("ISR_DRAWN ", StringComparison.Ordinal)) _drawnMore.Add(line["ISR_DRAWN ".Length..].Trim());
+                else { _tail.Enqueue(line); if (_tail.Count > 30) _tail.Dequeue(); }
+            }
         }
-        if (exitCode != 0 || !File.Exists(outputPath))
-            throw new InvalidOperationException($"Blender exited with {exitCode}: {tail}");
+
+        public string TailText() { lock (_lock) return string.Join('\n', _tail); }
+
+        // After Blender died or hung: the picture asked for stands when it was drawn and more pictures were asked for.
+        // The more pictures not drawn go (one may be half written): their jobs draw them.
+        public bool Stands(string outputPath)
+        {
+            lock (_lock)
+            {
+                if (!_drawn || morePictures is not { Count: > 0 } || !File.Exists(outputPath)) return false;
+                foreach (var (name, path) in morePictures)
+                    if (!_drawnMore.Contains(name)) File.Delete(path);
+                return true;
+            }
+        }
     }
 }
