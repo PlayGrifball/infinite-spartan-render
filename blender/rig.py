@@ -480,6 +480,49 @@ def bake_key(cache, scripts, kind, parts):
     return Path(cache) / digest.hexdigest()[:32]
 
 
+def box(points, margin=0.015):
+    """The bounding box of `points` (x, y, z), grown by `margin` on every side: ((lo, hi), (lo, hi), (lo, hi))."""
+    return tuple((min(p[i] for p in points) - margin, max(p[i] for p in points) + margin) for i in range(3))
+
+
+def inside_any(point, boxes):
+    return any(all(b[i][0] <= point[i] <= b[i][1] for i in range(3)) for b in boxes)
+
+
+def uncovered_share(points, boxes):
+    """How much of `points` lies outside every box: a kit mesh's share that no piece of its region covers."""
+    return sum(1 for p in points if not inside_any(p, boxes)) / len(points) if points else 0
+
+
+def uncovered_kits(objs, hashed, placeholder, region_of, corners_of, points_of):
+    """A [REGION] collection's kit meshes to keep under the piece shown, region by region (a collection can hold more than
+    one). Some cores keep part of the body in an armor region's kit mesh (the hashed "<id>_<id>_<region>" one, which is
+    never the piece shown): Chimera's right knee joint is in its knee pad region's kit, and every knee pad is
+    front-only, so the back of the knee was missing. A kit with geometry none of its region's pieces covers stays,
+    whole (trimmed to its uncovered faces it left jagged notches beside the pad, 2026-12-08).
+
+    Judged against all the region's pieces, not the one shown: against the one shown, the default armor would stay
+    under every smaller piece and show around it; Chimera's right knee kit is 36% outside all 13 pads together. Pieces
+    are judged by their box corners (`corners_of`), kits by their points (`points_of`), and a region without a kit
+    costs nothing. No kit: Ekur's placeholder boxes (24 vertices, no material); no piece: a named placeholder."""
+    kept = []
+    for region in dict.fromkeys(map(region_of, objs)):
+        mine = [x for x in objs if region_of(x) == region]
+        kits = [x for x in mine if hashed(x.name) and len(x.data.vertices) > 24 and any(s.material for s in x.material_slots)]
+        if not kits:
+            continue
+        pieces = [x for x in mine if not hashed(x.name) and not placeholder(x.name)]
+        kept += kits_to_keep(pieces, kits, corners_of, points_of)
+    return kept
+
+
+def kits_to_keep(pieces, kits, corners_of, points_of, share=0.05):
+    """The kits that hold geometry none of the pieces covers (`share` of their points or more outside every piece's box,
+    built from `corners_of`): body that must stay under whatever piece is shown."""
+    boxes = [box(c) for c in map(corners_of, pieces) if c]
+    return [k for k in kits if boxes and uncovered_share(points_of(k), boxes) >= share]
+
+
 def own_mesh(obj):
     """Give `obj` a mesh of its own when another object shares it: the bake rewrites the mesh (a bake UV layer, the plain
     material), so a shared one would hand the other piece this one's leftovers, and the per-piece cache would keep them."""
