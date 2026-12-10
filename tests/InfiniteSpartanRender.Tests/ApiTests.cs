@@ -1240,12 +1240,12 @@ public class BlenderRunnerTests
     }
 
     [Test]
-    public void APictureBlenderDiesOnBeforeItsRenderEnds_Fails()
+    public async Task APictureBlenderDiesOnBeforeItsRenderEnds_Fails()
     {
         var output = Path.Combine(_dir, "out.png");
         var runner = RunnerFor("echo x > \"$8\"; exit 137");
 
-        Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7, output, Head(Path.Combine(_dir, "head.png")), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7, output, Head(Path.Combine(_dir, "head.png")), CancellationToken.None));
     }
 
     [Test]
@@ -1262,11 +1262,11 @@ public class BlenderRunnerTests
     }
 
     [Test]
-    public void ThePictureAskedFor_HasNoMoreTimeForTheMorePictures()
+    public async Task ThePictureAskedFor_HasNoMoreTimeForTheMorePictures()
     {
         var runner = RunnerFor("sleep 2.5; echo x > \"$8\"", timeoutSeconds: 2);
 
-        Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), Head(Path.Combine(_dir, "head.png")), CancellationToken.None));
+        await Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), Head(Path.Combine(_dir, "head.png")), CancellationToken.None));
     }
 
     [Test]
@@ -1368,44 +1368,44 @@ public class BlenderRunnerTests
         listener.Start();
         var runner = RunnerFor("echo ISR_PHASE import 1.5; echo ISR_PHASE bake 7; echo not a phase; exit 4");
 
-        var e = Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7 with { Output = "glb" }, Path.Combine(_dir, "out.glb"), CancellationToken.None));
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7 with { Output = "glb" }, Path.Combine(_dir, "out.glb"), CancellationToken.None));
 
         lock (seen) Assert.That(seen, Is.EquivalentTo(new[] { ("import", "glb", 1.5), ("bake", "glb", 7.0) }));
         Assert.That(e!.Message, Does.Contain("not a phase").And.Not.Contain("ISR_PHASE"));
     }
 
     [Test]
-    public void ABlenderThatExitsNonZero_ThrowsWithItsOutput()
+    public async Task ABlenderThatExitsNonZero_ThrowsWithItsOutput()
     {
         var runner = RunnerFor("echo something broke; exit 3");
 
-        var e = Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), CancellationToken.None));
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), CancellationToken.None));
 
         Assert.That(e!.Message, Does.Contain("exited with 3").And.Contain("something broke"));
     }
 
     [Test]
-    public void ABlenderThatExitsZeroWithoutTheFile_Throws()
+    public async Task ABlenderThatExitsZeroWithoutTheFile_Throws()
     {
         var runner = RunnerFor("exit 0");
 
-        Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), CancellationToken.None));
     }
 
     [Test]
-    public void ABlenderThatRunsTooLong_IsKilled_AsATimeout()
+    public async Task ABlenderThatRunsTooLong_IsKilled_AsATimeout()
     {
         var runner = RunnerFor("exec sleep 30", timeoutSeconds: 1);
 
-        Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), CancellationToken.None));
+        await Assert.ThrowsAsync<TimeoutException>(() => runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), CancellationToken.None));
     }
 
     [Test]
-    public void AShutdown_IsACancellation_NotATimeout()
+    public async Task AShutdown_IsACancellation_NotATimeout()
     {
         var runner = RunnerFor("exec sleep 30");
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
 
-        Assert.CatchAsync<OperationCanceledException>(() => runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), cts.Token));
+        await Assert.CatchAsync<OperationCanceledException>(() => runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), cts.Token));
     }
 }

@@ -424,11 +424,11 @@ public class IntegrationTests
     }
 
     [Test]
-    public void APieceThatMatchesNothing_FailsTheRender()
+    public async Task APieceThatMatchesNothing_FailsTheRender()
     {
         var output = Path.Combine(_work, "no-such-part.glb");
 
-        var ex = Assert.ThrowsAsync<InvalidOperationException>(() => _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb", Parts = new() { new(1, 2) } }, output, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb", Parts = new() { new(1, 2) } }, output, CancellationToken.None));
 
         Assert.That(ex!.Message, Does.Contain("No mesh for parts"));
     }
