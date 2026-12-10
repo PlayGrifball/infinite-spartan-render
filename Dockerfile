@@ -36,7 +36,7 @@ RUN BLENDER_USER_RESOURCES=/opt/blenderhome/.config/blender/5.0 HOME=/tmp/h /opt
 # The in-cluster runner for the integration tests (--target runner; .github/workflows/runner-image.yml): GitHub's runner
 # image plus the .NET SDK and the same Blender, Ekur extension and libraries as the service image, so a job renders
 # for real from the data volume the service itself uses. No secrets, hooks or credentials of its own.
-FROM ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300 AS runner
+FROM ghcr.io/actions/actions-runner:2.339.0@sha256:10b27a808cadac719f97ba54e0aad3f97de2809fae33a9d7c0e7173147952359 AS runner
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends git curl libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libegl1 libx11-6 libxext6 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
