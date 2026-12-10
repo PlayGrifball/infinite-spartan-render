@@ -89,18 +89,18 @@ public class ClientTests
     }
 
     [Test]
-    public void ABadLoadout_ThrowsWithTheApisMessage()
+    public async Task ABadLoadout_ThrowsWithTheApisMessage()
     {
         var stub = new Stub((_, _) => Reply(HttpStatusCode.BadRequest, """{"error":"core must be one of: Mark VII"}"""));
 
-        var e = Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).SubmitAsync(new SpartanLoadout { Core = "Nope" }))!;
+        var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).SubmitAsync(new SpartanLoadout { Core = "Nope" })))!;
 
         Assert.That(e.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         Assert.That(e.Message, Is.EqualTo("core must be one of: Mark VII"));
     }
 
     [Test]
-    public void AFullQueue_ThrowsWithTheRetryAfter()
+    public async Task AFullQueue_ThrowsWithTheRetryAfter()
     {
         var stub = new Stub((_, _) =>
         {
@@ -109,7 +109,7 @@ public class ClientTests
             return r;
         });
 
-        var e = Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).SubmitAsync(new SpartanLoadout { Core = "Mark VII" }))!;
+        var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).SubmitAsync(new SpartanLoadout { Core = "Mark VII" })))!;
 
         Assert.That(e.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
         Assert.That(e.RetryAfter, Is.EqualTo(TimeSpan.FromSeconds(60)));
@@ -136,11 +136,11 @@ public class ClientTests
     }
 
     [Test]
-    public void Wait_ThrowsWhenTheApiForgotTheJob()
+    public async Task Wait_ThrowsWhenTheApiForgotTheJob()
     {
         var stub = new Stub((_, _) => Reply(HttpStatusCode.NotFound, """{"error":"No such job."}"""));
 
-        var e = Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).WaitAsync(new SpartanJob("abc", "queued"), TimeSpan.FromMilliseconds(1)))!;
+        var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).WaitAsync(new SpartanJob("abc", "queued"), TimeSpan.FromMilliseconds(1))))!;
 
         Assert.That(e.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
@@ -162,13 +162,13 @@ public class ClientTests
     }
 
     [Test]
-    public void Render_ThrowsWhenTheJobFails()
+    public async Task Render_ThrowsWhenTheJobFails()
     {
         var stub = new Stub((r, _) => r.Method == HttpMethod.Post
             ? Reply(HttpStatusCode.Accepted, """{"id":"abc","state":"queued","output":"png"}""")
             : Reply(HttpStatusCode.OK, """{"id":"abc","state":"failed","error":"The render failed; ask again."}"""));
 
-        var e = Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).RenderAsync(new SpartanLoadout { Core = "Mark VII" }, TimeSpan.FromMilliseconds(1)))!;
+        var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).RenderAsync(new SpartanLoadout { Core = "Mark VII" }, TimeSpan.FromMilliseconds(1))))!;
 
         Assert.That(e.Message, Is.EqualTo("The render failed; ask again."));
     }
