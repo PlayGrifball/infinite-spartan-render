@@ -126,14 +126,14 @@ A PNG has a transparent background (RGBA); the scene is still lit by the grey wo
 
 ## Courts
 
-The court of a Halo Infinite Forge map as a GLB, for a replay viewer (three.js). The caller posts the map file itself
+A Halo Infinite Forge map as a GLB, whole or only around its court, for a replay viewer (three.js). The caller posts the map file itself
 (`map.mvar`, as the game's UGC storage serves it); the service downloads nothing.
 
 ```
 POST /courts
 {
   "map": "<the map file, base64>",   // at most 32 MB decoded; more gets 413
-  "radius": 30,                      // optional: how far around the map's origin to export, in engine units (10 ft each), 1 to 100; left out = 30
+  "radius": 30,                      // optional: only this far around the map's origin, in engine units (10 ft each), 1 to 1000; left out or null = the whole map
   "draco": false                     // optional: Draco-compressed meshes (see below)
 }
 -> 202 { "id": "...", "state": "queued" }
@@ -144,11 +144,13 @@ GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done)
 
 A court is a job like a render: the same queue and the one slot (a court and a Spartan never run at once), the same
 limits (`MaxQueued`, `SubmitsPerMinute`, 503 and 429), the same optional `X-Api-Key`, and the same cache and sweep
-(`<cache>/courts/`). The id is a hash of the map's bytes, the radius, `draco`, the court scripts (`blender/court.py`,
+(`<cache>/courts/`). The id is a hash of the map's bytes, the radius (or that there is none), `draco`, the court scripts (`blender/court.py`,
 `blender/forge.py`, `blender/rig.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
-script or data folder exports it again. An export of a court takes about a minute (see below).
+script or data folder exports it again. An export takes minutes (see below).
 
-A court is the part of a map around its origin, and one request is kept within what that takes. The radius is
+Without a `radius` every object of the map is exported: `{ "map": "<base64>" }`. The file is then kilometres wide
+(a map's backdrop is part of it), with the court at the origin: a viewer frames the court, not the file's bounds,
+and needs a far plane to match. One request is kept within what a whole map takes. A radius is
 exported in whole units (30 and 30.2 are the same court, with the same id) and is at most `CourtMaxRadius`; a court
 beyond one of the other limits fails with the reason in `error`, and so does any court the map or the data can never
 give. Such a failure is remembered until the job is forgotten (a day) or the service restarts: the same request
@@ -157,16 +159,17 @@ like the others (see Settings), with these defaults:
 
 | Option | Default | What it bounds |
 |--------|---------|----------------|
-| `CourtMaxRadius` | 100 | the largest `radius` |
-| `CourtMaxObjects` | 3000 | the map's objects within the radius; refused before any model is read |
-| `CourtMaxPictures` | 300 | the pictures to bake (one for each mesh in each set of materials, a second for one that glows); refused before the bake |
-| `CourtMaxMegapixels` | 128 | those pictures' pixels together; refused before the bake |
-| `CourtTimeoutSeconds` | 600 | one export, well under a render's `TimeoutSeconds`; then it is stopped and fails as too long |
+| `CourtMaxRadius` | 1000 | the largest `radius` given as a number |
+| `CourtMaxObjects` | 10000 | the map's objects to place (all of them, or those within the radius); refused before any model is read |
+| `CourtMaxPictures` | 1000 | the pictures to bake (one for each mesh in each set of materials, a second for one that glows); refused before the bake |
+| `CourtMaxMegapixels` | 512 | those pictures' pixels together; refused before the bake |
+| `CourtTimeoutSeconds` | 1800 | one export; then it is stopped and fails as too long |
 | `CourtMaxQueued` | 2 | courts waiting for the slot (the one being exported is not counted); one more gets 503 with `Retry-After` |
 | `CourtMaxUploads` | 2 | maps being read from their requests at once (each is in memory until it is written to the work folder); one more gets 503 with `Retry-After` |
 
-A Grifball court at radius 30 to 40 has 250 to 360 objects within the radius, bakes about 35 pictures of 16
-megapixels together and takes one and a half to three minutes, so the defaults leave room several times over. The map file is
+A whole league map has about 2,000 to 2,200 objects, bakes 170 to 180 pictures of 50 megapixels together and takes
+five to six minutes; its court at radius 30 to 40 has 250 to 360 objects, 35 pictures of 16 megapixels and takes one
+and a half to three minutes. The defaults leave room several times over and still refuse what no map needs. The map file is
 read by Ekur's reader, which may take a minute over it and no longer. The maps of waiting courts are in the work
 folder (`<work>/courts/`) until their run ends; what a stopped service left there is deleted at the next start. The
 courts' cache folder has a generation marker of its own: a changed court script, Ekur or data folder drops every
@@ -238,9 +241,13 @@ replaces a swatch's three gradient colours in proportion to the layer's colour i
 the palette (254, 255) keeps the swatch's own colours (the firs and grass of maps are stored that way, so that much
 holds).
 
-A court of 255 placed objects (radius 40, 86 of them reaching in from beyond it) is 20.2 MB with 35 pictures, and
-takes 105 s to export: 59 s reading the models, 36 s baking; at radius 30 (143 objects) 16.2 MB and 78 s. The first
-export of a data folder measures every model of the map and takes about 90 s longer. With `"draco": true` the meshes are
+A whole map of 2,011 placed objects is 36 MB with 180 pictures and takes 340 s to export: 100 s reading the models,
+217 s baking; another of 1,855 objects 30 MB and 300 s. A picture has its full 32 texels a meter within 150 m of the
+map's origin and as much less as the nearest object that shows it is further out (half at 300 m), so the court is as
+sharp as before and the scenery costs a third less to bake; a surface kilometres across (a backdrop) still has one
+picture of at most 1024 px, which is coarse. A court of 255 placed objects (radius 40, 86 of them reaching in from
+beyond it) is 20.2 MB with 35 pictures and takes 100 s; at radius 30 (143 objects) 16.2 MB and 78 s, and the first
+such export of a data folder measures every model of the map and takes about 90 s longer. With `"draco": true` the meshes are
 Draco-compressed (`KHR_draco_mesh_compression`), several times smaller; a three.js `GLTFLoader` reads such a file only
 after `setDRACOLoader(new DRACOLoader())` with the decoder's path set, so it is off unless asked for.
 
@@ -274,7 +281,7 @@ results are still in the cache). A render that cannot load all its materials fai
 - No listing of the pieces and coatings a core has, and no gamertag input.
 - Only the default pose and camera.
 - Courts: materials the data does not describe (rocks, glass, light bridges, water) are neutral grey; no decals, normal
-  maps or cut-outs. Nothing of the map beyond the radius: no scenery, sky or lighting.
+  maps or cut-outs. No sky or lighting, and a backdrop kilometres across is one coarse picture.
 
 Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 

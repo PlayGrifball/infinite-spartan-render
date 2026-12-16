@@ -362,6 +362,9 @@ print(f"Pictures to bake: {pictures} pixels: {pixels}", flush=True)
 problem = forge.over(limits, tally.objects, pictures, pixels)
 if problem:
     refuse(problem)
+# The placed objects are out of the scene while the masters are baked: every bake reads the whole scene first, and a
+# whole map's thousands of objects would be read again for each picture
+scene.collection.children.unlink(collection)
 
 baked = materials.bake()
 for mesh in bpy.data.meshes:
@@ -373,6 +376,7 @@ for mesh in bpy.data.meshes:
             mesh.uv_layers.remove(mesh.uv_layers[0])
 phase("materials")
 
+scene.collection.children.link(collection)
 root = bpy.data.objects.new("court", None)
 root.matrix_world = Matrix(forge.ROOT).to_4x4()
 court.root_all(root)
