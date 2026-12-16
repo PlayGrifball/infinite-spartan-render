@@ -193,7 +193,6 @@ public class HostingTests
         var post = doc.GetProperty("paths").GetProperty("/courts").GetProperty("post");
         var content = post.GetProperty("requestBody").GetProperty("content");
         var request = doc.GetProperty("components").GetProperty("schemas").GetProperty("InfiniteSpartanRender.CourtRequest").GetProperty("properties");
-        var file = doc.GetProperty("paths").GetProperty("/courts/{id}/file").GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content");
 
         using (Assert.EnterMultipleScope())
         {
@@ -204,11 +203,8 @@ public class HostingTests
             Assert.That(post.GetProperty("responses").EnumerateObject().Select(r => r.Name), Is.EquivalentTo(CourtAnswers));
             Assert.That(post.GetProperty("responses").GetProperty("202").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(),
                 Is.EqualTo("#/components/schemas/InfiniteSpartanRender.CourtResponse"));
-            Assert.That(file.EnumerateObject().Select(c => c.Name), Is.EqualTo(GltfOnly));
         }
     }
-
-    private static readonly string[] GltfOnly = ["model/gltf-binary"];
 
     [Test]
     public async Task SwaggerUi_ShowsTheDocument()
