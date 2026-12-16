@@ -54,8 +54,15 @@ public class CourtTests
         public async Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken)
         {
             await Work(cancellationToken);
-            Order.Enqueue("spartan");
+            Order.Enqueue($"spartan {loadout.Output} {loadout.Framing}");
             await File.WriteAllTextAsync(outputPath, "spartan", cancellationToken);
+        }
+
+        public async Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
+        {
+            await Work(cancellationToken);
+            Order.Enqueue("animations");
+            await File.WriteAllTextAsync(outputPath, "clips", cancellationToken);
         }
 
         public async Task<CourtCounts> RunCourtAsync(CourtJob court, string outputPath, CancellationToken cancellationToken)
@@ -528,25 +535,77 @@ public class CourtTests
         }
     }
 
+    private Task<HttpResponseMessage> Spartan(string? priority, string output = "png") =>
+        _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", armor = new Dictionary<string, string>(), output, size = "small", priority });
+
+    private static async Task<string> IdOf(HttpResponseMessage response) => (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+
+    private async Task WhenRan(int jobs)
+    {
+        for (var i = 0; i < 300 && _runner.Order.Count < jobs; i++) await Task.Delay(20);
+    }
+
     [Test]
-    public async Task WhenTheSlotFrees_AWaitingRenderIsTakenBeforeAWaitingCourt_HoweverLongTheCourtWaited()
+    public async Task AFreedSlot_TakesAnAnimationFile_ThenASpartanAPersonAskedFor_ThenACourt_ThenTheOtherSpartans()
+    {
+        Directory.CreateDirectory(Path.Combine(_data, "anims", "spartan_armor"));
+        var gate = new TaskCompletionSource();
+        _runner.Gate = gate.Task;
+        await WhenIn(await Post(), "running");
+        // Asked for in the opposite order of their classes
+        await Spartan(null);
+        await Spartan("background", "glb");
+        await Post(Body(radius: 20));
+        var asked = await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", armor = new Dictionary<string, string>(), output = "png", size = "small", framing = "head", priority = "asked" });
+        var animations = await _client.GetAsync("/spartan-animations/hammer");
+
+        gate.SetResult();
+        await WhenRan(6);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(asked.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
+            Assert.That(animations.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable), "being made: ask again");
+            Assert.That(_runner.Order, Is.EqualTo(ByClass), "a map goes before every Spartan but the ones a person is waiting for; the two background ones in the order they came");
+        }
+    }
+
+    private static readonly string[] ByClass = ["court 30", "animations", "spartan png head", "court 20", "spartan png body", "spartan glb body"];
+
+    [Test]
+    public async Task ASpartanWaitingInTheBackground_ThatAPersonThenAsksFor_GoesBeforeTheCourts_AndIsStillOneRender()
     {
         var gate = new TaskCompletionSource();
         _runner.Gate = gate.Task;
-        var first = await Post();
-        await WhenIn(first, "running");
-        var waiting = await Post(Body(radius: 20));
-        var spartan = await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", armor = new Dictionary<string, string>(), output = "png", size = "small" });
-        var spartanId = (await spartan.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        await WhenIn(await Post(), "running");
+        var background = await IdOf(await Spartan(null));
+        await Post(Body(radius: 20));
 
+        var asked = await IdOf(await Spartan("asked"));
         gate.SetResult();
-        await WhenIn(waiting, "done");
-        for (var i = 0; i < 200 && !File.Exists(Path.Combine(_cache, spartanId + ".png")); i++) await Task.Delay(20);
+        await WhenRan(3);
+        await Task.Delay(100);
 
-        Assert.That(_runner.Order, Is.EqualTo(Court30ThenTheSpartanThenCourt20), "a whole map takes minutes: a profile's render does not wait behind the courts that came before it");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(asked, Is.EqualTo(background), "how it is asked for is no part of what is rendered");
+            Assert.That(_runner.Order, Is.EqualTo(RaisedSpartanThenCourt));
+        }
     }
 
-    private static readonly string[] Court30ThenTheSpartanThenCourt20 = ["court 30", "spartan", "court 20"];
+    private static readonly string[] RaisedSpartanThenCourt = ["court 30", "spartan png body", "court 20"];
+
+    [Test]
+    public async Task APriorityThatIsNeitherAskedNorBackground_Is400()
+    {
+        var response = await Spartan("urgent");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("priority must be asked or background"));
+        }
+    }
 
     [Test]
     public async Task TheQueueDepth_CountsTheWaitingCourtsToo()
@@ -1501,5 +1560,90 @@ public class CourtRunnerTests
         await runner.RunCourtAsync(Job, Path.Combine(_dir, "out.glb"), CancellationToken.None);
 
         lock (seen) Assert.That(seen.Where(s => s.Output == "court"), Is.EquivalentTo(new[] { ("map", "court", 0.9), ("import", "court", 14.3) }));
+    }
+}
+
+public class WorkQueueTests
+{
+    private static QueuedJob Job(string id) => new(id, new Loadout(), default, null);
+
+    private static QueuedCourt Court(string id) => new(id, new CourtJob(id, null, false), default, null);
+
+    [Test]
+    public void TheFirstOfTheHighestClassIsTaken_AndWithinAClassTheOneThatCameFirst()
+    {
+        var queue = new WorkQueue();
+        queue.TryAdd(Job("b1"), WorkClass.Background);
+        queue.TryAdd(Court("c1"), WorkClass.Court);
+        queue.TryAdd(Job("a1"), WorkClass.Asked);
+        queue.TryAdd(Job("b2"), WorkClass.Background);
+        queue.TryAdd(new QueuedAnimations("n1", new AnimationsJob("hammer", false), default, null), WorkClass.Animations);
+        queue.TryAdd(Job("a2"), WorkClass.Asked);
+
+        var taken = Enumerable.Range(0, 7).Select(_ => queue.Take()?.Id).ToList();
+
+        Assert.That(taken, Is.EqualTo(new[] { "n1", "a1", "a2", "c1", "b1", "b2", null }));
+    }
+
+    private static readonly string[] AskedThenRaisedThenBackground = ["a1", "b2", "b1"];
+    private static readonly string[] BothCourts = ["c1", "c2"];
+
+    [Test]
+    public void ABackgroundJobIsRaisedOnce_BehindTheAskedOnesAlreadyWaiting()
+    {
+        var queue = new WorkQueue();
+        queue.TryAdd(Job("b1"), WorkClass.Background);
+        queue.TryAdd(Job("b2"), WorkClass.Background);
+        queue.TryAdd(Job("a1"), WorkClass.Asked);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(queue.Raise("b2"), Is.True);
+            Assert.That(queue.Raise("b2"), Is.False, "it is asked for already");
+            Assert.That(queue.Raise("a1"), Is.False);
+            Assert.That(queue.Raise("gone"), Is.False);
+            Assert.That(queue.Count, Is.EqualTo(3));
+            Assert.That(Enumerable.Range(0, 3).Select(_ => queue.Take()?.Id), Is.EqualTo(AskedThenRaisedThenBackground));
+        }
+    }
+
+    [Test]
+    public async Task OnlySoManyRendersWait_TheCourtsHaveALimitOfTheirOwn_AndAWaitEndsForEachJobAdded()
+    {
+        var queue = new WorkQueue();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(queue.TryAdd(Job("b1"), WorkClass.Background, most: 2), Is.True);
+            Assert.That(queue.TryAdd(Court("c1"), WorkClass.Court), Is.True);
+            Assert.That(queue.TryAdd(Job("a1"), WorkClass.Asked, most: 2), Is.True);
+            Assert.That(queue.TryAdd(Job("a2"), WorkClass.Asked, most: 2), Is.False, "two renders wait already; the court is not one of them");
+            Assert.That(queue.TryAdd(Court("c2"), WorkClass.Court, most: 2), Is.True);
+            Assert.That(queue.TakeCourts().Select(c => c.Id), Is.EqualTo(BothCourts));
+            Assert.That(queue.Count, Is.EqualTo(2));
+        }
+        using var soon = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        for (var i = 0; i < 4; i++) await queue.WaitAsync(soon.Token);
+        Assert.That(new[] { queue.Take()?.Id, queue.Take()?.Id, queue.Take()?.Id }, Is.EqualTo(new[] { "a1", "b1", null }), "a court taken away leaves a wait that finds nothing");
+    }
+
+    [Test]
+    public void HowARenderIsAskedFor_IsNoPartOfItsId_AndASetCarriesItToItsSixRenders()
+    {
+        var loadout = new Loadout { Core = "Mark VII" };
+        var set = new SpartanSetRequest { Core = "Mark VII", Stance = 1 };
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((loadout with { Priority = "asked" }).Id("r"), Is.EqualTo(loadout.Id("r")));
+            Assert.That((loadout with { Priority = "background" }).Id("r"), Is.EqualTo(loadout.Id("r")));
+            Assert.That((set with { Priority = "asked" }).Id("r"), Is.EqualTo(set.Id("r")));
+            Assert.That((set with { Priority = "asked" }).Items().Select(i => i.Loadout.Asked()), Is.All.True);
+            Assert.That(set.Items().Select(i => i.Loadout.Asked()), Is.All.False);
+            Assert.That((loadout with { Priority = "background" }).Asked(), Is.False);
+            Assert.That((loadout with { Priority = "now" }).Validate(["Mark VII"]), Is.EqualTo("priority must be asked or background"));
+            Assert.That((set with { Priority = "now" }).Validate(["Mark VII"]), Is.EqualTo("priority must be asked or background"));
+            Assert.That((loadout with { Priority = "" }).Validate(["Mark VII"]), Is.Null);
+        }
     }
 }

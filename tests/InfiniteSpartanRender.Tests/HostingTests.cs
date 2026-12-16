@@ -109,11 +109,11 @@ public class HostingTests
         ["ErrorResponse"] = "error:string",
         ["JobResponse"] = "id:string output:string state:string",
         ["JobStatusResponse"] = "error:string? id:string state:string",
-        ["Loadout"] = "armor:{string}? bodyType:string? coating:string? core:string disableDamage:boolean extraPoses:integer[]? framing:string hasExtraPoses:boolean leftArm:string? leftLeg:string? output:string parts:PartId[]? rightArm:string? rightLeg:string? size:string stance:integer? visor:string? weapon:string? weaponCoating:string? weaponCoatings:{string}?",
+        ["Loadout"] = "armor:{string}? bodyType:string? coating:string? core:string disableDamage:boolean extraPoses:integer[]? framing:string hasExtraPoses:boolean leftArm:string? leftLeg:string? output:string parts:PartId[]? priority:string? rightArm:string? rightLeg:string? size:string stance:integer? visor:string? weapon:string? weaponCoating:string? weaponCoatings:{string}?",
         ["PartId"] = "permutation:integer region:integer",
         ["SetItemResponse"] = "name:string output:string state:string url:string",
         ["SetResponse"] = "id:string items:SetItemResponse[] state:string",
-        ["SpartanSetRequest"] = "armor:{string}? bodyType:string? coating:string? core:string disableDamage:boolean extraPoses:integer[]? leftArm:string? leftLeg:string? parts:PartId[]? rightArm:string? rightLeg:string? size:string stance:integer? visor:string? weapon:string? weaponCoating:string? weaponCoatings:{string}?",
+        ["SpartanSetRequest"] = "armor:{string}? bodyType:string? coating:string? core:string disableDamage:boolean extraPoses:integer[]? leftArm:string? leftLeg:string? parts:PartId[]? priority:string? rightArm:string? rightLeg:string? size:string stance:integer? visor:string? weapon:string? weaponCoating:string? weaponCoatings:{string}?",
     };
 
     private static readonly string[] JsonOnly = ["application/json"];

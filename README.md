@@ -19,6 +19,7 @@ POST /spartans
   "parts": [ { "region": -592012529, "permutation": 1704860283 } ],   // optional: pieces by the game's ids
   "coating": "1120495519",
   "visor": "2024 FaZE Launch",
+  "priority": "asked",  // optional: asked = a person is waiting for this render; background or left out = nobody is (see The queue)
   "bodyType": "Small",  // optional: Small | Medium | Large; left out = Medium
   "leftArm": "Half",    // optional prosthetics: arms None | Extremity | Half | Full, legs (leftLeg, rightLeg) None | Full; left out = None
   "output": "png",     // png | glb
@@ -182,8 +183,14 @@ GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done)
 
 A court is a job like a render: the one slot (a court and a Spartan never run at once), the same
 limits (`MaxQueued`, `SubmitsPerMinute`, 503 and 429), the same optional `X-Api-Key`, and the same cache and sweep
-(`<cache>/courts/`). Courts wait in a queue of their own behind the renders: when the slot frees, a waiting render is
-taken before a waiting court, however long the court has waited (a whole map takes minutes, a render seconds). The id is a hash of the map's bytes, the radius (or that there is none), `draco`, the court scripts (`blender/court.py`,
+(`<cache>/courts/`).
+
+**The queue.** When the slot frees it takes, of what is waiting: an animation file first (seconds, and a viewer waits
+for it); then a Spartan render a person asked for (`"priority": "asked"` in the body of `POST /spartans` or
+`POST /spartan-sets`); then a court; then every other Spartan render (`"priority": "background"` or none: a re-render
+nobody is waiting for). Within a class, the one that came first; nothing that runs is interrupted. The priority is no
+part of a render's id: the same loadout asked for both ways is one render and one file, and a render waiting in the
+background that is then asked for with `"priority": "asked"` moves up to the asked ones. Any other value is a 400. The id is a hash of the map's bytes, the radius (or that there is none), `draco`, the court scripts (`blender/court.py`,
 `blender/forge.py`, `blender/rig.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
 script or data folder exports it again. An export takes minutes (see below).
 
