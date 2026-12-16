@@ -219,6 +219,17 @@ def bake_plan(skins):
     return pictures, pixels
 
 
+def coarsest(skins, count=5):
+    """The baked pictures that are thinnest on their surface, for the export's log: the mesh, its surface (m2), the
+    picture's side and how many texels that leaves along a meter."""
+    rows = []
+    for skin in skins:
+        side = picture_size(skin.area, nearest(skin.instances))
+        rows.append((side / math.sqrt(skin.area) if skin.area > 0 else math.inf, skin, side))
+    rows.sort(key=lambda row: row[0])
+    return [f"Coarse picture: {skin.mesh.name} {skin.area:.0f} m2 in {side} px, {texels:.2f} texels a meter" for texels, skin, side in rows[:count]]
+
+
 # How long Ekur's reader may take over a map file (seconds; a real one takes about one): the file is anyone's bytes.
 MAP_SECONDS = 60
 # Beyond this (engine units, or times its size) a map object's position or scale is no real one.

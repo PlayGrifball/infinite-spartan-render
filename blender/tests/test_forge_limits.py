@@ -382,3 +382,14 @@ def test_an_object_with_nothing_to_show_beyond_the_radius_is_still_one_the_radiu
     tally = court.add([item(2), item(404, (0.0, -60.0, 0.0))], 30)
 
     assert tally.beyond == 1 and tally.everything() is None, "the whole map would count it among its objects"
+
+
+def test_the_log_names_the_pictures_that_are_thinnest_on_their_surface():
+    def named(name, area, distance=0.0):
+        made = skin(area, distance=distance)
+        made.mesh = SimpleNamespace(name=name)
+        return made
+
+    lines = forge.coarsest([named("post", 4.0), named("ring", 4.0e6), named("hill", 10000.0, 600.0), named("none", 0.0)], count=2)
+
+    assert lines == ["Coarse picture: ring 4000000 m2 in 1024 px, 0.51 texels a meter", "Coarse picture: hill 10000 m2 in 1024 px, 10.24 texels a meter"]

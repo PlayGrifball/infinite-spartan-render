@@ -431,6 +431,8 @@ for line in tally.notes():
 # Before any picture is baked: the bake is what takes the time and the memory
 pictures, pixels = forge.bake_plan(materials.skins.values())
 print(f"Pictures to bake: {pictures} pixels: {pixels}", flush=True)
+for line in forge.coarsest(materials.skins.values()):
+    print(line, flush=True)
 problem = forge.over(limits, tally.objects, pictures, pixels, whole)
 if problem:
     refuse(problem)
