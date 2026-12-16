@@ -698,15 +698,14 @@ class Materials:
 
     def glass_look(self, probed, at):
         """Forge's glass: one colour (its control picture's mean along its gradient), roughness and metal, and as
-        see-through as its alpha picture says: that picture holds how transparent the glass is, as the object's
-        name does (Glass Transparent 80%)."""
+        solid as its alpha picture, which is the alpha its shader writes."""
         colours = [probed.at(offset, 3) for offset in (at.bottom, at.mid, at.top)]
-        mean, clear = self.mean(probed.textures.get(at.control)), self.mean(probed.textures.get(at.alpha))
+        mean, solid = self.mean(probed.textures.get(at.control)), self.mean(probed.textures.get(at.alpha))
         black, white, metallic = probed.one(at.black), probed.one(at.white), probed.one(at.metallic)
-        if None in colours or None in (mean, clear, black, white, metallic):
+        if None in colours or None in (mean, solid, black, white, metallic):
             return None
         look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2),
-                    round(_clamp(metallic), 2), alpha=round(_clamp(1 - clear[0]), 2))
+                    round(_clamp(metallic), 2), alpha=round(_clamp(solid[0]), 2))
         return Paint(look, "its glass shader's colour, roughness, metal and alpha picture")
 
     def bridge_look(self, probed, at):

@@ -146,7 +146,7 @@ A court is a job like a render: the same queue and the one slot (a court and a S
 limits (`MaxQueued`, `SubmitsPerMinute`, 503 and 429), the same optional `X-Api-Key`, and the same cache and sweep
 (`<cache>/courts/`). The id is a hash of the map's bytes, the radius, `draco`, the court scripts (`blender/court.py`,
 `blender/forge.py`, `blender/rig.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
-script or data folder exports it again. An export of a court takes about a minute (see below).
+script or data folder exports it again. An export of a court takes a minute or two (see below).
 
 `blender/court.py` reads the map with Ekur, and for every object within `radius` of the map's origin (measured on the
 ground) picks the model Ekur's own Forge map import picks, imports each model once and places the objects as nodes
@@ -199,8 +199,7 @@ left out:
   water, which is what the game shows where nothing lies under the plane; `water_roughness`; and the first of its two
   wave normal pictures (`waterLayer1_normal_texture`) at `water_normalIntensity`, repeated over the plane. The
   shader's reflection of the sky, refraction, foam, caustics, second wave layer and the waves' motion are left out.
-  The picture's transform (0.15) is taken as repeats along an engine unit of the plane, one every 20 m: that is not
-  proven against the game.
+  The shader reads the picture at the world position times its transform (0.15), so it repeats every 20 m.
 - **Rocks**: a rock's shader blends three layers by a mask picture and their heights; its mask shows the third all
   over, so that layer is the rock: its control picture's gradient channel run through the layer's bottom, middle and
   top colours (`baseColorTexture`), its roughness channel between `roughness_black` and `roughness_white`
@@ -210,12 +209,13 @@ left out:
 - **Snow and ice** (snow clumps, ice sheets): the first of their shader's layers, the one under the others, made
   the same way as a rock's; the layers over it (much the same colours), the snow the shader lays on faces that look
   up, and the tint of the object's own colour picture are left out.
-- **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal, as see-through
-  as its alpha picture says. That picture holds how transparent the glass is, as the object's name does (Glass
-  Transparent 80% holds 0.83), so the opacity is one minus it: read from the names, not proven against the game.
-- **Light bridges**: the panel is its `Color_Emissive`, as its colour and its glow, at the least density the shader
-  gives it (`Density_Add`); the patterns that move over it are left out. The beam inside it, which the game adds to
-  what is behind it (glTF cannot), is its tint as a glow, as solid as its soft-edged alpha picture times its mask
+- **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal, and the alpha
+  its shader writes: its alpha picture as it is (0.83 for Glass Transparent 80%, which is a dark, mostly solid pane;
+  the 10% one is the clearest).
+- **Light bridges**: the game adds a bridge's light to what is behind it and hides nothing (its shaders write no
+  alpha), which glTF cannot do, so both of its meshes are a see-through glow. The panel is its `Color_Emissive`, as
+  its colour and its glow, as solid as the least density its shader gives the light (`Density_Add`); the patterns
+  that move over it are left out. The beam inside it is its tint, as solid as its soft-edged alpha picture times its mask
   make it on the whole.
 
 These repeated pictures are small (512 px a side, made once for a material and shared by every object that shows it),
@@ -247,8 +247,9 @@ replaces a swatch's three gradient colours in proportion to the layer's colour i
 the palette (254, 255) keeps the swatch's own colours (the firs and grass of maps are stored that way, so that much
 holds).
 
-A court of 169 placed objects (radius 40) is 14.6 MB, 1.9 MB of it 34 pictures, and takes 80 s to export: 40 s
-reading the models, 33 s baking; at radius 30 (110 objects) 7.1 MB and 55 s. With `"draco": true` the meshes are
+A court of 168 placed objects (radius 40) is 15.3 MB, 2.1 MB of it 37 pictures, and takes about 105 s to export: 60 s
+reading the models and making the repeated pictures (the game's own are up to 4096 px a side), 37 s baking; at
+radius 30 (109 objects) 7.7 MB and 64 s. With `"draco": true` the meshes are
 Draco-compressed (`KHR_draco_mesh_compression`), several times smaller; a three.js `GLTFLoader` reads such a file only
 after `setDRACOLoader(new DRACOLoader())` with the decoder's path set, so it is off unless asked for.
 
