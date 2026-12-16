@@ -212,18 +212,51 @@ def bake_plan(skins):
     """What baking the skins takes, before any of it is done: how many pictures (a skin that may glow has a second
     one, its emission) and how many pixels they have together."""
     pictures = pixels = 0
-    for skin in skins:
+    skins = list(skins)
+    for skin in baked_skins(skins):
         passes = 2 if any(paint.graph.glow for paint in skin.paints.values()) else 1
         pictures += passes
         pixels += passes * picture_size(skin.area, nearest(skin.instances)) ** 2
     return pictures, pixels
 
 
+# A picture with fewer texels than this along a meter of its surface, at the largest a picture may be, is no picture
+# of that surface (a backdrop kilometres across comes to a texel every 80 m): such a surface repeats its material's
+# own pictures instead, where the material has them to repeat.
+TILED_BELOW = 2.0
+
+
+def thin(skin):
+    """Whether a skin's largest picture would be too thin on its surface to show it."""
+    return skin.area > 0 and LARGEST_PICTURE / math.sqrt(skin.area) < TILED_BELOW
+
+
+def repeated(skin):
+    """Whether a skin can repeat its materials' pictures instead of being baked: each of its paints has tiles, read
+    the same way (a mesh has one set of texture coordinates in the file)."""
+    frames = {paint.tiles[3:] if paint.tiles is not None else None for paint in skin.paints.values()}
+    return len(frames) == 1 and None not in frames
+
+
+def tiled_skins(skins):
+    """The skins that repeat pictures instead of being baked: those of a mesh one of whose skins is too thin to
+    bake (all of that mesh's, since its coordinates are either the bake's or the tiles'), where they can."""
+    skins = list(skins)
+    meshes = {skin.mesh.name for skin in skins if thin(skin) and repeated(skin)}
+    return [skin for skin in skins if meshes and skin.mesh.name in meshes and repeated(skin)]
+
+
+def baked_skins(skins):
+    skins = list(skins)
+    tiled = {id(skin) for skin in tiled_skins(skins)}
+    return [skin for skin in skins if id(skin) not in tiled]
+
+
 def coarsest(skins, count=5):
     """The baked pictures that are thinnest on their surface, for the export's log: the mesh, its surface (m2), the
     picture's side and how many texels that leaves along a meter."""
     rows = []
-    for skin in skins:
+    for skin in baked_skins(skins):
         side = picture_size(skin.area, nearest(skin.instances))
         rows.append((side / math.sqrt(skin.area) if skin.area > 0 else math.inf, skin, side))
     rows.sort(key=lambda row: row[0])
@@ -631,7 +664,8 @@ class Graph(NamedTuple):
 class Paint(NamedTuple):
     """How one material of an object is shown. `look` is the flat part, and all of it without a `graph` or `tiles`;
     with a graph the colour is the picture baked from it, and the look gives the roughness and metal; with tiles (a
-    Tiles) the look is what the pictures repeated over the surface come to, for where they cannot be shown. `real`
+    Tiles) the look is what the pictures repeated over the surface come to, for where they cannot be shown. With
+    both it is baked, unless its surface is too large for a picture (tiled_skins): then the tiles show. `real`
     says whether that is the game's own look, and `why` what it was made from, or what the data lacks. `name` is the
     material it was decided from when that is not the mesh's own (an object's own material: OWN)."""
     look: Look
@@ -704,6 +738,10 @@ def restyle(style, custom, swatches):
 PROBE = "probe"
 WATER_SHADER, ROCK_SHADER, GLASS_SHADER, BRIDGE_SHADER, BEAM_SHADER = -1926097993, -1266602220, 1266253794, 1814234000, 1924643363
 SNOW_SHADER, ICE_SHADER = 2066876511, 2123813020
+FOLIAGE_SHADER = -584670765
+# nnrt_map_texture and grayscale_map_texture (their indices), top_color, mid_color, bottom_color,
+# roughness_remap_white and _black, ac_threshold, surface_color_tint
+FOLIAGE_AT = SimpleNamespace(normal=8, control=36, top=64, mid=80, bottom=96, white=108, black=112, cut=156, tint=196)
 # fog_color_btm, water_roughness, waterLayer1_normal_texture (its index and its transform), water_normalIntensity
 WATER_AT = SimpleNamespace(deep=560, roughness=332, normal=40, transform=48, strength=96)
 # The third of a rock's three layers, which its mask shows all over: layer3_bottom_color, _mid_color, _top_color,
@@ -725,9 +763,15 @@ BRIDGE_AT = SimpleNamespace(glow=48, strength=60, least=112, opacity=456)
 BEAM_AT = SimpleNamespace(tint=48, alpha=148, strength=188, mask=116, bias=144)
 SHADERS = {WATER_SHADER: ("water_look", WATER_AT), ROCK_SHADER: ("layer_look", ROCK_AT), SNOW_SHADER: ("layer_look", SNOW_AT),
            ICE_SHADER: ("layer_look", ICE_AT), GLASS_SHADER: ("glass_look", GLASS_AT), BRIDGE_SHADER: ("bridge_look", BRIDGE_AT),
-           BEAM_SHADER: ("beam_look", BEAM_AT)}
+           BEAM_SHADER: ("beam_look", BEAM_AT), FOLIAGE_SHADER: ("foliage_look", FOLIAGE_AT)}
 # The channels of a control picture ("rohg"): roughness, occlusion, height and where along its gradient the colour is.
 ROUGH_CHANNEL, GRADIENT_CHANNEL = 0, 3
+RED, GREEN, BLUE = 0, 1, 2
+# A swatch's gradient picture: where along its gradient the colour is in red, its roughness in blue. A swatch's
+# roughness is scaled by a quarter of its roughness amount (4 leaves it as it is).
+SWATCH_GRADIENT, SWATCH_ROUGH, SWATCH_ROUGHNESS = RED, BLUE, 4.0
+# Foliage: a "got" picture (gradient, occlusion, transparency) and an "nnrt" one (normal x and y, roughness, translucency)
+FOLIAGE_GRADIENT, FOLIAGE_CUT, FOLIAGE_ROUGH = RED, BLUE, BLUE
 # The coordinates a tiled picture is read through: the mesh's first or second set, or the surface's own x and y.
 FIRST, SECOND, FLAT = "UV0", "UV1", "flat"
 
@@ -798,17 +842,30 @@ COLOUR_TILE, NORMAL_TILE, ROUGH_TILE = "colour", "normal", "rough"
 def tile_texels(kind, spec, source, numpy):
     """One of a tiled material's pictures as rows of red, green and blue texels, from the rows of stored channels of
     the game's picture it is made from (`source`, a numpy array; numpy is court.py's). `spec` is the Tiles' entry:
-    for the colours a control picture's gradient channel through the layer's three colours, sRGB-encoded; for the
-    normals the game's two channels made three; for the roughness (with the material's metal added to the entry) what
-    glTF reads: roughness in green, metal in blue."""
+    for the colours a picture's gradient channel through the layer's three colours, sRGB-encoded, with a fourth
+    value, how solid the texel is, when the entry names the channel that says so (a cut-out); for the
+    normals the game's two channels made three; for the roughness (with the material's metal put in the entry after
+    its black and white) what glTF reads: roughness in green, metal in blue. The channels are a control picture's
+    unless the entry names others (Tiles)."""
     if kind == COLOUR_TILE:
-        levels = numpy.rint(source[..., GRADIENT_CHANNEL] * (STEPS - 1)).astype(numpy.int32)
-        return numpy.array(gradient_picture(*spec[1:4]), dtype=numpy.float32)[levels]
+        levels = numpy.rint(source[..., _entry(spec, 4, GRADIENT_CHANNEL)] * (STEPS - 1)).astype(numpy.int32)
+        colours = numpy.array(gradient_picture(*spec[1:4]), dtype=numpy.float32)[levels]
+        cut = _entry(spec, 5, None)
+        return colours if cut is None else numpy.concatenate([colours, source[..., cut:cut + 1].astype(numpy.float32)], axis=-1)
     if kind == NORMAL_TILE:
         return numpy.stack(normal_texel(source[..., 0], source[..., 1], spec[1]), axis=-1)
     black, white, metallic = spec[1:4]
-    rough = numpy.clip(black + (white - black) * source[..., ROUGH_CHANNEL], 0.0, 1.0)
+    rough = numpy.clip(black + (white - black) * source[..., _entry(spec, 4, ROUGH_CHANNEL)], 0.0, 1.0)
     return numpy.stack([numpy.ones_like(rough), rough, numpy.full_like(rough, metallic)], axis=-1)
+
+
+def _entry(spec, index, default):
+    return spec[index] if len(spec) > index else default
+
+
+def rough_entry(rough, metallic):
+    """A Tiles' roughness entry with the material's metal in it, as tile_texels reads it."""
+    return (*rough[:3], metallic, *rough[3:])
 
 
 def tile_coordinates(tiles, size, own, flat):
@@ -837,14 +894,18 @@ class Tiles(NamedTuple):
     """The pictures a material repeats over a surface, each made from one of the game's own: `colour` (a control
     picture's file, and the bottom, middle and top colours its gradient channel runs through), `normal` (a normal
     picture's file and its strength) and `rough` (a control picture's file, and the roughness its black and white
-    stand for). `source` is what they are read through (FIRST, SECOND or FLAT), `scale` how often they repeat along
-    it (for FLAT: along an engine unit) and `offset` where they start."""
+    stand for). A picture that is no control picture names its channels after those: `colour` the one the gradient
+    is in and, for a cut-out, the one that says how solid a texel is; `rough` the one the roughness is in. `source`
+    is what they are read through (FIRST, SECOND or FLAT), `scale` how often they repeat along
+    it (for FLAT: along an engine unit) and `offset` where they start. `cut` is how solid a texel of a cut-out must
+    be to show at all (leaves: the file's alphaCutoff)."""
     colour: tuple = None
     normal: tuple = None
     rough: tuple = None
     source: str = FIRST
     scale: tuple = (1.0, 1.0)
     offset: tuple = (0.0, 0.0)
+    cut: float = None
 
 
 class Materials:
@@ -872,6 +933,8 @@ class Materials:
         self.surface = {}
         self.tiled = {}
         self.frames = {}
+        self.repeating = []
+        self.bare = {}
 
     def picture(self, bitmap):
         """A bitmap's picture: the one the dumper's research mode wrote for a shader the dump does not describe, else
@@ -919,7 +982,29 @@ class Materials:
         layers = [self.repaint(custom, i, layer) for i, layer in enumerate(layers)]
         most = main_look(layers, self.covers(material.get("textures") or {})) or NEUTRAL
         glow = any(layer and not layer.get("disabled") and layer.get("emissive_amount") for layer in layers)
-        return blended(material, Paint(Look(WHITE, most.roughness, most.metallic), "baked from its layers", True, Graph(name, style, custom, glow)))
+        main = next((layer for layer in layers if layer and not layer.get("disabled") and layer_look(layer) == most), None)
+        return blended(material, Paint(Look(WHITE, most.roughness, most.metallic), "baked from its layers", True, Graph(name, style, custom, glow),
+                                       self.swatch_tiles(main, info)))
+
+    def swatch_tiles(self, layer, info):
+        """A layer's own pictures as the game repeats them over a surface (its swatch's gradient picture through its
+        three colours, its roughness and, where they repeat alike, its bumps): what a surface too large for a baked
+        picture shows of its material, all over (a layered material's other layers are then not shown). None when
+        the data folder lacks the gradient picture."""
+        if not layer or any(key not in layer for key in GRADIENT):
+            return None
+        picture = bitmap_file(self.data, layer.get("gradient_bitmap"))
+        density, repeat = info.get("texel_density") or (1.0, 1.0), layer.get("gradient_transform") or (1.0, 1.0)
+        scale = (density[0] * repeat[0], density[1] * repeat[1])
+        if picture is None or not all(scale):
+            return None
+        bumps = bitmap_file(self.data, layer.get("normal_bitmap"))
+        alike = tuple(layer.get("normal_transform") or (1.0, 1.0)) == tuple(repeat)
+        amount = (layer.get("roughness") or SWATCH_ROUGHNESS) / SWATCH_ROUGHNESS
+        black, white = (_clamp(layer.get(key, 0.8) * amount) for key in ("roughness_black", "roughness_white"))
+        colours = tuple(_colour(layer[key]) for key in ("bot_color", "mid_color", "top_color"))
+        return Tiles((str(picture), *colours, SWATCH_GRADIENT), (str(bumps), 1.0) if bumps and alike else None,
+                     (str(picture), black, white, SWATCH_ROUGH), FIRST, scale, tuple(info.get("material_offset") or (0.0, 0.0)))
 
     def diffuse(self, name, material):
         """A material of one colour picture: baked from Ekur's graph (the picture, tinted)."""
@@ -966,6 +1051,25 @@ class Materials:
                       (scale[0] * transform[0], scale[1] * transform[1]), (offset[0] + transform[2], offset[1] + transform[3]))
         look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2))
         return Paint(look, f"{at.what}: colours, roughness and bumps", tiles=tiles)
+
+    def foliage_look(self, probed, at):
+        """Leaves on cards (a bush's boughs): the colour is the gradient channel of the leaves' picture through the
+        shader's three colours, tinted by its surface tint; a texel shows where the picture's transparency channel
+        is above the shader's threshold; bumps and roughness are the second picture's. Read through the mesh's own
+        coordinates, once. (The shader's metallic, translucency and time-of-day fields are not carried.)"""
+        tint = probed.at(at.tint, 3)
+        colours = [probed.at(offset, 3) for offset in (at.bottom, at.mid, at.top)]
+        leaves, mean = self.picture(probed.textures.get(at.control)), self.mean(probed.textures.get(at.control))
+        black, white, cut = probed.one(at.black), probed.one(at.white), probed.one(at.cut)
+        if None in colours or None in (tint, mean, black, white, cut):
+            return None
+        colours = [_colour(c * t for c, t in zip(colour, tint)) for colour in colours]
+        second, rough = self.picture(probed.textures.get(at.normal)), self.mean(probed.textures.get(at.normal))
+        tiles = Tiles((str(leaves), *colours, FOLIAGE_GRADIENT, FOLIAGE_CUT), (str(second), 1.0) if second else None,
+                      (str(second), black, white, FOLIAGE_ROUGH) if second else None, cut=_clamp(cut))
+        roughness = _clamp(black + (white - black) * rough[FOLIAGE_ROUGH]) if rough else 0.8
+        return Paint(Look(_colour(gradient(*colours, mean[FOLIAGE_GRADIENT])), round(roughness, 2)),
+                     "its foliage shader's colours, cut-out, roughness and bumps", tiles=tiles)
 
     def glass_look(self, probed, at):
         """Forge's glass: one colour (its control picture's mean along its gradient), roughness and metal. How
@@ -1071,6 +1175,9 @@ class Materials:
                 paints.append(self.own_paint(own, style, material_id))
             else:
                 paints.append(NO_MATERIAL if name is None else self.paint_of(name, style, material_id))
+                if name is None or name.split(".")[0] in STAND_INS:
+                    thing = (getattr(item, "global_id", None), getattr(item, "variant", None), str(rep.get("model")))
+                    self.bare[thing] = self.bare.get(thing, 0) + 1
         return paints if any(paints) else None
 
     def unbaked(self, instance, mesh, paint, scale, skinned):
@@ -1111,13 +1218,27 @@ class Materials:
     def bake(self):
         """Bakes each skin's picture, as large as the largest surface an object shows of it needs, and paints the
         objects that wear it. How many pictures were baked."""
-        for number, skin in enumerate(self.skins.values()):
+        for skin in tiled_skins(self.skins.values()):
+            for instance in skin.instances:
+                for slot, paint in skin.paints.items():
+                    self.blender.tile(instance, paint.tiles, instance.scale)
+                    self.blender.paint(instance, slot, self.material(paint.look, tiles=paint.tiles))
+            self.repeating.append(f"Too large to bake, its material repeated instead: {skin.mesh.name} {skin.area:.0f} m2")
+        for number, skin in enumerate(baked_skins(self.skins.values())):
             graphs = {slot: paint.graph for slot, paint in skin.paints.items()}
             pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area, nearest(skin.instances)), any(graph.glow for graph in graphs.values()))
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.paint(instance, slot, self.material(paint.look, pictures, number))
-        return len(self.skins)
+        return len(baked_skins(self.skins.values()))
+
+    def notes(self):
+        """What the report's lines do not say, for the export's log: the surfaces that repeat their material instead
+        of being baked, and the objects most often placed whose mesh has no material (or the game's stand-in for
+        one) and that name none of their own."""
+        bare = sorted(self.bare.items(), key=lambda row: -row[1])[:MOST_BARE]
+        return self.repeating + [f"No material of its own: object {thing} variant {variant} model {model}, {count} placed"
+                                 for (thing, variant, model), count in bare]
 
     def report(self):
         """What the court's surface is made of, largest first: a line for each material and reason, saying whether it
@@ -1129,6 +1250,8 @@ class Materials:
 
 
 WHITE = (1.0, 1.0, 1.0)
+# How many of the objects whose mesh has no material (or the game's stand-in) and that name none of their own the log lists.
+MOST_BARE = 20
 # What a decal beside materials that are shown becomes.
 HIDDEN = Look((0.0, 0.0, 0.0), alpha=0.0)
 # The game's own stand-in for a material it could not load (shaders\missingruntime, a checker picture): some models'
