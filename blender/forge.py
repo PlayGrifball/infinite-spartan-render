@@ -861,7 +861,7 @@ def tile_texels(kind, spec, source, numpy):
         levels = numpy.rint(source[..., _entry(spec, 4, GRADIENT_CHANNEL)] * (STEPS - 1)).astype(numpy.int32)
         colours = numpy.array(gradient_picture(*spec[1:4]), dtype=numpy.float32)[levels]
         cut = _entry(spec, 5, None)
-        return colours if cut is None else numpy.concatenate([colours, source[..., cut:cut + 1].astype(numpy.float32)], axis=-1)
+        return colours if not cut_out(kind, spec) else numpy.concatenate([colours, source[..., cut:cut + 1].astype(numpy.float32)], axis=-1)
     if kind == NORMAL_TILE:
         return numpy.stack(normal_texel(source[..., 0], source[..., 1], spec[1]), axis=-1)
     black, white, metallic = spec[1:4]
@@ -871,6 +871,11 @@ def tile_texels(kind, spec, source, numpy):
 
 def _entry(spec, index, default):
     return spec[index] if len(spec) > index else default
+
+
+def cut_out(kind, spec):
+    """Whether a tiled picture is a cut-out's colours: its entry names the channel that says how solid a texel is."""
+    return kind == COLOUR_TILE and _entry(spec, 5, None) is not None
 
 
 def rough_entry(rough, metallic):

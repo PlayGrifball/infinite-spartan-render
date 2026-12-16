@@ -150,17 +150,18 @@ def new_material(name, look, pictures=None):
 
 
 TILE_UV = "tile"
-# A tiled picture's side: it repeats, so it stays small however large the surface is.
-TILE_SIDE = 512
+# A tiled picture's side: it repeats, so it stays small however large the surface is. A cut-out's colours are read
+# once over its mesh, and its edges are what is seen of it: they get the side of the largest baked picture.
+TILE_SIDE, CUT_SIDE = 512, forge.LARGEST_PICTURE
 tile_pictures = {}
 
 
-def channels(path):
+def channels(path, side=TILE_SIDE):
     """A picture's red, green, blue and alpha as stored, as rows of texels, at a tile's size at most."""
     image = bpy.data.images.load(path)
     try:
         image.colorspace_settings.name = "Non-Color"
-        image.scale(min(TILE_SIDE, image.size[0]), min(TILE_SIDE, image.size[1]))
+        image.scale(min(side, image.size[0]), min(side, image.size[1]))
         pixels = numpy.empty(image.size[0] * image.size[1] * 4, dtype=numpy.float32)
         image.pixels.foreach_get(pixels)
         return pixels.reshape(image.size[1], image.size[0], 4)
@@ -172,7 +173,7 @@ def tile_picture(kind, spec):
     """One of a tiled material's pictures (forge.Tiles), made once from the game's own: its colours, its normals
     or its roughness and metal."""
     if (kind, spec) not in tile_pictures:
-        made = forge.tile_texels(kind, spec, channels(spec[0]), numpy)
+        made = forge.tile_texels(kind, spec, channels(spec[0], CUT_SIDE if forge.cut_out(kind, spec) else TILE_SIDE), numpy)
         cut = made.shape[2] == 4  # a cut-out says how solid each texel is: the file carries it as a PNG's alpha
         image = bpy.data.images.new(f"tile {kind} {len(tile_pictures)}", made.shape[1], made.shape[0], alpha=cut)
         image.colorspace_settings.name = "sRGB" if kind == forge.COLOUR_TILE else "Non-Color"

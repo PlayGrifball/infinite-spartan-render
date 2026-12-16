@@ -108,6 +108,8 @@ def test_a_cut_out_carries_how_solid_each_texel_is_beside_its_colours():
     cut = forge.tile_texels(forge.COLOUR_TILE, ("p", (0.0, 0.0, 0.0), (0.5, 0.5, 0.5), (1.0, 1.0, 1.0), forge.RED, forge.BLUE), SOURCE, numpy)
 
     assert cut.shape == (1, 2, 4)
+    assert forge.cut_out(forge.COLOUR_TILE, ("p", 0, 0, 0, forge.RED, forge.BLUE)) and not forge.cut_out(forge.COLOUR_TILE, ("p", 0, 0, 0, forge.RED))
+    assert not forge.cut_out(forge.ROUGH_TILE, ("p", 0.2, 0.6, 0.0, forge.BLUE, 1)), "only the colours carry the cut"
     assert cut[0, :, 3] == pytest.approx((0.25, 0.75)) and cut[0, 1, :3] == pytest.approx((1.0, 1.0, 1.0))
 
 
