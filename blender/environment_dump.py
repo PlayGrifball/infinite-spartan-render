@@ -1,9 +1,9 @@
 """Writes a level's environment (what court.py puts in the GLB's scene extras) into the data folder, from the raw bytes
 the dumper's research mode writes for the level's light-probe cube map (see the README, "Sky, fog and sun"):
 
-    python environment_dump.py <cube bitmap tag .bin> <level tag id> <data folder>
+    python environment_dump.py <cube bitmap tag .bin> <level tag id> <data folder> [--picture]
 
-writes <data folder>/environment/<level id>.json and <level id>.png. Needs numpy only."""
+writes <data folder>/environment/<level id>.json, and <level id>.png with --picture (the cube's sides do not join: see the README). Needs numpy only."""
 import json
 import sys
 from pathlib import Path
@@ -30,8 +30,9 @@ def main(argv):
     level = argv[2]
     out = Path(argv[3], "environment")
     out.mkdir(parents=True, exist_ok=True)  # NOSONAR
-    png, environment = hdrsky.describe(numpy.nan_to_num(read_cube(raw), nan=0.0, posinf=1e4))
-    (out / f"{level}.png").write_bytes(png)  # NOSONAR
+    png, environment = hdrsky.describe(numpy.nan_to_num(read_cube(raw), nan=0.0, posinf=1e4), picture="--picture" in argv)
+    if png:
+        (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR
     print(json.dumps(environment))
 

@@ -412,10 +412,11 @@ metres, see "The GLB's space"), and what is not known is left out:
 ```
 {
   "sky":     { "zenith": [r, g, b], "horizon": [r, g, b],
-               "equirect": { "uri": "data:image/png;base64,...", "scale": 4, "width": 1024, "height": 512 } },
+               "equirect": { "uri": "data:image/png;base64,...", "scale": 4, "width": 1024, "height": 512 } },  // equirect only when the data folder has the picture (not by default)
   "sun":     { "direction": [x, y, z], "color": [r, g, b], "intensity": n },
   "ambient": [r, g, b],
-  "timeOfDay": 13.5
+  "timeOfDay": 13.5,
+  "source": "level-template-probe"
 }
 ```
 
@@ -445,12 +446,7 @@ after the export (`environment.py`); a level without them in the data folder has
 | `LigS` (3624 bytes) | raw | no values of use: floats of 1, 4 and 0 and padding, both settings of the canvas equal but for their id |
 | `dwsg` (the dynamic sky's time-of-day graph, 7428 bytes) | raw | not decoded: it holds the runtime sky (sun colour 1, 0.947, 0.807 at 880 is a guess) |
 
-**What this does not give.** The probe is a baked capture of the Forge canvas at dusk (sun low, orange, a starry sky, a
-brown ground plane), and the maps read set a time of 13.5; the game computes its sky at run time from `dwsg`, which is not
-decoded, so the sky the game shows at noon is probably not this one. The cube's six faces do not join at the edges (the
-capture is not a clean cube: the ground reaches different heights in the four side faces), so the picture has
-visible seams, and its lower half is the canvas's ground. Both maps read use the same level, so they get the same
-environment. Fog is not exported.
+**What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 
 ## Settings (`Render:` section / `Render__X` environment)
 

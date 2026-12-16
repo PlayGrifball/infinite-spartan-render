@@ -75,12 +75,15 @@ def test_describe_gives_colours_and_a_sun_for_a_cube_with_a_sky_and_a_ground():
     faces[0, :6, :6] = (80.0, 60.0, 10.0)
 
     png, described = hdrsky.describe(faces, 128, 64)
+    picture, with_picture = hdrsky.describe(faces, 128, 64, picture=True)
 
-    assert png.startswith(b"\x89PNG")
+    assert png is None and "equirect" not in described["sky"], "the picture is only made when asked for"
+    assert picture.startswith(b"\x89PNG") and with_picture["sky"]["equirect"]["scale"] == hdrsky.PICTURE_SCALE
+    assert described["source"] == "level-template-probe"
     assert described["sky"]["zenith"] == pytest.approx([0.2, 0.3, 0.8], abs=0.01)
     assert described["sun"]["intensity"] > 50
     assert max(described["sun"]["color"]) == pytest.approx(1.0)
-    assert set(described) == {"sky", "sun", "ambient"}
+    assert set(described) == {"sky", "sun", "ambient", "source"}
     json.dumps(described)
 
 

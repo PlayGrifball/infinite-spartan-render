@@ -14,6 +14,9 @@ FACES = 6
 # the equirectangular picture's linear values are stored divided by this, so what is brighter than it clips
 PICTURE_SCALE = 4.0
 SUN_RADIUS_DEGREES = 3.0
+# what the values were read from: the light-probe cube the game ships with a level, which for the Forge canvas is a
+# default marker (cubemap_default_bsp01_marker) and not a capture of the sky the game shows
+SOURCE = "level-template-probe"
 
 
 def to_engine(direction):
@@ -125,20 +128,24 @@ def data_uri(png):
     return "data:image/png;base64," + base64.b64encode(png).decode()
 
 
-def describe(faces, width=1024, height=512):
-    """Everything an environment needs from a cube: the PNG bytes of its equirectangular picture and a dict of what was read.
+def describe(faces, width=1024, height=512, picture=False):
+    """Everything an environment needs from a cube: the PNG bytes of its equirectangular picture (None unless picture is asked for: the side faces of the cube the game ships for a level do not join) and a dict of what was read.
     Colours are linear; directions are the scene's and point from the scene towards the sun."""
-    picture = numpy.nan_to_num(equirect(faces, width, height), nan=0.0, posinf=1e4)
-    direction, colour, brightness = sun(picture)
-    upper = band(picture, 5, 90)
+    picked = numpy.nan_to_num(equirect(faces, width, height), nan=0.0, posinf=1e4)
+    direction, colour, brightness = sun(picked)
+    upper = band(picked, 5, 90)
     environment = {
         "sky": {
-            "zenith": [round(float(c), 4) for c in band(picture, 75, 90)],
-            "horizon": [round(float(c), 4) for c in band(picture, 2, 12)],
-            "equirect": {"scale": PICTURE_SCALE, "width": width, "height": height},
+            "zenith": [round(float(c), 4) for c in band(picked, 75, 90)],
+            "horizon": [round(float(c), 4) for c in band(picked, 2, 12)],
         },
+        "source": SOURCE,
         "sun": {"direction": [round(float(c), 4) for c in direction], "color": [round(float(c), 4) for c in colour],
                 "intensity": round(brightness, 3)},
         "ambient": [round(float(c), 4) for c in upper],
     }
-    return encode_png(to_srgb8(picture)), environment
+    png = None
+    if picture:
+        environment["sky"]["equirect"] = {"scale": PICTURE_SCALE, "width": width, "height": height}
+        png = encode_png(to_srgb8(picked))
+    return png, environment
