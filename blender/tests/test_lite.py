@@ -72,6 +72,22 @@ def test_uvs_move_into_the_parts_square_of_the_atlas():
     assert lite.tile_uvs([0.0, 0.0, 1.0, 1.0, 0.5, 0.25], (256, 512), 256, 1024) == [0.25, 0.5, 0.5, 0.75, 0.375, 0.5625]
 
 
+def test_a_vertex_whose_corners_differ_in_uv_is_on_an_island_border():
+    # Two triangles sharing vertices 1 and 2: vertex 1 has the same UV in both, vertex 2 another in the second
+    corners = [0, 1, 2, 2, 1, 3]
+    uvs = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.5, 0.5, 1.0, 0.0, 1.0, 1.0]
+
+    assert lite.border_vertices(corners, uvs) == {2}
+    assert lite.border_vertices([0, 0], [0.1, 0.2, 0.1000001, 0.2]) == set(), "the same UV but for rounding"
+    assert lite.border_vertices([], []) == set()
+
+
+def test_a_part_over_its_budget_after_the_first_pass_is_decimated_again_to_it():
+    assert lite.second_ratio(1000, 3000) == pytest.approx(1 / 3)
+    assert lite.second_ratio(1000, 1100) == 1.0, "close enough: its island borders stay as they are"
+    assert lite.second_ratio(1000, 800) == 1.0
+
+
 def test_triangles_count_each_faces_fan():
     faces = [SimpleNamespace(vertices=[0, 1, 2]), SimpleNamespace(vertices=[0, 1, 2, 3]), SimpleNamespace(vertices=[0, 1, 2, 3, 4])]
     assert lite.triangles(faces) == 6
@@ -140,11 +156,58 @@ def test_a_texture_shrinks_to_its_tile_by_the_mean_of_each_block():
             pixels += [float((row // 2) * 2 + column // 2), 0.0, 0.0, 1.0]
     pixels[0] = 4.0  # one pixel of the first block differs: the block is their mean
 
-    tile = lite.shrink(np, pixels, 2)
+    image = np.asarray(pixels, dtype=np.float32).reshape(4, 4, 4)
+
+    tile = lite.shrink(np, image, 2)
 
     assert tile.shape == (2, 2, 4)
     assert tile[..., 0].tolist() == [[1.0, 1.0], [2.0, 3.0]]
-    assert lite.shrink(np, pixels, 4).shape == (4, 4, 4) and lite.shrink(np, pixels, 8).shape == (4, 4, 4)
+    assert lite.shrink(np, image, 4) is image and lite.shrink(np, image, 8) is image
+
+
+def test_pixels_the_bake_left_empty_take_the_mean_of_the_nearest_drawn_ones():
+    np = pytest.importorskip("numpy")
+    image = np.zeros((4, 4, 4), dtype=np.float32)
+    drawn = np.zeros((4, 4), dtype=bool)
+    # The lower left 2x2 block has two drawn pixels, the upper right corner one; the rest is empty
+    image[0, 0], image[1, 1], image[3, 3] = (0.2, 0, 0, 1), (0.4, 0, 0, 1), (1.0, 0, 0, 1)
+    drawn[0, 0] = drawn[1, 1] = drawn[3, 3] = True
+
+    filled = lite.fill_empty(np, image, drawn)
+
+    assert filled[0, 0, 0] == pytest.approx(0.2) and filled[1, 1, 0] == pytest.approx(0.4) and filled[3, 3, 0] == pytest.approx(1.0), "drawn pixels stay"
+    assert filled[0, 1, 0] == pytest.approx(0.3) and filled[1, 0, 0] == pytest.approx(0.3), "the mean of its own 2x2 block"
+    assert filled[2, 2, 0] == pytest.approx(1.0) and filled[3, 2, 0] == pytest.approx(1.0)
+    assert filled[0, 3, 0] == pytest.approx((0.2 + 0.4 + 1.0) / 3), "no drawn pixel in its block: the whole texture's mean"
+
+
+def test_a_texture_with_nothing_drawn_or_no_power_of_two_side_is_left_as_it_is():
+    np = pytest.importorskip("numpy")
+    image = np.ones((4, 4, 4), dtype=np.float32)
+    odd = np.ones((3, 3, 4), dtype=np.float32)
+
+    assert lite.fill_empty(np, image, np.zeros((4, 4), dtype=bool)) is image
+    assert lite.fill_empty(np, odd, np.ones((3, 3), dtype=bool)) is odd
+
+
+def test_a_parts_tiles_are_filled_where_the_bake_drew_nothing_then_shrunk():
+    np = pytest.importorskip("numpy")
+
+    def texture(value):
+        image = np.zeros((4, 4, 4), dtype=np.float32)
+        image[:2, :2] = (value, value, value, 1.0)  # drawn in the lower left block only
+        return image
+
+    textures = {"color": texture(0.5), "rough": texture(0.25), "metal": texture(0.75), "normal": texture(0.5), "emit": texture(1.0)}
+
+    tiles = lite.part_tiles(np, textures, 2)
+
+    assert sorted(tiles) == ["color", "emit", "normal", "orm"]
+    assert tiles["color"][..., 0].tolist() == [[0.5, 0.5], [0.5, 0.5]], "the empty blocks took the drawn colour"
+    assert tiles["orm"][1, 1].tolist() == [1.0, 0.25, 0.75, 1.0], "and its roughness and metal"
+    assert tiles["emit"][..., 0].tolist() == [[1.0, 0.0], [0.0, 0.0]], "no light where nothing was drawn"
+    assert tiles["normal"][..., 0].tolist() == [[0.5, 0.0], [0.0, 0.0]], "the normal map is not filled: the bake leaves it flat"
+    assert "emit" not in lite.part_tiles(np, {k: v for k, v in textures.items() if k != "emit"}, 2)
 
 
 def test_roughness_and_metal_share_one_texture_and_a_tile_lands_at_its_place():

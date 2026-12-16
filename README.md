@@ -106,11 +106,15 @@ a minute.
 The light model (`"output": "glb", "size": "lite"`, and a set's `glb-lite` item) is the same Spartan for a viewer that shows
 several at once, where the model's 100,000 and more triangles, dozens of skinned meshes and around a hundred textures each
 are too much: about 22,000 triangles (19,000 for the Spartan, 3,000 for the weapon in its hands), 2 to 3 MB. Each part
-is welded and decimated (`blender/lite.py`; no part goes below 150 triangles), the Spartan's parts are joined into one
+is welded and decimated (`blender/lite.py`: inside its UV islands first, across their borders only for what is still over
+its budget; no part of the Spartan goes below 150 triangles, none of the weapon below 60; an energy sword's blade keeps half
+of its own, outside the budget), the Spartan's parts are joined into one
 skinned mesh named `Spartan` and the weapon's into one named after the weapon, on the same grip bone; both wear one
 material whose textures are one 1024 px atlas a map (colour, roughness and metal, normals, and light when a part glows),
-each part's baked textures scaled to a square of at most 256 px in it. The skeleton is the model's, bone for bone, in
-the same place and scale, and the only clip is `stance` (the neutral stance when none was chosen), holding the weapon.
+each part's baked textures scaled to a square of at most 256 px in it, the black a bake leaves between UV islands filled
+from its surroundings. The skeleton is the model's, bone for bone, in
+the same place and scale, and the only clip is `stance` (the neutral stance when none was chosen), holding the weapon and
+keyed every second frame (15 a second).
 It is plain glTF 2.0 with JPEG textures: no mesh or texture compression to decode. An energy sword's blade stays its own
 mesh with the model's `PLAYGRIFBALL_energy_sword` extension. From a few metres it reads as the model; up close its
 silhouette is coarser (most on a weapon's thin parts) and its textures softer. It is a job like any other, with its own

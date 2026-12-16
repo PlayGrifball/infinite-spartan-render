@@ -9,6 +9,9 @@ WEAPON_TRIANGLES = 3000
 # A part keeps at least this many (or all it has): below it a glove or a buckle falls apart
 PART_FLOOR = 150
 WEAPON_PART_FLOOR = 60
+# An energy sword's blade is outside that budget: it is two thin sheets a viewer's shader draws, which lose their shape
+# sooner than armor does. The share of its triangles it keeps.
+BLADE_RATIO = 0.5
 # The atlas a map's side, and the largest and smallest square a part's texture gets in it
 ATLAS = 1024
 TILE = 256
@@ -21,6 +24,10 @@ EXPORT = {"export_frame_step": 2}
 # Vertices of a part closer than this (in its own units) are one: the game's meshes are split nearly face by face,
 # and a split mesh cannot be decimated
 WELD = 1e-5
+# The vertex group of a part's vertices inside its UV islands while it is decimated, and how far over its budget the
+# part may stay before its islands' borders are decimated too
+INSIDE = "lite inside"
+SLACK = 1.1
 MAPS = ("color", "orm", "normal", "emit")
 # What an atlas shows where no part's texture is: black, a flat normal
 EMPTY = {"color": (0.0, 0.0, 0.0, 1.0), "orm": (1.0, 1.0, 0.0, 1.0), "normal": (0.5, 0.5, 1.0, 1.0), "emit": (0.0, 0.0, 0.0, 1.0)}
@@ -90,15 +97,34 @@ def tile_uvs(uvs, place, size, side):
     return [(place[i % 2] + c * size) / side for i, c in enumerate(uvs)]
 
 
-def shrink(np, pixels, tile):
-    """A square texture (flat RGBA floats) as a tile x tile x 4 array: each pixel the mean of the block it stands for.
+def shrink(np, image, tile):
+    """A square texture (side x side x 4) as a tile x tile x 4 array: each pixel the mean of the block it stands for.
     A texture no larger than the tile is returned whole."""
-    side = int(round((len(pixels) // 4) ** 0.5))
-    image = np.asarray(pixels, dtype=np.float32).reshape(side, side, 4)
-    block = side // tile
+    block = image.shape[0] // tile
     if block <= 1:
         return image
     return image[:tile * block, :tile * block].reshape(tile, block, tile, block, 4).mean(axis=(1, 3))
+
+
+def fill_empty(np, image, filled):
+    """A square texture (its side a power of two) with every pixel that is not `filled` (side x side booleans) given
+    the mean of the filled pixels nearest it: the 2x2 block it is in that has any, else the 4x4 one, and so on. A
+    bake leaves black between a part's UV islands, and a decimated face reaches a little past its island's border."""
+    side = image.shape[0]
+    if image.shape[1] != side or side & (side - 1) or not filled.any():
+        return image
+    weight = filled.astype(np.float32)
+    levels = [(image * weight[..., None], weight)]
+    while levels[-1][1].shape[0] > 1:
+        colour, weight = levels[-1]
+        half = weight.shape[0] // 2
+        levels.append((colour.reshape(half, 2, half, 2, 4).sum(axis=(1, 3)), weight.reshape(half, 2, half, 2).sum(axis=(1, 3))))
+    colour, weight = levels.pop()
+    result = colour / weight[..., None]
+    for colour, weight in reversed(levels):
+        spread = result.repeat(2, axis=0).repeat(2, axis=1)
+        result = np.where(weight[..., None] > 0, colour / np.maximum(weight, 1e-9)[..., None], spread)
+    return result
 
 
 def orm(np, rough, metal):
@@ -150,27 +176,50 @@ def baked_images(material):
     return {key: image for key, image in images.items() if image is not None}
 
 
-def simplify(bpy, bmesh, obj, ratio):
-    """Welds a part's split vertices and, for a ratio under 1, collapses its edges until that share of its faces is
-    left. The skin weights and UVs are carried over; the Armature modifier stays."""
-    mesh = obj.data
+def border_vertices(corner_vertices, uvs, digits=5):
+    """The vertices on a border between UV islands: those whose face corners (the vertex of each corner; u, v, u, v ...
+    by corner) do not all have the same UV."""
+    seen, border = {}, set()
+    for corner, vertex in enumerate(corner_vertices):
+        uv = (round(uvs[2 * corner], digits), round(uvs[2 * corner + 1], digits))
+        if seen.setdefault(vertex, uv) != uv:
+            border.add(vertex)
+    return border
+
+
+def second_ratio(wanted, left):
+    """What a part decimated inside its islands to `left` triangles still has to keep to come down to the `wanted`
+    ones: all of it (1) when it is there or within SLACK of it."""
+    return 1.0 if left <= wanted * SLACK else wanted / left
+
+
+def weld(bmesh, mesh):
+    """A part's split vertices as one where they meet: the game's meshes are split nearly face by face, and a split mesh
+    cannot be decimated."""
     welded = bmesh.new()
     welded.from_mesh(mesh)
     bmesh.ops.remove_doubles(welded, verts=welded.verts, dist=WELD)
     welded.to_mesh(mesh)
     welded.free()
-    if ratio >= 1:
-        return
+    mesh.update()
+
+
+def collapse(bpy, obj, ratio, group=None):
+    """Collapses the edges of a part's mesh until `ratio` of its faces is left (Blender's Decimate, taken into the mesh;
+    the skin weights and UVs are carried over, the Armature modifier stays). With a vertex group only edges with a vertex
+    in it are collapsed, so fewer faces may go."""
+    mesh = obj.data
     decimate = obj.modifiers.new("lite", "DECIMATE")
     decimate.decimate_type = "COLLAPSE"
     decimate.ratio = ratio
     decimate.use_collapse_triangulate = True
+    if group:
+        decimate.vertex_group = group
     # Only the decimation is taken into the mesh: the armature keeps deforming it in the model
     others = [(m, m.show_viewport) for m in obj.modifiers if m.name != decimate.name]
     for modifier, _ in others:
         modifier.show_viewport = False
     try:
-        mesh.update()
         obj.update_tag()
         depsgraph = bpy.context.evaluated_depsgraph_get()
         obj.data = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph)
@@ -181,10 +230,48 @@ def simplify(bpy, bmesh, obj, ratio):
     bpy.data.meshes.remove(mesh)
 
 
+def simplify(bpy, bmesh, obj, ratio):
+    """Welds a part and, for a ratio under 1, decimates it to that share of its triangles: first without touching the
+    borders of its UV islands (a face collapsed across a border shows the texture of neither island), then, when that
+    leaves too many triangles, anywhere."""
+    weld(bmesh, obj.data)
+    if ratio >= 1:
+        return
+    wanted = triangles(obj.data.polygons) * ratio
+    layer = obj.data.uv_layers.active
+    if layer is not None:
+        corners, uvs = [0] * len(obj.data.loops), [0.0] * (len(obj.data.loops) * 2)
+        obj.data.loops.foreach_get("vertex_index", corners)
+        layer.data.foreach_get("uv", uvs)
+        border = border_vertices(corners, uvs)
+        inside = obj.vertex_groups.new(name=INSIDE)
+        inside.add([v for v in range(len(obj.data.vertices)) if v not in border], 1.0, "REPLACE")
+        try:
+            collapse(bpy, obj, ratio, INSIDE)
+        finally:
+            obj.vertex_groups.remove(obj.vertex_groups[INSIDE])
+    ratio = second_ratio(wanted, triangles(obj.data.polygons))
+    if ratio < 1:
+        collapse(bpy, obj, ratio)
+
+
 def _pixels(np, image):
     pixels = np.empty(image.size[0] * image.size[1] * 4, dtype=np.float32)
     image.pixels.foreach_get(pixels)
-    return pixels
+    return pixels.reshape(image.size[1], image.size[0], 4)
+
+
+def part_tiles(np, textures, size):
+    """A part's baked textures ({color, rough, metal, normal, emit?}: side x side x 4 each) as its tiles in the atlases
+    ({color, orm, normal, emit?}). Where the bake drew nothing (colour exactly black) the colour, roughness and metal
+    take their surroundings' (fill_empty); the normal map is flat there already, and no light is no light."""
+    drawn = textures["color"][..., :3].any(axis=2)
+    filled = {key: fill_empty(np, textures[key], drawn) if key in ("color", "rough", "metal") else textures[key] for key in textures}
+    small = {key: shrink(np, image, size) for key, image in filled.items()}
+    tiles = {"color": small["color"], "orm": orm(np, small["rough"], small["metal"]), "normal": small["normal"]}
+    if "emit" in small:
+        tiles["emit"] = small["emit"]
+    return tiles
 
 
 def build_atlas(bpy, np, parts, images, extent_of, body_height):
@@ -198,13 +285,9 @@ def build_atlas(bpy, np, parts, images, extent_of, body_height):
     for m in maps:
         atlases[m][:] = EMPTY[m]
     for obj, size, place in zip(parts, sizes, places):
-        own = images[obj]
-        tiles = {key: shrink(np, _pixels(np, image), size) for key, image in own.items()}
-        paste(atlases["color"], tiles["color"], place)
-        paste(atlases["normal"], tiles["normal"], place)
-        paste(atlases["orm"], orm(np, tiles["rough"], tiles["metal"]), place)
-        if "emit" in tiles:
-            paste(atlases["emit"], tiles["emit"], place)
+        tiles = part_tiles(np, {key: _pixels(np, image) for key, image in images[obj].items()}, size)
+        for m, tile in tiles.items():
+            paste(atlases[m], tile, place)
         layer = obj.data.uv_layers.active
         uvs = [0.0] * (len(layer.data) * 2)
         layer.data.foreach_get("uv", uvs)
@@ -264,8 +347,8 @@ def join(bpy, objects, name, material):
 def make(bpy, bmesh, np, body, held, armature, extent_of, weapon_name="weapon"):
     """Turns the baked scene of a model into the light model and returns the objects to export with the armature.
     body: the Spartan's baked parts; held: the parts of the weapon the stance holds (an energy sword's blade among
-    them stays as it is: its look is the viewer's shader). Every other clip goes; the scene is not usable for the
-    full model after this."""
+    them stays a mesh of its own with its own material: its look is the viewer's shader). Every other clip goes; the
+    scene is not usable for the full model after this."""
     only_clip([armature, *body, *held])
     bpy.context.view_layer.update()
     images = {x: baked_images(x.material_slots[0].material if x.material_slots else None) for x in [*body, *held]}
@@ -275,6 +358,8 @@ def make(bpy, bmesh, np, body, held, armature, extent_of, weapon_name="weapon"):
     for group, total, floor in (([x for x in parts if x in body], TRIANGLES, PART_FLOOR), ([x for x in parts if x in held], WEAPON_TRIANGLES, WEAPON_PART_FLOOR)):
         for obj, ratio in zip(group, keep_ratios([triangles(x.data.polygons) for x in group], total, floor)):
             simplify(bpy, bmesh, obj, ratio)
+    for obj in plain:
+        simplify(bpy, bmesh, obj, BLADE_RATIO)
     layer = parts[0].data.uv_layers.active.name
     material = atlas_material(bpy, build_atlas(bpy, np, parts, images, lambda x: extent_of([x]), body_height), layer)
     made = [join(bpy, [x for x in body if images[x] is not None], "Spartan", material)]

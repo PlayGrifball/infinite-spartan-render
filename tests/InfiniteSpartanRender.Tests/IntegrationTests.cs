@@ -318,7 +318,8 @@ public class IntegrationTests
             Assert.That(meshNodes.Count(n => n.TryGetProperty("skin", out _)), Is.EqualTo(1), "the Spartan is skinned, the weapon rides the grip bone");
             Assert.That(Triangles(lite), Is.InRange(5_000, 25_000));
             Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.EqualTo(1));
-            Assert.That(lite.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Has.Count.InRange(3, 4).And.All.EqualTo("image/jpeg"));
+            Assert.That(lite.GetProperty("images").GetArrayLength(), Is.InRange(3, 4), "one atlas a map");
+            Assert.That(lite.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Is.All.EqualTo("image/jpeg"));
             Assert.That(lite.TryGetProperty("extensionsRequired", out _), Is.False, "plain glTF: nothing to decode");
             Assert.That(new FileInfo(light).Length, Is.LessThan(4_000_000));
             Assert.That(Triangles(own), Is.EqualTo(Triangles(lite)), "asked for alone it is the same model");
