@@ -18,6 +18,7 @@ import numpy
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
+import environment  # noqa: E402
 import forge  # noqa: E402
 import rig  # noqa: E402
 
@@ -475,6 +476,21 @@ for candidate in bpy.data.objects:
 phase("scene")
 
 bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
+sky = None
+try:
+    # the level the map is made on and the hour it sets: a map without an environment in the data folder has none in its file
+    with open(map_path, "rb") as map_file:  # NOSONAR
+        settings = importlib.import_module(src + ".madeleine.madeleine").get_base_struct(map_file).get_by_id(1)
+    kept = settings.get_by_id(0).get_by_id(0)
+    hour = settings.get_by_id(46)
+    sky = environment.with_map(environment.read_environment(DATA, kept.value), hour.value if hour else None)
+    if sky:
+        # NOSONAR below: the export's own output path, given by the service
+        exported = Path(out).read_bytes()  # NOSONAR
+        Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
+except Exception as e:  # the environment is a nicety: a court without it is still a court
+    print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)
+print("Environment: " + ("sun " + str(sky["sun"]["direction"]) if sky and "sun" in sky else "none"), flush=True)
 phase("export")
 for line in materials.notes() + materials.report():
     print(line, flush=True)
