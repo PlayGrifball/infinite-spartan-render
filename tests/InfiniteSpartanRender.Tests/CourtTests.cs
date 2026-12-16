@@ -506,10 +506,11 @@ public class CourtTests
         var gate = new TaskCompletionSource();
         _runner.Gate = gate.Task;
         var court = await Post();
+        // Running before the Spartan is asked for: a render waiting when the slot is taken would go first
+        await WhenIn(court, "running");
         var spartan = await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", armor = new Dictionary<string, string>(), output = "png", size = "small" });
         var spartanId = (await spartan.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         var other = await Post(Body(radius: 20));
-        await WhenIn(court, "running");
         await Task.Delay(100);
 
         var spartanWhileTheCourtRuns = (await _client.GetFromJsonAsync<JsonElement>($"/spartans/{spartanId}")).GetProperty("state").GetString();
