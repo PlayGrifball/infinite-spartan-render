@@ -180,28 +180,40 @@ GET /courts/{id}        -> { "id", "state": queued|running|done|failed, "error",
 GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done)
 ```
 
-A court is a job like a render: the same queue and the one slot (a court and a Spartan never run at once), the same
+A court is a job like a render: the one slot (a court and a Spartan never run at once), the same
 limits (`MaxQueued`, `SubmitsPerMinute`, 503 and 429), the same optional `X-Api-Key`, and the same cache and sweep
-(`<cache>/courts/`). The id is a hash of the map's bytes, the radius (or that there is none), `draco`, the court scripts (`blender/court.py`,
+(`<cache>/courts/`). Courts wait in a queue of their own behind the renders: when the slot frees, a waiting render is
+taken before a waiting court, however long the court has waited (a whole map takes minutes, a render seconds). The id is a hash of the map's bytes, the radius (or that there is none), `draco`, the court scripts (`blender/court.py`,
 `blender/forge.py`, `blender/rig.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
 script or data folder exports it again. An export takes minutes (see below).
 
 Without a `radius` every object of the map is exported: `{ "map": "<base64>" }`. The file is then kilometres wide
 (a map's backdrop is part of it), with the court at the origin: a viewer frames the court, not the file's bounds,
 and needs a far plane to match. One request is kept within what a whole map takes. A radius is
-exported in whole units (30 and 30.2 are the same court, with the same id) and is at most `CourtMaxRadius`; a court
-beyond one of the other limits fails with the reason in `error`, and so does any court the map or the data can never
-give. Such a failure is remembered until the job is forgotten (a day) or the service restarts: the same request
-again is answered `failed` at once, in the answer to the `POST`, without another export. The limits are settings
-like the others (see Settings), with these defaults:
+exported in whole units (30 and 30.2 are the same court, with the same id) and is at most `CourtMaxRadius`.
+
+**A radius that leaves none of the map out is the whole map**: one court, one export and one file. The export says
+when it left no object out and how far the map reaches; the file is then kept as the whole map's court, and the id
+the radius was first answered with names it: `GET /courts/{id}` answers `done` with the whole map's `id`, and both
+ids serve the one file. From then on the same map with that radius, with any radius that reaches as far as the map
+does, or with none is answered with that court at once. So `"radius": 1000` and no radius end up as the same court,
+whichever was asked first.
+
+A court beyond one of the other limits fails with the reason in `error`, and so does any court the map can never
+give (it could not be read, nothing is within the radius, or nothing there has anything to show). Such a failure is
+the map's own and is remembered until the job is forgotten (a day) or the service restarts: the same request
+again is answered `failed` at once, in the answer to the `POST`, without another export. A failure that is not the
+map's (the data folder lacks its models, the map's read hung, the export ran out of time, Blender died) is never
+remembered: it counts as a failed job, `error` says what is known of it, and the same request again is exported
+again. The limits are settings like the others (see Settings), with these defaults:
 
 | Option | Default | What it bounds |
 |--------|---------|----------------|
 | `CourtMaxRadius` | 1000 | the largest `radius` given as a number |
-| `CourtMaxObjects` | 10000 | the map's objects to place (all of them, or those within the radius); refused before any model is read |
+| `CourtMaxObjects` | 10000 | the map's objects to place (all of them, or those within the radius); those placed within the radius are counted before any model is read, those that reach in from beyond it as they are added, and the export stops at the first one too many |
 | `CourtMaxPictures` | 1000 | the pictures to bake (one for each mesh in each set of materials, a second for one that glows); refused before the bake |
 | `CourtMaxMegapixels` | 512 | those pictures' pixels together; refused before the bake |
-| `CourtTimeoutSeconds` | 1800 | one export; then it is stopped and fails as too long |
+| `CourtTimeoutSeconds` | 1800 | one export; then it is stopped and fails as too long (a failure, tried again when asked again) |
 | `CourtMaxQueued` | 2 | courts waiting for the slot (the one being exported is not counted); one more gets 503 with `Retry-After` |
 | `CourtMaxUploads` | 2 | maps being read from their requests at once (each is in memory until it is written to the work folder); one more gets 503 with `Retry-After` |
 
@@ -211,7 +223,13 @@ and a half to three minutes. The defaults leave room several times over and stil
 read by Ekur's reader, which may take a minute over it and no longer. The maps of waiting courts are in the work
 folder (`<work>/courts/`) until their run ends; what a stopped service left there is deleted at the next start. The
 courts' cache folder has a generation marker of its own: a changed court script, Ekur or data folder drops every
-court at the next start, and a changed Spartan script none. A court asked for again counts as new for the sweep.
+court at the next start (and what the script keeps there between exports), and a changed Spartan script none. A
+court asked for again counts as new for the sweep, and so does one whose file is fetched (marked at most once a day).
+
+`POST /courts` answers 503 before it reads the map when it cannot take one (no Forge data, too many maps being sent).
+The server then reads what is left of the request for a few seconds at most and closes the connection: a caller
+that is still sending a large map over a slow link may see the connection close instead of the 503, and should
+treat that like the 503 (try again later).
 
 `blender/court.py` reads the map with Ekur, and for every object within `radius` of the map's origin (measured on the
 ground) picks the model Ekur's own Forge map import picks, imports each model once and places the objects as nodes
@@ -219,8 +237,9 @@ that share its mesh. An object is within the radius when the point the map place
 it shows (turned and scaled as the object is) reaches within the radius on the ground, however far out that point is:
 a wall or a floor at the edge, a hill or a cliff that ends in the court, a backdrop that hangs over the whole map. So
 a court's file can reach far beyond the radius (a viewer should frame the court, not the file's bounds). To know
-which objects reach, every model of the map is measured; the measures are kept with the bakes
-(`court-measures-<data version>.json`), so only the first export of a data folder reads models it does not place.
+which objects reach, every model of the map is measured; the measures are kept in the courts' cache folder
+(`measures.json`, which goes with the courts when a court script, Ekur or the data changes), so only the first
+export after such a change reads models it does not place.
 An object whose position, scale or rotation is not a usable number (a NaN, an infinity) is left out. One choice is not Ekur's: an object with several models (a rock's Small, Medium and Large, a block's
 or a floor's sizes) whose variant names none of them but names runtime geometry shows the model that is as big as that
 geometry, measured (the box around all of a model's meshes, each where it is in the model); Ekur takes the second
@@ -327,7 +346,9 @@ holds).
 
 A whole map of 2,011 placed objects is 36 MB with 180 pictures and takes 340 s to export: 100 s reading the models,
 217 s baking; another of 1,855 objects 30 MB and 300 s. A picture has its full 32 texels a meter within 150 m of the
-map's origin and as much less as the nearest object that shows it is further out (half at 300 m), so the court is as
+court and as much less as the nearest object that shows it is further out (half at 300 m). The court is where the
+map's ball lies (the middle of them, with several), else the middle of its spawn points, else the map's origin: a
+court built away from its map's origin is as sharp as one built at it. So the court is as
 sharp as before and the scenery costs a third less to bake; a surface kilometres across (a backdrop) still has one
 picture of at most 1024 px, which is coarse. A court of 255 placed objects (radius 40, 86 of them reaching in from
 beyond it) is 20.2 MB with 35 pictures and takes 100 s; at radius 30 (143 objects) 16.2 MB and 78 s, and the first

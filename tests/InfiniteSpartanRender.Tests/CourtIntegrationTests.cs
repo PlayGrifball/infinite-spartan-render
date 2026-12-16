@@ -53,12 +53,12 @@ public class CourtIntegrationTests
     }
 
     [Test]
-    public async Task ADataFolderWithoutForgeData_IsRefused()
+    public async Task ADataFolderWithoutForgeData_Fails_AsTheDataFoldersNotTheMaps()
     {
         var data = Directory.CreateDirectory(Path.Combine(_work, "no-forge")).FullName;
         var map = await NotAMap();
 
-        var e = await Assert.ThrowsAsync<CourtRefusedException>(() => RunnerFor(data).RunCourtAsync(new CourtJob(map, 30, false), Path.Combine(_work, "none.glb"), CancellationToken.None));
+        var e = await Assert.ThrowsAsync<CourtFailedException>(() => RunnerFor(data).RunCourtAsync(new CourtJob(map, 30, false), Path.Combine(_work, "none.glb"), CancellationToken.None));
 
         Assert.That(e!.Message, Does.Contain("forge_objects.json"));
     }
@@ -76,16 +76,51 @@ public class CourtIntegrationTests
         Assert.That(e!.Message, Is.EqualTo("The map file could not be read as a Forge map."));
     }
 
-    [Test]
-    public async Task AForgeMap_IsExportedAsAGlb_WithWhatWasPlaced()
+    // The data folder and the map of a whole export, where the runner has them.
+    private static (string Data, string Map) ForgeDataAndAMap()
     {
         var data = new RenderOptions().DataDirectory;
         var map = Environment.GetEnvironmentVariable("ISR_COURT_MAP");
         if (string.IsNullOrEmpty(map) || !File.Exists(map) || !File.Exists(Path.Combine(data, "forge_objects.json")))
             Assert.Ignore("Needs Forge data in the data folder and a map file named by ISR_COURT_MAP; the runner's data has neither.");
+        return (data, map!);
+    }
+
+    [Test]
+    public async Task AWholeMap_IsExported_AndItsModelsMeasuresAreKeptForTheNextExport()
+    {
+        var (data, map) = ForgeDataAndAMap();
+        var measures = Path.Combine(_work, "cache", "courts", "measures.json");
+        File.Delete(measures);
+        var runner = RunnerFor(data);
+
+        // No radius: every object of the map, which is what a replay viewer is given
+        var whole = await runner.RunCourtAsync(new CourtJob(map, null, false), Path.Combine(_work, "whole.glb"), CancellationToken.None);
+        var written = File.Exists(measures) ? File.GetLastWriteTimeUtc(measures) : (DateTime?)null;
+        var kept = written is null ? "" : await File.ReadAllTextAsync(measures);
+        // A part of it next: the models beyond the radius are measured from the file, not read again
+        var part = await runner.RunCourtAsync(new CourtJob(map, 30, false), Path.Combine(_work, "part.glb"), CancellationToken.None);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(whole.Placed, Is.GreaterThan(part.Placed), "the whole map holds more than its court");
+            Assert.That(whole.Extent, Is.Not.Null, "a whole map says how far it reaches, so a radius that large is known to be it");
+            Assert.That(written, Is.Not.Null, "the first export keeps what it measured");
+            Assert.That(System.Text.Json.JsonElement.Parse(kept).EnumerateObject().Count(), Is.GreaterThanOrEqualTo(whole.Models));
+            Assert.That(System.Text.Json.JsonElement.Parse(await File.ReadAllTextAsync(measures)).EnumerateObject().Select(m => m.Name),
+                Is.SupersetOf(System.Text.Json.JsonElement.Parse(kept).EnumerateObject().Select(m => m.Name)), "the second export read them and kept them");
+            Assert.That(Directory.GetFiles(Path.GetDirectoryName(measures)!, "*.partial"), Is.Empty);
+            Assert.That(System.Text.Encoding.ASCII.GetString(await File.ReadAllBytesAsync(Path.Combine(_work, "whole.glb")), 0, 4), Is.EqualTo("glTF"));
+        }
+    }
+
+    [Test]
+    public async Task AForgeMap_IsExportedAsAGlb_WithWhatWasPlaced()
+    {
+        var (data, map) = ForgeDataAndAMap();
         var output = Path.Combine(_work, "court.glb");
 
-        var counts = await RunnerFor(data).RunCourtAsync(new CourtJob(map!, 30, false), output, CancellationToken.None);
+        var counts = await RunnerFor(data).RunCourtAsync(new CourtJob(map, 30, false), output, CancellationToken.None);
 
         var bytes = await File.ReadAllBytesAsync(output);
         using (Assert.EnterMultipleScope())
