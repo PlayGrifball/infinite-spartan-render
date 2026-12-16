@@ -150,17 +150,18 @@ def new_material(name, look, pictures=None):
 
 
 TILE_UV = "tile"
-# A tiled picture's side: it repeats, so it stays small however large the surface is.
-TILE_SIDE = 512
+# A tiled picture's side: it repeats, so it stays small however large the surface is. A cut-out's colours are read
+# once over its mesh, and its edges are what is seen of it: they get the side of the largest baked picture.
+TILE_SIDE, CUT_SIDE = 512, forge.LARGEST_PICTURE
 tile_pictures = {}
 
 
-def channels(path):
+def channels(path, side=TILE_SIDE):
     """A picture's red, green, blue and alpha as stored, as rows of texels, at a tile's size at most."""
     image = bpy.data.images.load(path)
     try:
         image.colorspace_settings.name = "Non-Color"
-        image.scale(min(TILE_SIDE, image.size[0]), min(TILE_SIDE, image.size[1]))
+        image.scale(min(side, image.size[0]), min(side, image.size[1]))
         pixels = numpy.empty(image.size[0] * image.size[1] * 4, dtype=numpy.float32)
         image.pixels.foreach_get(pixels)
         return pixels.reshape(image.size[1], image.size[0], 4)
@@ -172,10 +173,14 @@ def tile_picture(kind, spec):
     """One of a tiled material's pictures (forge.Tiles), made once from the game's own: its colours, its normals
     or its roughness and metal."""
     if (kind, spec) not in tile_pictures:
-        made = forge.tile_texels(kind, spec, channels(spec[0]), numpy)
-        image = bpy.data.images.new(f"tile {kind} {len(tile_pictures)}", made.shape[1], made.shape[0], alpha=False)
+        made = forge.tile_texels(kind, spec, channels(spec[0], CUT_SIDE if forge.cut_out(kind, spec) else TILE_SIDE), numpy)
+        cut = made.shape[2] == 4  # a cut-out says how solid each texel is: the file carries it as a PNG's alpha
+        image = bpy.data.images.new(f"tile {kind} {len(tile_pictures)}", made.shape[1], made.shape[0], alpha=cut)
         image.colorspace_settings.name = "sRGB" if kind == forge.COLOUR_TILE else "Non-Color"
-        image.pixels.foreach_set(numpy.concatenate([made, numpy.ones(made.shape[:2] + (1,), dtype=numpy.float32)], axis=2).ravel())
+        if cut:
+            image.alpha_mode = "CHANNEL_PACKED"
+            image.file_format = "PNG"
+        image.pixels.foreach_set((made if cut else numpy.concatenate([made, numpy.ones(made.shape[:2] + (1,), dtype=numpy.float32)], axis=2)).ravel())
         tile_pictures[(kind, spec)] = image
     return tile_pictures[(kind, spec)]
 
@@ -188,22 +193,31 @@ def new_tiled(name, look, tiles):
     coordinates = tree.nodes.new("ShaderNodeUVMap")
     coordinates.uv_map = TILE_UV
 
-    def read(kind, spec):
+    def read(kind, spec, output="Color"):
         picture = tree.nodes.new("ShaderNodeTexImage")
         picture.image = tile_picture(kind, spec)
         tree.links.new(coordinates.outputs["UV"], picture.inputs["Vector"])
-        return picture.outputs["Color"]
+        return picture.outputs[output], picture
 
     if tiles.colour:
-        tree.links.new(read(forge.COLOUR_TILE, tiles.colour), shader.inputs[COLOUR])
+        colour, picture = read(forge.COLOUR_TILE, tiles.colour)
+        tree.links.new(colour, shader.inputs[COLOUR])
+        if tiles.cut is not None:
+            # Alpha above a threshold: what the glTF exporter writes as alphaMode MASK with that alphaCutoff
+            above = tree.nodes.new("ShaderNodeMath")
+            above.operation = "GREATER_THAN"
+            above.inputs[1].default_value = tiles.cut
+            tree.links.new(picture.outputs["Alpha"], above.inputs[0])
+            tree.links.new(above.outputs[0], shader.inputs["Alpha"])
+            material.surface_render_method = "DITHERED"
     if tiles.normal:
         bumps = tree.nodes.new("ShaderNodeNormalMap")
         bumps.uv_map = TILE_UV
-        tree.links.new(read(forge.NORMAL_TILE, tiles.normal), bumps.inputs["Color"])
+        tree.links.new(read(forge.NORMAL_TILE, tiles.normal)[0], bumps.inputs["Color"])
         tree.links.new(bumps.outputs["Normal"], shader.inputs["Normal"])
     if tiles.rough:
         split = tree.nodes.new("ShaderNodeSeparateColor")
-        tree.links.new(read(forge.ROUGH_TILE, (*tiles.rough, look.metallic)), split.inputs["Color"])
+        tree.links.new(read(forge.ROUGH_TILE, forge.rough_entry(tiles.rough, look.metallic))[0], split.inputs["Color"])
         tree.links.new(split.outputs["Green"], shader.inputs["Roughness"])
         tree.links.new(split.outputs["Blue"], shader.inputs["Metallic"])
     return material
@@ -462,7 +476,7 @@ phase("scene")
 
 bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
 phase("export")
-for line in materials.report():
+for line in materials.notes() + materials.report():
     print(line, flush=True)
 print(f"Materials: {len(materials.made)} baked: {baked}", flush=True)
 if tally.everything():
