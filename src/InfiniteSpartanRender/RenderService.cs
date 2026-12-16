@@ -39,7 +39,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         var version = data.Version;
         var script = options.Value.ScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        var renderer = File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), version) : "";
+        var renderer = File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "lite.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), version) : "";
         return new(renderer, version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
@@ -256,8 +256,10 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
 
     // More of a picture's set its run can draw (name to the loadout): the same pose in the other framing, and - for an
     // armed picture (a stance or a weapon) - the unarmed neutral pose's body and head, the set's other two pictures.
+    // A model's run can write its light model: the scene is built and baked already.
     internal static IEnumerable<(string Name, Loadout Loadout)> MorePictures(Loadout loadout)
     {
+        if (loadout.Output == "glb" && loadout.Size != Loadout.Lite) yield return ("lite", loadout.AsLite());
         if (loadout.Output != "png") yield break;
         yield return (loadout.Framing == "head" ? "body" : "head", loadout with { Framing = loadout.Framing == "head" ? "body" : "head" });
         // The neutral stance by its id is the neutral pose, as a set takes it
@@ -267,9 +269,9 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             yield return ($"neutral-{framing}", neutral with { Framing = framing });
     }
 
-    // The jobs of the more pictures waiting in the queue (name to job id), each marked running while this run draws it:
-    // one Blender run spares them Blender's start, the import and the materials. None with several slots (a job could be
-    // taken into another meanwhile).
+    // The jobs of the more pictures (or a model's light model) waiting in the queue (name to job id), each marked running
+    // while this run draws it: one Blender run spares them Blender's start, the import and the materials. None with
+    // several slots (a job could be taken into another meanwhile). Their files have the job's own extension.
     private Dictionary<string, string> ClaimMorePictures(string id, Loadout loadout)
     {
         var claimed = new Dictionary<string, string>();
@@ -278,7 +280,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         {
             var other = IdOf(more);
             if (other != id && !claimed.ContainsValue(other) && _jobs.TryGetValue(other, out var status) && status.State == JobState.Queued
-                && !File.Exists(PathFor(other, "png")) && _jobs.TryUpdate(other, status with { State = JobState.Running, At = DateTimeOffset.UtcNow }, status))
+                && !File.Exists(PathFor(other, loadout.Output)) && _jobs.TryUpdate(other, status with { State = JobState.Running, At = DateTimeOffset.UtcNow }, status))
                 claimed[name] = other;
         }
         return claimed;
@@ -286,22 +288,22 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
 
     // Each claimed job whose picture was drawn gets its file; the rest wait in the queue again, for their own runs. How
     // many were kept.
-    private int KeepMorePictures(string id, Dictionary<string, string> claimed, bool drawn)
+    private int KeepMorePictures(string id, Dictionary<string, string> claimed, bool drawn, string output)
     {
         var kept = 0;
         foreach (var other in claimed.Values)
         {
-            var partial = PathFor(other + ".partial", "png");
+            var partial = PathFor(other + ".partial", output);
             try
             {
-                if (drawn && File.Exists(partial)) File.Move(partial, PathFor(other, "png"), overwrite: true);
+                if (drawn && File.Exists(partial)) File.Move(partial, PathFor(other, output), overwrite: true);
                 else File.Delete(partial);
             }
             catch (IOException e)
             {
                 logger.LogWarning(e, "Keeping the picture {Other} drawn with {Id} failed: its own job draws it", other, id);
             }
-            if (File.Exists(PathFor(other, "png"))) kept++;
+            if (File.Exists(PathFor(other, output))) kept++;
             else if (_jobs.TryGetValue(other, out var status) && status.State == JobState.Running)
                 _jobs.TryUpdate(other, status with { State = JobState.Queued, At = DateTimeOffset.UtcNow }, status);
         }
@@ -338,17 +340,17 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         }
         try
         {
-            await runner.RunAsync(loadout, partial, claimed.Count == 0 ? null : claimed.ToDictionary(c => c.Key, c => PathFor(c.Value + ".partial", "png")), cancellationToken);
+            await runner.RunAsync(loadout, partial, claimed.Count == 0 ? null : claimed.ToDictionary(c => c.Key, c => PathFor(c.Value + ".partial", loadout.Output)), cancellationToken);
             File.Move(partial, final, overwrite: true);
             // Their jobs, still in the queue, find their files and are done; a picture Blender did not draw, its job draws
-            activity?.SetTag("render.more", KeepMorePictures(id, claimed, drawn: true));
+            activity?.SetTag("render.more", KeepMorePictures(id, claimed, drawn: true, loadout.Output));
             Record("done");
             _jobs[id] = new JobStatus(id, JobState.Done, null, DateTimeOffset.UtcNow);
         }
         catch (OperationCanceledException)
         {
             File.Delete(partial);
-            KeepMorePictures(id, claimed, drawn: false);
+            KeepMorePictures(id, claimed, drawn: false, loadout.Output);
             _jobs.TryRemove(id, out _);
             Record("cancelled");
         }
@@ -358,7 +360,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
             activity?.SetStatus(ActivityStatusCode.Error);
             Record("failed");
             File.Delete(partial);
-            KeepMorePictures(id, claimed, drawn: false);
+            KeepMorePictures(id, claimed, drawn: false, loadout.Output);
             _jobs[id] = new JobStatus(id, JobState.Failed, FailureMessage, DateTimeOffset.UtcNow);
         }
     }

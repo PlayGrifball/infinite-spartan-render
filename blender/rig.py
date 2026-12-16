@@ -247,7 +247,8 @@ def remove_all_but(objects, kept, batch_remove):
     keep = {id(x) for x in kept}
     batch_remove([x for x in objects if id(x) not in keep])
 
-def export_glb(gltf_export, path, objects, armature):
+def export_glb(gltf_export, path, objects, armature, **options):
+    # options: more of the exporter's, for the light model (blender/lite.py); the model itself is exported with none
     for obj in objects:
         obj.select_set(True)
     armature.select_set(True)
@@ -267,6 +268,7 @@ def export_glb(gltf_export, path, objects, armature):
         export_optimize_animation_keep_anim_object=True,
         export_image_format="JPEG",
         export_jpeg_quality=85,
+        **options,
     )
 
 
@@ -281,14 +283,17 @@ def other_framing(framing):
 
 
 MORE_PICTURES = ("body", "head", "neutral-body", "neutral-head")
+# What a model's run can write besides the model: its light model (blender/lite.py)
+MORE_MODELS = ("lite",)
 
 
 def parse_more_pictures(args):
-    """The more pictures a run draws, from its name=path arguments: {name: path}, names from MORE_PICTURES."""
+    """The more files a run writes, from its name=path arguments: {name: path}, names from MORE_PICTURES (a picture's
+    run) and MORE_MODELS (a model's)."""
     more = {}
     for arg in args:
         name, sep, path = arg.partition("=")
-        if sep and path and name in MORE_PICTURES:
+        if sep and path and name in MORE_PICTURES + MORE_MODELS:
             more[name] = path
     return more
 
