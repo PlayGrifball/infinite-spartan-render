@@ -262,4 +262,78 @@ public class CacheGenerationTests
             Assert.That(CacheGeneration.Recorded(_cache), Is.EqualTo(Current));
         }
     }
+
+    private static readonly CacheGeneration.Generation Courts = new("court-renderer-a", "data-a");
+
+    private string CourtsFolder => Path.Combine(_cache, CacheGeneration.CourtsFolder);
+
+    [Test]
+    public void ANewSpartanRenderer_OrAFirstStart_LeavesTheCourtsAlone()
+    {
+        CacheGeneration.ApplyCourts(_cache, Courts);
+        var court = Put(Path.Combine("courts", new string('c', 32) + ".glb"));
+        var counts = Put(Path.Combine("courts", new string('c', 32) + ".json"));
+
+        var first = CacheGeneration.Apply(_cache, Current);
+        var render = Put(new string('0', 32) + ".png");
+        var next = CacheGeneration.Apply(_cache, Current with { Renderer = "renderer-b" });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((first, next), Is.EqualTo((0, 1)), "the render, and no court");
+            Assert.That(File.Exists(render), Is.False);
+            Assert.That(File.Exists(court) && File.Exists(counts), Is.True, "a court is not made by the Spartans' scripts");
+            Assert.That(CacheGeneration.Recorded(CourtsFolder), Is.EqualTo(Courts));
+        }
+    }
+
+    [Test]
+    public void TheCourts_HaveAGenerationOfTheirOwn_RecordedInTheirFolder()
+    {
+        var dropped = CacheGeneration.ApplyCourts(_cache, Courts);
+        var court = Put(Path.Combine("courts", new string('c', 32) + ".glb"));
+        var counts = Put(Path.Combine("courts", new string('c', 32) + ".json"));
+        var render = Put(new string('0', 32) + ".png");
+
+        var same = CacheGeneration.ApplyCourts(_cache, Courts);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((dropped, same), Is.EqualTo((0, 0)));
+            Assert.That(CacheGeneration.Recorded(CourtsFolder), Is.EqualTo(Courts));
+            Assert.That(CacheGeneration.Recorded(_cache), Is.Null, "not the Spartans' marker");
+            Assert.That(File.Exists(court) && File.Exists(counts) && File.Exists(render), Is.True);
+        }
+    }
+
+    [TestCase("court-renderer-b", "data-a", Description = "another court script or Ekur")]
+    [TestCase("court-renderer-a", "data-b", Description = "other game data")]
+    public void AnotherCourtRendererOrOtherData_DropsEveryCourt_AndNothingElse(string renderer, string data)
+    {
+        CacheGeneration.ApplyCourts(_cache, Courts);
+        var court = Put(Path.Combine("courts", new string('c', 32) + ".glb"));
+        var counts = Put(Path.Combine("courts", new string('c', 32) + ".json"));
+        var render = Put(new string('0', 32) + ".png");
+        var import = Put(Path.Combine("imports", "mark-vii-1234.blend"));
+
+        var dropped = CacheGeneration.ApplyCourts(_cache, new(renderer, data));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(dropped, Is.EqualTo(2));
+            Assert.That(File.Exists(court) || File.Exists(counts), Is.False, "no id reaches them any more");
+            Assert.That(File.Exists(render) && File.Exists(import), Is.True);
+            Assert.That(CacheGeneration.Recorded(CourtsFolder), Is.EqualTo(new CacheGeneration.Generation(renderer, data)));
+        }
+    }
+
+    [Test]
+    public void CourtsMadeBeforeTheirFolderHadAMarker_AreDropped()
+    {
+        var court = Put(Path.Combine("courts", new string('c', 32) + ".glb"));
+
+        var dropped = CacheGeneration.ApplyCourts(_cache, Courts);
+
+        Assert.That((dropped, File.Exists(court)), Is.EqualTo((1, false)), "what made them is not known");
+    }
 }

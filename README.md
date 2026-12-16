@@ -164,14 +164,14 @@ A PNG has a transparent background (RGBA); the scene is still lit by the grey wo
 
 ## Courts
 
-The court of a Halo Infinite Forge map as a GLB, for a replay viewer (three.js). The caller posts the map file itself
+A Halo Infinite Forge map as a GLB, whole or only around its court, for a replay viewer (three.js). The caller posts the map file itself
 (`map.mvar`, as the game's UGC storage serves it); the service downloads nothing.
 
 ```
 POST /courts
 {
   "map": "<the map file, base64>",   // at most 32 MB decoded; more gets 413
-  "radius": 30,                      // optional: how far around the map's origin to export, in engine units (10 ft each), 1 to 1000; left out = 30
+  "radius": 30,                      // optional: only this far around the map's origin, in engine units (10 ft each), 1 to 1000; left out or null = the whole map
   "draco": false                     // optional: Draco-compressed meshes (see below)
 }
 -> 202 { "id": "...", "state": "queued" }
@@ -182,22 +182,59 @@ GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done)
 
 A court is a job like a render: the same queue and the one slot (a court and a Spartan never run at once), the same
 limits (`MaxQueued`, `SubmitsPerMinute`, 503 and 429), the same optional `X-Api-Key`, and the same cache and sweep
-(`<cache>/courts/`). The id is a hash of the map's bytes, the radius, `draco`, the court scripts (`blender/court.py`,
+(`<cache>/courts/`). The id is a hash of the map's bytes, the radius (or that there is none), `draco`, the court scripts (`blender/court.py`,
 `blender/forge.py`, `blender/rig.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
-script or data folder exports it again. An export of a court takes a minute or two (see below).
+script or data folder exports it again. An export takes minutes (see below).
+
+Without a `radius` every object of the map is exported: `{ "map": "<base64>" }`. The file is then kilometres wide
+(a map's backdrop is part of it), with the court at the origin: a viewer frames the court, not the file's bounds,
+and needs a far plane to match. One request is kept within what a whole map takes. A radius is
+exported in whole units (30 and 30.2 are the same court, with the same id) and is at most `CourtMaxRadius`; a court
+beyond one of the other limits fails with the reason in `error`, and so does any court the map or the data can never
+give. Such a failure is remembered until the job is forgotten (a day) or the service restarts: the same request
+again is answered `failed` at once, in the answer to the `POST`, without another export. The limits are settings
+like the others (see Settings), with these defaults:
+
+| Option | Default | What it bounds |
+|--------|---------|----------------|
+| `CourtMaxRadius` | 1000 | the largest `radius` given as a number |
+| `CourtMaxObjects` | 10000 | the map's objects to place (all of them, or those within the radius); refused before any model is read |
+| `CourtMaxPictures` | 1000 | the pictures to bake (one for each mesh in each set of materials, a second for one that glows); refused before the bake |
+| `CourtMaxMegapixels` | 512 | those pictures' pixels together; refused before the bake |
+| `CourtTimeoutSeconds` | 1800 | one export; then it is stopped and fails as too long |
+| `CourtMaxQueued` | 2 | courts waiting for the slot (the one being exported is not counted); one more gets 503 with `Retry-After` |
+| `CourtMaxUploads` | 2 | maps being read from their requests at once (each is in memory until it is written to the work folder); one more gets 503 with `Retry-After` |
+
+A whole league map has about 2,000 to 2,200 objects, bakes 170 to 180 pictures of 50 megapixels together and takes
+five to six minutes; its court at radius 30 to 40 has 250 to 360 objects, 35 pictures of 16 megapixels and takes one
+and a half to three minutes. The defaults leave room several times over and still refuse what no map needs. The map file is
+read by Ekur's reader, which may take a minute over it and no longer. The maps of waiting courts are in the work
+folder (`<work>/courts/`) until their run ends; what a stopped service left there is deleted at the next start. The
+courts' cache folder has a generation marker of its own: a changed court script, Ekur or data folder drops every
+court at the next start, and a changed Spartan script none. A court asked for again counts as new for the sweep.
 
 `blender/court.py` reads the map with Ekur, and for every object within `radius` of the map's origin (measured on the
 ground) picks the model Ekur's own Forge map import picks, imports each model once and places the objects as nodes
-that share its mesh. One choice is not Ekur's: an object with several models (a rock's Small, Medium and Large, a block's
+that share its mesh. An object is within the radius when the point the map places it by is, or when the box around what
+it shows (turned and scaled as the object is) reaches within the radius on the ground, however far out that point is:
+a wall or a floor at the edge, a hill or a cliff that ends in the court, a backdrop that hangs over the whole map. So
+a court's file can reach far beyond the radius (a viewer should frame the court, not the file's bounds). To know
+which objects reach, every model of the map is measured; the measures are kept with the bakes
+(`court-measures-<data version>.json`), so only the first export of a data folder reads models it does not place.
+An object whose position, scale or rotation is not a usable number (a NaN, an infinity) is left out. One choice is not Ekur's: an object with several models (a rock's Small, Medium and Large, a block's
 or a floor's sizes) whose variant names none of them but names runtime geometry shows the model that is as big as that
-geometry, measured; Ekur takes the second model, which made small rocks medium ones and a court's floor a patch in its
-middle. Blockers (invisible walls: the meshes Ekur knows as blockers, and every object of Forge's Blockers category) are
-left out. Once `done`, the counts say what became of the map's
+geometry, measured (the box around all of a model's meshes, each where it is in the model); Ekur takes the second
+model, which made small rocks medium ones and a court's floor a patch in its
+middle. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
+Forge's Blockers category) are left out; a mesh with a blocker material beside others is placed with that part
+unseen, like a decal. Once `done`, the counts say what became of the map's
 `objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model
 file, and the rest have nothing to show (Forge's own markers, such as spawn points); `models` is how many different
 models were read for them. A court with some models missing is still made and cached, so look at `skipped`; a court
 with nothing in it is not: the job fails, and `error` says why when the map or the data can never give one (the map
-could not be read, nothing within the radius, none of its models in the data folder). Without `forge_objects.json`
+could not be read, nothing within the radius or nothing there to show, none of its models in the data folder, more
+than a court may have, too long an export). The export's log says how many objects were taken from beyond the
+radius, how many were never drawn (blockers) and how many had unusable numbers. Without `forge_objects.json`
 in the data folder `POST /courts` answers 503.
 
 **The GLB's space** is the replay viewer's: meters, y up, the map's origin at the origin (a court sits at its map's
@@ -288,9 +325,13 @@ replaces a swatch's three gradient colours in proportion to the layer's colour i
 the palette (254, 255) keeps the swatch's own colours (the firs and grass of maps are stored that way, so that much
 holds).
 
-A court of 168 placed objects (radius 40) is 15.3 MB, 2.1 MB of it 37 pictures, and takes about 105 s to export: 60 s
-reading the models and making the repeated pictures (the game's own are up to 4096 px a side), 37 s baking; at
-radius 30 (109 objects) 7.7 MB and 64 s. With `"draco": true` the meshes are
+A whole map of 2,011 placed objects is 36 MB with 180 pictures and takes 340 s to export: 100 s reading the models,
+217 s baking; another of 1,855 objects 30 MB and 300 s. A picture has its full 32 texels a meter within 150 m of the
+map's origin and as much less as the nearest object that shows it is further out (half at 300 m), so the court is as
+sharp as before and the scenery costs a third less to bake; a surface kilometres across (a backdrop) still has one
+picture of at most 1024 px, which is coarse. A court of 255 placed objects (radius 40, 86 of them reaching in from
+beyond it) is 20.2 MB with 35 pictures and takes 100 s; at radius 30 (143 objects) 16.2 MB and 78 s, and the first
+such export of a data folder measures every model of the map and takes about 90 s longer. With `"draco": true` the meshes are
 Draco-compressed (`KHR_draco_mesh_compression`), several times smaller; a three.js `GLTFLoader` reads such a file only
 after `setDRACOLoader(new DRACOLoader())` with the decoder's path set, so it is off unless asked for.
 
@@ -313,7 +354,9 @@ is unit-tested. A whole export is an integration test that runs where the data f
 `BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/gameplay.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
 render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMinute` (60 per address; more gets 429),
 `CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
-`BodiesPath` (`/app/blender/bodies.json`).
+`BodiesPath` (`/app/blender/bodies.json`), and the courts' limits `CourtMaxRadius` (1000), `CourtMaxObjects` (10000),
+`CourtMaxPictures` (1000), `CourtMaxMegapixels` (512), `CourtTimeoutSeconds` (1800), `CourtMaxQueued` (2) and
+`CourtMaxUploads` (2): see Courts.
 
 Jobs are held in memory: after a restart an unfinished job answers 404 and the client posts the loadout again (finished
 results are still in the cache). A render that cannot load all its materials fails rather than being cached degraded.
@@ -325,7 +368,7 @@ results are still in the cache). A render that cannot load all its materials fai
 - No listing of the pieces and coatings a core has, and no gamertag input.
 - Only the default pose and camera.
 - Courts: materials the data does not describe (rocks, glass, light bridges, water) are neutral grey; no decals, normal
-  maps or cut-outs. Nothing of the map beyond the radius: no scenery, sky or lighting.
+  maps or cut-outs. No sky or lighting, and a backdrop kilometres across is one coarse picture.
 
 Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 

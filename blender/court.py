@@ -9,6 +9,9 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import contextlib
+import signal
+
 import addon_utils
 import bpy
 import numpy
@@ -37,8 +40,53 @@ def refuse(reason):
     sys.exit(reason)
 
 
+@contextlib.contextmanager
+def within(seconds):
+    """Raises TimeoutError in its block once the block has run that long."""
+    def late(*_):
+        raise TimeoutError()
+
+    before = signal.signal(signal.SIGALRM, late)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
+
+
 def size(mesh):
     return tuple(max(corner[i] for corner in mesh.bound_box) - min(corner[i] for corner in mesh.bound_box) for i in range(3))
+
+
+def measures_file():
+    """Where the models' measures are kept between exports: with the bakes, which go when the data or Ekur changes."""
+    cache = os.environ.get("ISR_BAKE_CACHE")
+    return Path(cache, f"court-measures-{os.environ.get('ISR_DATA_VERSION', '')}.json") if cache else None
+
+
+def read_measures():
+    path = measures_file()
+    return forge.read_measures(path.read_text()) if path and path.is_file() else {}
+
+
+def write_measures(measured):
+    """Written whole and moved into place; a cache that cannot be written only costs the next export time."""
+    path = measures_file()
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(".partial")
+        partial.write_text(forge.write_measures(measured))
+        partial.replace(path)
+    except (OSError, TypeError, ValueError) as e:
+        print(f"The models' measures were not kept: {e}", flush=True)
+
+
+def box(mesh):
+    """A mesh's lowest and highest corner in its model, at the mesh's own offset."""
+    return tuple(tuple(pick(corner[i] for corner in mesh.bound_box) + mesh.location[i] for i in range(3)) for pick in (min, max))
 
 
 def moved(position, location, scale, quat):
@@ -325,6 +373,7 @@ def bake(mesh, slots, side, glow):
 job_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
 # NOSONAR below: the job file is the service's own, written for this run and given by its path
 map_path, radius, draco = forge.read_job(Path(job_path).read_text())  # NOSONAR
+limits = forge.read_limits(Path(job_path).read_text())  # NOSONAR
 objects_path = Path(DATA, "forge_objects.json")
 if not objects_path.is_file():
     refuse("The data folder has no forge_objects.json: it holds no Forge data.")
@@ -340,12 +389,19 @@ run_material = importlib.import_module(src + ".operators.material_operator").run
 options = importlib.import_module(src + ".ui.material_options").get_material_options()
 
 try:
-    level = reader.get_forge_map("", "", map_path)
+    with within(forge.MAP_SECONDS):
+        level = reader.get_forge_map("", "", map_path)
+except TimeoutError:
+    refuse("The map file took too long to read as a Forge map.")
 except Exception as e:  # Ekur's reader raises whatever the bytes made it trip on
     print(f"The map could not be read: {type(e).__name__}: {e}", flush=True)
     refuse("The map file could not be read as a Forge map.")
 catalog = json.loads(objects_path.read_text())
 definitions = catalog["objects"]
+# Before any model is read: a map with more around its origin than a court may have is refused at once
+crowded = forge.over(limits, objects=sum(1 for item in level.objects if forge.usable(item) and forge.near(item.position, radius)))
+if crowded:
+    refuse(crowded)
 for leftover in list(bpy.data.objects):
     bpy.data.objects.remove(leftover)
 masters = bpy.data.collections.new("masters")
@@ -366,7 +422,7 @@ materials = forge.Materials(DATA, catalog.get("root_categories"), level.material
     any_region=constants.ANY_REGION))
 court = forge.Court(DATA, definitions, SimpleNamespace(
     import_model=lambda path: ModelImporter().start_import(path, bones=False),
-    new_object=bpy.data.objects.new, masters=masters, court=collection,
+    new_object=bpy.data.objects.new, masters=masters, court=collection, box=box, measures=read_measures(),
     blockers=constants.BLOCKER_MATERIAL, incorrect=constants.INCORRECT_RTGOS,
     quaternion=lambda rows: Matrix(rows).to_quaternion(), moved=moved, size=size), materials,
     forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY) | forge.named_models(catalog.get("root_categories"), forge.BALL))
@@ -378,6 +434,18 @@ if tally.missing:
 problem = tally.problem()
 if problem:
     refuse(problem)
+for line in tally.notes():
+    print(line, flush=True)
+write_measures(court.measured)
+# Before any picture is baked: the bake is what takes the time and the memory
+pictures, pixels = forge.bake_plan(materials.skins.values())
+print(f"Pictures to bake: {pictures} pixels: {pixels}", flush=True)
+problem = forge.over(limits, tally.objects, pictures, pixels)
+if problem:
+    refuse(problem)
+# The placed objects are out of the scene while the masters are baked: every bake reads the whole scene first, and a
+# whole map's thousands of objects would be read again for each picture
+scene.collection.children.unlink(collection)
 
 baked = materials.bake()
 for mesh in bpy.data.meshes:
@@ -390,6 +458,7 @@ for mesh in bpy.data.meshes:
             mesh.uv_layers.remove(mesh.uv_layers[0])
 phase("materials")
 
+scene.collection.children.link(collection)
 root = bpy.data.objects.new("court", None)
 root.matrix_world = Matrix(forge.ROOT).to_4x4()
 court.root_all(root)

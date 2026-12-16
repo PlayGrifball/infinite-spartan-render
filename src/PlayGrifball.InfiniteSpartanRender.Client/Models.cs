@@ -157,21 +157,25 @@ public sealed record SpartanCatalogPose(string Name, int Stance, string? Weapon)
 public sealed record SpartanCatalog(IReadOnlyList<SpartanCatalogCore> Cores, IReadOnlyList<string> Coatings, IReadOnlyList<string> Visors, IReadOnlyList<string> PendingCores,
     IReadOnlyList<SpartanCatalogWeapon>? Weapons = null, IReadOnlyList<SpartanCatalogPose>? Poses = null);
 
-/// <summary>What to export: a Forge map file and how far around its court (the map's origin) to go.</summary>
+/// <summary>What to export: a Forge map file, whole, or as far around its court (the map's origin) as <see cref="Radius"/> says.</summary>
 public sealed record ForgeCourtRequest
 {
     /// <summary>The map file (<c>map.mvar</c>), at most 32 MB; sent as base64.</summary>
     public required byte[] Map { get; init; }
 
-    /// <summary>Engine units (10 ft each) around the map's origin, measured on the ground; 1 to 1000.</summary>
-    public double Radius { get; init; } = 30;
+    /// <summary>
+    /// Null (the default): the whole map. Else engine units (10 ft each) around the map's origin, measured on the ground,
+    /// 1 to 1000 unless the API is set otherwise; the API exports in whole units, so 30 and 30.2 are the same court.
+    /// </summary>
+    public double? Radius { get; init; }
 
     /// <summary>Draco-compressed meshes: a file several times smaller, which a three.js <c>GLTFLoader</c> reads only with a <c>DRACOLoader</c> set.</summary>
     public bool Draco { get; init; }
 }
 
 /// <summary>
-/// A court export: <see cref="State"/> is queued, running, done or failed. Once done, of the map's <see cref="Objects"/> within the radius
+/// A court export: <see cref="State"/> is queued, running, done or failed. A court the API refused before (the map or the radius can never
+/// give one: <see cref="Error"/> says why) is failed in the answer to the submit itself. Once done, of the map's <see cref="Objects"/> within the radius
 /// <see cref="Placed"/> are in the GLB and <see cref="Skipped"/> are not because the API's game data lacks their model (the rest have nothing
 /// to show); <see cref="Models"/> is how many different models were read for them.
 /// </summary>

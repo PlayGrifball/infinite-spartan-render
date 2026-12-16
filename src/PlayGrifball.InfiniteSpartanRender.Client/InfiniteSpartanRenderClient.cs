@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace PlayGrifball.InfiniteSpartanRender.Client;
 
-/// <summary>The API refused or could not answer: <see cref="StatusCode"/> 400 (invalid loadout or court request), 404 (no such weapon class), 413 (map too large), 429 (rate limit), 503 (queue full, no Forge data for a court, or no animations in the game data).</summary>
+/// <summary>The API refused or could not answer: <see cref="StatusCode"/> 400 (invalid loadout or court request), 404 (no such weapon class), 413 (map too large), 429 (rate limit), 503 (queue full, too many courts waiting or maps being sent, no Forge data for a court, or no animations in the game data).</summary>
 public sealed class SpartanRenderException(HttpStatusCode statusCode, string message, TimeSpan? retryAfter = null) : Exception(message)
 {
     public HttpStatusCode StatusCode { get; } = statusCode;

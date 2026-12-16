@@ -285,14 +285,30 @@ public class ClientTests
     }
 
     [Test]
-    public async Task ACourtsRadius_IsThirtyUnlessSet()
+    public async Task ACourt_IsTheWholeMapUnlessARadiusIsSet()
     {
         var stub = new Stub((_, _) => Reply(HttpStatusCode.Accepted, """{"id":"c1","state":"queued"}"""));
 
         await ClientFor(stub).SubmitCourtAsync(new ForgeCourtRequest { Map = [1] });
 
         var sent = JsonElement.Parse(stub.Requests.Single().Body!);
-        Assert.That((sent.GetProperty("radius").GetDouble(), sent.GetProperty("draco").GetBoolean()), Is.EqualTo((30.0, false)));
+        Assert.That((sent.GetProperty("radius").ValueKind, sent.GetProperty("draco").GetBoolean()), Is.EqualTo((JsonValueKind.Null, false)));
+    }
+
+    [Test]
+    public async Task ACourtTheApiRefusedBefore_ComesBackFailedFromTheSubmit_AndIsNotPolled()
+    {
+        var reason = "The map has 4000 objects within the radius, more than the 3000 a court may have: ask for a smaller radius.";
+        var stub = new Stub((_, _) => Reply(HttpStatusCode.Accepted, $$"""{"id":"c1","state":"failed","error":"{{reason}}"}"""));
+        var client = ClientFor(stub);
+
+        var court = await client.WaitAsync(await client.SubmitCourtAsync(new ForgeCourtRequest { Map = [1], Radius = 100 }), TimeSpan.FromMilliseconds(1));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((court.IsFailed, court.Error), Is.EqualTo((true, reason)));
+            Assert.That(stub.Requests, Has.Count.EqualTo(1), "the answer is already final");
+        }
     }
 
     [Test]

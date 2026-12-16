@@ -12,6 +12,10 @@ public static class CacheGeneration
 {
     public const string MarkerName = "generation.json";
 
+    // The courts' folder in the cache. Its files are made by the court renderer, so it has a marker of its own
+    // (ApplyCourts) and the Spartans' generation (Apply) leaves it alone.
+    public const string CourtsFolder = "courts";
+
     public sealed record Generation(string Renderer, string Data);
 
     // The game data's identity: every file's path, size and modification time, hashed together, so a rebuild, a copy
@@ -57,13 +61,36 @@ public static class CacheGeneration
         foreach (var directory in Directory.EnumerateDirectories(cacheDirectory))
         {
             var name = Path.GetFileName(directory);
-            if (name == "lost+found" || (name == "imports" && !dropImports)) continue;
+            if (name is "lost+found" or CourtsFolder || (name == "imports" && !dropImports)) continue;
             dropped += Empty(directory);
         }
-        var marker = Path.Combine(cacheDirectory, MarkerName);
+        Record(cacheDirectory, current);
+        return dropped;
+    }
+
+    // The same for the courts, by the court renderer and the game data: a changed court script (or Ekur, or data)
+    // drops every court at once, and a changed Spartan script none. Returns how many files went.
+    public static int ApplyCourts(string cacheDirectory, Generation current)
+    {
+        var folder = Path.Combine(cacheDirectory, CourtsFolder);
+        Directory.CreateDirectory(folder);
+        if (Recorded(folder) == current) return 0;
+        var dropped = 0;
+        foreach (var file in Directory.EnumerateFiles(folder))
+        {
+            if (Path.GetFileName(file) == MarkerName) continue;
+            File.Delete(file);
+            dropped++;
+        }
+        Record(folder, current);
+        return dropped;
+    }
+
+    private static void Record(string directory, Generation current)
+    {
+        var marker = Path.Combine(directory, MarkerName);
         File.WriteAllText(marker + ".partial", JsonSerializer.Serialize(current));
         File.Move(marker + ".partial", marker, overwrite: true);
-        return dropped;
     }
 
     // After a warm that opened every core in Cores: each one's import under the current key was written or touched since
