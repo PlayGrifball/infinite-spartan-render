@@ -24,7 +24,7 @@ def test_a_small_part_keeps_its_floor_and_the_others_give_way():
     ratios = lite.keep_ratios(counts, total=10000, floor=150)
     kept = [c * r for c, r in zip(counts, ratios)]
 
-    assert kept[1] == pytest.approx(150) and kept[2] == pytest.approx(90) and ratios[3] == 1.0
+    assert kept[1] == pytest.approx(150) and kept[2] == pytest.approx(90) and ratios[3] == pytest.approx(1.0)
     assert sum(kept) == pytest.approx(10000, abs=1)
     assert all(0 < r <= 1 for r in ratios)
 
@@ -84,8 +84,8 @@ def test_a_vertex_whose_corners_differ_in_uv_is_on_an_island_border():
 
 def test_a_part_over_its_budget_after_the_first_pass_is_decimated_again_to_it():
     assert lite.second_ratio(1000, 3000) == pytest.approx(1 / 3)
-    assert lite.second_ratio(1000, 1100) == 1.0, "close enough: its island borders stay as they are"
-    assert lite.second_ratio(1000, 800) == 1.0
+    assert lite.second_ratio(1000, 1100) == pytest.approx(1.0), "close enough: its island borders stay as they are"
+    assert lite.second_ratio(1000, 800) == pytest.approx(1.0)
 
 
 def test_triangles_count_each_faces_fan():
@@ -220,7 +220,7 @@ def test_roughness_and_metal_share_one_texture_and_a_tile_lands_at_its_place():
     lite.paste(atlas, packed, (2, 0))
 
     assert packed[0, 0].tolist() == [1.0, 0.25, 0.75, 1.0]
-    assert atlas[0, 2].tolist() == [1.0, 0.25, 0.75, 1.0] and atlas[1, 3, 1] == 0.25
+    assert atlas[0, 2].tolist() == [1.0, 0.25, 0.75, 1.0] and atlas[1, 3, 1] == pytest.approx(0.25)
     assert atlas[0, 0].tolist() == [0.0] * 4 and atlas[2, 2].tolist() == [0.0] * 4
 
 

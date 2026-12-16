@@ -279,7 +279,7 @@ public class IntegrationTests
     }
 
     private static System.Text.Json.JsonElement GlbJson(byte[] bytes)
-        => System.Text.Json.JsonDocument.Parse(System.Text.Encoding.UTF8.GetString(bytes, 20, BitConverter.ToInt32(bytes, 12))).RootElement;
+        => System.Text.Json.JsonElement.Parse(System.Text.Encoding.UTF8.GetString(bytes, 20, BitConverter.ToInt32(bytes, 12)));
 
     private static int Triangles(System.Text.Json.JsonElement json)
         => json.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray())

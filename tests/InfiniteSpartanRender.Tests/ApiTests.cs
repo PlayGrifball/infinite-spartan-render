@@ -194,6 +194,8 @@ public class ApiTests
         throw new TimeoutException("the set never finished");
     }
 
+    private static readonly string[] SetItems = ["glb", "glb-lite", "stance-body", "stance-head", "neutral-body", "neutral-head"];
+
     [Test]
     public async Task ASet_RendersOneGlbItsLightModelAndFourPngs_InTheStanceAndTheNeutralPose()
     {
@@ -203,10 +205,13 @@ public class ApiTests
 
         var set = await SetWhenDone(id);
 
-        Assert.That(set.GetProperty("state").GetString(), Is.EqualTo("done"));
         var items = set.GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("name").GetString()!);
-        Assert.That(items.Keys, Is.EquivalentTo(new[] { "glb", "glb-lite", "stance-body", "stance-head", "neutral-body", "neutral-head" }));
-        Assert.That(items.Values.Select(i => i.GetProperty("url").GetString()).Distinct().Count(), Is.EqualTo(6));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(set.GetProperty("state").GetString(), Is.EqualTo("done"));
+            Assert.That(items.Keys, Is.EquivalentTo(SetItems));
+            Assert.That(items.Values.Select(i => i.GetProperty("url").GetString()).Distinct().Count(), Is.EqualTo(6));
+        }
         foreach (var item in items.Values)
             Assert.That((await _client.GetAsync(item.GetProperty("url").GetString())).StatusCode, Is.EqualTo(HttpStatusCode.OK));
         using (Assert.EnterMultipleScope())
