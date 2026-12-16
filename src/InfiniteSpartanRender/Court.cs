@@ -43,7 +43,7 @@ public sealed record CourtJob(string Map, double Radius, bool Draco);
 
 // What became of the map's objects within the radius: Placed are in the GLB, Skipped are the ones whose model file the
 // data folder lacks, and the rest have nothing to show (Forge's own markers, such as spawns). Models is how many
-// different models the placed objects use.
+// different models were read for them.
 public sealed record CourtCounts(int Objects, int Placed, int Skipped, int Models)
 {
     // court.py prints "ISR_COURT objects <n> placed <n> skipped <n> models <n> instances <n>" once the GLB is written.

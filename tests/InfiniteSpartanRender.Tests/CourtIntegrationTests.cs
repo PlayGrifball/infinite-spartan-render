@@ -1,0 +1,98 @@
+using Microsoft.Extensions.Options;
+
+namespace InfiniteSpartanRender.Tests;
+
+// court.py in real Blender with the real Ekur, on the in-cluster runner (ISR_INTEGRATION=1). The runner's game data is
+// trimmed to the Spartans, so what runs everywhere is the script up to Ekur's map reader; a whole export runs only where
+// the data folder holds Forge data and ISR_COURT_MAP names a map file.
+[TestFixture]
+[Category("Integration")]
+public class CourtIntegrationTests
+{
+    private string _work = "";
+    private string _script = "";
+
+    [OneTimeSetUp]
+    public void SetUp()
+    {
+        if (Environment.GetEnvironmentVariable("ISR_INTEGRATION") != "1")
+            Assert.Ignore("Needs Blender and Ekur: set ISR_INTEGRATION=1 on the in-cluster runner.");
+
+        _work = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "isr-court-integration-" + Guid.NewGuid().ToString("N"))).FullName;
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "InfiniteSpartanRender.slnx"))) dir = dir.Parent;
+        Assert.That(dir, Is.Not.Null, "InfiniteSpartanRender.slnx not found above the test output");
+        _script = Path.Combine(dir!.FullName, "blender", "court.py");
+    }
+
+    [OneTimeTearDown]
+    public void TearDown()
+    {
+        if (_work.Length > 0 && Directory.Exists(_work)) Directory.Delete(_work, recursive: true);
+    }
+
+    private BlenderRunner RunnerFor(string data)
+    {
+        var options = Options.Create(new RenderOptions
+        {
+            CourtScriptPath = _script,
+            DataDirectory = data,
+            WorkDirectory = Path.Combine(_work, "render"),
+            CacheDirectory = Path.Combine(_work, "cache"),
+            TimeoutSeconds = 600,
+        });
+        return new BlenderRunner(options, new GameData(options));
+    }
+
+    private async Task<string> NotAMap()
+    {
+        var map = Path.Combine(_work, "not-a-map.mvar");
+        await File.WriteAllTextAsync(map, "not a forge map");
+        return map;
+    }
+
+    [Test]
+    public async Task ADataFolderWithoutForgeData_IsRefused()
+    {
+        var data = Directory.CreateDirectory(Path.Combine(_work, "no-forge")).FullName;
+        var map = await NotAMap();
+
+        var e = await Assert.ThrowsAsync<CourtRefusedException>(() => RunnerFor(data).RunCourtAsync(new CourtJob(map, 30, false), Path.Combine(_work, "none.glb"), CancellationToken.None));
+
+        Assert.That(e!.Message, Does.Contain("forge_objects.json"));
+    }
+
+    [Test]
+    public async Task AFileEkurCannotReadAsAForgeMap_IsRefused()
+    {
+        // Past the data check, so Ekur is enabled and its map reader, model importer and constants are found by name
+        var data = Directory.CreateDirectory(Path.Combine(_work, "forge-only")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(data, "forge_objects.json"), """{"objects":{}}""");
+        var map = await NotAMap();
+
+        var e = await Assert.ThrowsAsync<CourtRefusedException>(() => RunnerFor(data).RunCourtAsync(new CourtJob(map, 30, false), Path.Combine(_work, "unread.glb"), CancellationToken.None));
+
+        Assert.That(e!.Message, Is.EqualTo("The map file could not be read as a Forge map."));
+    }
+
+    [Test]
+    public async Task AForgeMap_IsExportedAsAGlb_WithWhatWasPlaced()
+    {
+        var data = new RenderOptions().DataDirectory;
+        var map = Environment.GetEnvironmentVariable("ISR_COURT_MAP");
+        if (string.IsNullOrEmpty(map) || !File.Exists(map) || !File.Exists(Path.Combine(data, "forge_objects.json")))
+            Assert.Ignore("Needs Forge data in the data folder and a map file named by ISR_COURT_MAP; the runner's data has neither.");
+        var output = Path.Combine(_work, "court.glb");
+
+        var counts = await RunnerFor(data).RunCourtAsync(new CourtJob(map!, 30, false), output, CancellationToken.None);
+
+        var bytes = await File.ReadAllBytesAsync(output);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(System.Text.Encoding.ASCII.GetString(bytes, 0, 4), Is.EqualTo("glTF"));
+            Assert.That(counts.Placed, Is.GreaterThan(0));
+            Assert.That(counts.Placed + counts.Skipped, Is.LessThanOrEqualTo(counts.Objects));
+            Assert.That(counts.Models, Is.GreaterThan(0));
+        }
+    }
+}

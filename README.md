@@ -135,7 +135,7 @@ ground) picks the model Ekur's own Forge map import picks, imports each model on
 that share its mesh. Blockers (invisible walls) are left out. Once `done`, the counts say what became of the map's
 `objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model
 file, and the rest have nothing to show (Forge's own markers, such as spawn points); `models` is how many different
-models the placed ones use. A court with some models missing is still made and cached, so look at `skipped`; a court
+models were read for them. A court with some models missing is still made and cached, so look at `skipped`; a court
 with nothing in it is not: the job fails, and `error` says why when the map or the data can never give one (the map
 could not be read, nothing within the radius, none of its models in the data folder). Without `forge_objects.json`
 in the data folder `POST /courts` answers 503.
@@ -155,6 +155,11 @@ with the decoder's path set, so it is off unless asked for.
 The data folder needs, for courts: `forge_objects.json` (which model each Forge object shows), `forge_materials.json`
 (for the materials step to come; Ekur's import reads it) and, in `models/` and `runtime_geo/`, the `.ekur` model files
 of the objects of the maps to export. A folder trimmed to the Spartans has none of these.
+
+CI has no Forge data, so there the script runs in real Blender only as far as Ekur's map reader (a data folder without
+Forge data and a file that is no map are both refused); `forge.py`, which holds every decision that needs no Blender,
+is unit-tested. A whole export is an integration test that runs where the data folder has Forge data and
+`ISR_COURT_MAP` names a map file.
 
 ## Settings (`Render:` section / `Render__X` environment)
 

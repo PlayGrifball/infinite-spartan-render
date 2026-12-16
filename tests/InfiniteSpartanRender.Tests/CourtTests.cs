@@ -612,7 +612,7 @@ public class CourtTests
     public async Task ARunnerThatExportsNoCourts_FailsTheCourt()
     {
         _client.Dispose();
-        _factory.Dispose();
+        await _factory.DisposeAsync();
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Render:CacheDirectory", _cache);

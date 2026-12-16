@@ -160,7 +160,7 @@ public sealed record ForgeCourtRequest
 /// <summary>
 /// A court export: <see cref="State"/> is queued, running, done or failed. Once done, of the map's <see cref="Objects"/> within the radius
 /// <see cref="Placed"/> are in the GLB and <see cref="Skipped"/> are not because the API's game data lacks their model (the rest have nothing
-/// to show); <see cref="Models"/> is how many different models the placed ones use.
+/// to show); <see cref="Models"/> is how many different models were read for them.
 /// </summary>
 public sealed record ForgeCourtJob(string Id, string State, string? Error = null, int? Objects = null, int? Placed = null, int? Skipped = null, int? Models = null)
 {
