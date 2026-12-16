@@ -95,7 +95,7 @@ public class ClientTests
         var client = ClientFor(stub);
 
         await client.SubmitAsync(new SpartanLoadout { Core = "Mark VII", Priority = SpartanPriority.Asked });
-        await client.SubmitSetAsync(new SpartanSetRequest { Core = "Mark VII", Stance = 1, Priority = SpartanPriority.Asked });
+        await client.SubmitSetAsync(new PlayGrifball.InfiniteSpartanRender.Client.SpartanSetRequest { Core = "Mark VII", Stance = 1, Priority = SpartanPriority.Asked });
         await client.SubmitAsync(new SpartanLoadout { Core = "Mark VII" });
 
         var sent = stub.Requests.Select(r => JsonDocument.Parse(r.Body!).RootElement.GetProperty("priority")).ToList();
