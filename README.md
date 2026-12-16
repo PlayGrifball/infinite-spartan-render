@@ -402,6 +402,56 @@ Forge data and a file that is no map are both refused); `forge.py`, which holds 
 is unit-tested. A whole export is an integration test that runs where the data folder has Forge data and
 `ISR_COURT_MAP` names a map file.
 
+## Sky, fog and sun
+
+A court's GLB carries what could be read of its level's environment in `scene.extras.environment` (glTF `scenes[0].extras`;
+three.js's `GLTFLoader` gives it as `gltf.scene.userData.environment`). A viewer that ignores it loads the file as before.
+Colours are linear 0 to 1 (a value may be above 1 for light), directions are unit vectors in the file's own space (y up,
+metres, see "The GLB's space"), and what is not known is left out:
+
+```
+{
+  "sky":     { "zenith": [r, g, b], "horizon": [r, g, b],
+               "equirect": { "uri": "data:image/png;base64,...", "scale": 4, "width": 1024, "height": 512 } },
+  "sun":     { "direction": [x, y, z], "color": [r, g, b], "intensity": n },
+  "ambient": [r, g, b],
+  "timeOfDay": 13.5
+}
+```
+
+`direction` points from the scene towards the sun (a light placed at `direction * distance`). `equirect` is the sky as an
+equirectangular sRGB PNG in three.js's convention (`THREE.EquirectangularReflectionMapping`; top row up); its linear
+value is the pixel's linear value times `scale` (set `scene.backgroundIntensity = scale`), so what is brighter than
+`scale` clips: the sun's own brightness is `sun.intensity`. There is no `fog` and no `exposure`: see the table.
+
+**Where it comes from.** The map file names its level (`#1/#0/#0` of the Bond file, a `levl` tag, `fo11_blank` for the
+Forge canvas). That tag lists two lighting settings (`LigS`, one for the map and one for its vista) whose dependencies are a
+camera-effects tag (`cfxs`), a fog tag (`fogg`) and one HDR light-probe cube map (`bitm`, 512 pixels a face, BC6H, the six
+faces' mips after them in the tag). The cube is read by `blender/bc6h.py` and turned into the values above by
+`blender/hdrsky.py`; the service has no game files, so `blender/environment_dump.py` does it once, from the bytes the
+dumper's research mode writes (`--probe-shader <level tag id> --probe-depth 3`: the `bitm_<id>.bin` that the `LigS_*.json`
+lists as its bitmap), into the data folder: `environment/<level tag id>.json` and `.png`. `court.py` puts them in the GLB
+after the export (`environment.py`); a level without them in the data folder has no `environment`.
+
+| Field | Source | Status |
+|-------|--------|--------|
+| level tag id | map file `#1/#0/#0` | confirmed (its string is `levels\multi\fo11_blank\fo11_blank`) |
+| cube faces: +x -x +y -y +z -z of the engine's axes (x forward, y left, z up), Direct3D face orientation, mip-major | `bitm` | confirmed for up, down and the sky's look (face 4 is the zenith, 5 the ground); the seams between side faces do not meet exactly (see below) |
+| `sky.zenith`, `sky.horizon`, `ambient` | means of the picture at 75 to 90 degrees, 2 to 12 degrees, above 5 degrees | measured, but of the baked dusk probe |
+| `sun.direction`, `.color`, `.intensity` | brightest place above the ground (colour weighted within 3 degrees; intensity is the probe's luminance there) | measured on the probe; the sun there is low and orange |
+| `timeOfDay` | map file `#1/#46`, 13.5 in both maps read | guess: it looks like an hour, nothing confirms it |
+| weather (`#1/#34`, string id of `Snow Heavy`), lighting name (`#1/#28`, `Default`), ambience (`#1/#41`) | map file | the ids are confirmed to be those strings; the file does not carry them yet |
+| `fogg` (656 bytes): floats at 256 to 272 (30, then 1.109, 1.297, 1.222, 1), 304 to 320 (40, 0.1, 100), 320 to 332 (0.601, 0.903, 1.508, 1), 608 to 620 (0.1176, 0.1406, 0.15, 1) | raw | guess: they look like distances and colours, no field is named and none was exported |
+| `LigS` (3624 bytes) | raw | no values of use: floats of 1, 4 and 0 and padding, both settings of the canvas equal but for their id |
+| `dwsg` (the dynamic sky's time-of-day graph, 7428 bytes) | raw | not decoded: it holds the runtime sky (sun colour 1, 0.947, 0.807 at 880 is a guess) |
+
+**What this does not give.** The probe is a baked capture of the Forge canvas at dusk (sun low, orange, a starry sky, a
+brown ground plane), and the maps read set a time of 13.5; the game computes its sky at run time from `dwsg`, which is not
+decoded, so the sky the game shows at noon is probably not this one. The cube's six faces do not join at the edges (the
+capture is not a clean cube: the ground reaches different heights in the four side faces), so the picture has
+visible seams, and its lower half is the canvas's ground. Both maps read use the same level, so they get the same
+environment. Fog is not exported.
+
 ## Settings (`Render:` section / `Render__X` environment)
 
 `BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/gameplay.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
@@ -421,8 +471,7 @@ results are still in the cache). A render that cannot load all its materials fai
 - No listing of the pieces and coatings a core has, and no gamertag input.
 - Only the default pose and camera.
 - Courts: a material of a shader that is not read here is neutral grey; no decals, and a baked material has no normal
-  map. No sky, fog or lighting: the level's fog and lighting are in tags whose fields the data does not name. A
-  surface too large to bake shows one layer of its material.
+  map. A surface too large to bake shows one layer of its material. Sky and sun are the level probe's only (see Sky, fog and sun); no fog.
 
 Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 

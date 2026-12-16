@@ -32,7 +32,7 @@ public sealed partial class RenderService
     {
         var script = options.Value.CourtScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "ekur.version")), data.Version);
+        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "environment.py"), Path.Combine(folder, "ekur.version")), data.Version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
     // Courts have a folder of their own in the cache, so a court's id never answers for a Spartan's file.
