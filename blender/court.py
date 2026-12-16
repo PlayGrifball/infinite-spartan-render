@@ -119,6 +119,97 @@ def new_material(name, look, pictures=None):
     return material
 
 
+TILE_UV = "tile"
+# A tiled picture's side: it repeats, so it stays small however large the surface is.
+TILE_SIDE = 512
+tile_pictures = {}
+
+
+def channels(path):
+    """A picture's red, green, blue and alpha as stored, as rows of texels, at a tile's size at most."""
+    image = bpy.data.images.load(path)
+    try:
+        image.colorspace_settings.name = "Non-Color"
+        image.scale(min(TILE_SIDE, image.size[0]), min(TILE_SIDE, image.size[1]))
+        pixels = numpy.empty(image.size[0] * image.size[1] * 4, dtype=numpy.float32)
+        image.pixels.foreach_get(pixels)
+        return pixels.reshape(image.size[1], image.size[0], 4)
+    finally:
+        bpy.data.images.remove(image)
+
+
+def tile_picture(kind, spec):
+    """One of a tiled material's pictures (forge.Tiles), made once from the game's own: its colours, its normals
+    or its roughness and metal."""
+    if (kind, spec) not in tile_pictures:
+        source = channels(spec[0])
+        if kind == "colour":
+            levels = numpy.rint(source[:, :, forge.GRADIENT_CHANNEL] * (forge.STEPS - 1)).astype(numpy.int32)
+            made = numpy.array(forge.gradient_picture(*spec[1:]), dtype=numpy.float32)[levels]
+        elif kind == "normal":
+            made = numpy.stack(forge.normal_texel(source[:, :, 0], source[:, :, 1], spec[1]), axis=2)
+        else:  # glTF reads roughness from green and metal from blue
+            black, white, metallic = spec[1:]
+            rough = numpy.clip(black + (white - black) * source[:, :, forge.ROUGH_CHANNEL], 0.0, 1.0)
+            made = numpy.stack([numpy.ones_like(rough), rough, numpy.full_like(rough, metallic)], axis=2)
+        image = bpy.data.images.new(f"tile {kind} {len(tile_pictures)}", made.shape[1], made.shape[0], alpha=False)
+        image.colorspace_settings.name = "sRGB" if kind == "colour" else "Non-Color"
+        image.pixels.foreach_set(numpy.concatenate([made, numpy.ones(made.shape[:2] + (1,), dtype=numpy.float32)], axis=2).ravel())
+        tile_pictures[(kind, spec)] = image
+    return tile_pictures[(kind, spec)]
+
+
+def new_tiled(name, look, tiles):
+    """A material that repeats pictures over its surface (forge.Tiles), read through the mesh's tile coordinates."""
+    material = new_material(name, look)
+    tree = material.node_tree
+    shader = tree.nodes["Principled BSDF"]
+    coordinates = tree.nodes.new("ShaderNodeUVMap")
+    coordinates.uv_map = TILE_UV
+
+    def read(kind, spec):
+        picture = tree.nodes.new("ShaderNodeTexImage")
+        picture.image = tile_picture(kind, spec)
+        tree.links.new(coordinates.outputs["UV"], picture.inputs["Vector"])
+        return picture.outputs["Color"]
+
+    if tiles.colour:
+        tree.links.new(read("colour", tiles.colour), shader.inputs[COLOUR])
+    if tiles.normal:
+        bumps = tree.nodes.new("ShaderNodeNormalMap")
+        bumps.uv_map = TILE_UV
+        tree.links.new(read("normal", tiles.normal), bumps.inputs["Color"])
+        tree.links.new(bumps.outputs["Normal"], shader.inputs["Normal"])
+    if tiles.rough:
+        split = tree.nodes.new("ShaderNodeSeparateColor")
+        tree.links.new(read("rough", (*tiles.rough, look.metallic)), split.inputs["Color"])
+        tree.links.new(split.outputs["Green"], shader.inputs["Roughness"])
+        tree.links.new(split.outputs["Blue"], shader.inputs["Metallic"])
+    return material
+
+
+def tile(instance, tiles, scale):
+    """Gives an instance's mesh the coordinates its tiled pictures are read through. A mesh's own are scaled once for
+    every object that shares it; a flat surface's come from its size, so such an object gets a mesh of its own."""
+    data = instance.data
+    if tiles.source == forge.FLAT:
+        data = instance.data = data.copy()
+        co = numpy.empty(len(data.vertices) * 3, dtype=numpy.float32)
+        data.vertices.foreach_get("co", co)
+        corners = numpy.empty(len(data.loops), dtype=numpy.int32)
+        data.loops.foreach_get("vertex_index", corners)
+        uv = co.reshape(-1, 3)[corners][:, :2] * numpy.array(forge.flat_repeats(tiles.scale, scale), dtype=numpy.float32)
+    elif TILE_UV in data.uv_layers:
+        return
+    else:
+        source = data.uv_layers.get(tiles.source) or data.uv_layers[0]
+        uv = numpy.empty(len(data.loops) * 2, dtype=numpy.float32)
+        source.data.foreach_get("uv", uv)
+        times, plus = forge.repeats(tiles.scale, tiles.offset)
+        uv = uv.reshape(-1, 2) * numpy.array(times, dtype=numpy.float32) + numpy.array(plus, dtype=numpy.float32)
+    data.uv_layers.new(name=TILE_UV, do_init=False).data.foreach_set("uv", uv.astype(numpy.float32).ravel())
+
+
 def paint(instance, slot, material):
     while len(instance.material_slots) <= slot:  # a mesh without a material has no slot to paint
         instance.data.materials.append(None)
@@ -282,13 +373,14 @@ scene.cycles.use_denoising = False
 phase("map")
 
 materials = forge.Materials(DATA, catalog.get("root_categories"), level.materials, SimpleNamespace(
-    image_mean=image_mean, new_material=new_material, paint=paint, areas=areas, bake=bake, any_region=constants.ANY_REGION))
+    image_mean=image_mean, new_material=new_material, new_tiled=new_tiled, tile=tile, paint=paint, areas=areas, bake=bake,
+    any_region=constants.ANY_REGION))
 court = forge.Court(DATA, definitions, SimpleNamespace(
     import_model=lambda path: ModelImporter().start_import(path, bones=False),
     new_object=bpy.data.objects.new, masters=masters, court=collection,
     blockers=constants.BLOCKER_MATERIAL, incorrect=constants.INCORRECT_RTGOS,
     quaternion=lambda rows: Matrix(rows).to_quaternion(), moved=moved, size=size), materials,
-    forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY))
+    forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY) | forge.named_models(catalog.get("root_categories"), forge.BALL))
 tally = court.add(level.objects, radius)
 phase("import")
 
@@ -300,9 +392,10 @@ if problem:
 
 baked = materials.bake()
 for mesh in bpy.data.meshes:
-    # The file carries one set of texture coordinates, the bake's, and none for a mesh of flat colours
-    if BAKE_UV in mesh.uv_layers:
-        rig.keep_only_uv(mesh.uv_layers, BAKE_UV)
+    # The file carries one set of texture coordinates: the bake's or the tiles', and none for a mesh of flat colours
+    kept = next((name for name in (BAKE_UV, TILE_UV) if name in mesh.uv_layers), None)
+    if kept:
+        rig.keep_only_uv(mesh.uv_layers, kept)
     else:
         while mesh.uv_layers:
             mesh.uv_layers.remove(mesh.uv_layers[0])
