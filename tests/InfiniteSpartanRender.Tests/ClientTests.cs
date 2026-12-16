@@ -98,7 +98,7 @@ public class ClientTests
         await client.SubmitSetAsync(new PlayGrifball.InfiniteSpartanRender.Client.SpartanSetRequest { Core = "Mark VII", Stance = 1, Priority = SpartanPriority.Asked });
         await client.SubmitAsync(new SpartanLoadout { Core = "Mark VII" });
 
-        var sent = stub.Requests.Select(r => JsonDocument.Parse(r.Body!).RootElement.GetProperty("priority")).ToList();
+        var sent = stub.Requests.Select(r => JsonElement.Parse(r.Body!).GetProperty("priority")).ToList();
         using (Assert.EnterMultipleScope())
         {
             Assert.That(sent.Take(2).Select(p => p.GetString()), Is.All.EqualTo("asked"));

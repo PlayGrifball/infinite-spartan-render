@@ -1585,6 +1585,9 @@ public class WorkQueueTests
         Assert.That(taken, Is.EqualTo(new[] { "n1", "a1", "a2", "c1", "b1", "b2", null }));
     }
 
+    private static readonly string[] AskedThenRaisedThenBackground = ["a1", "b2", "b1"];
+    private static readonly string[] BothCourts = ["c1", "c2"];
+
     [Test]
     public void ABackgroundJobIsRaisedOnce_BehindTheAskedOnesAlreadyWaiting()
     {
@@ -1600,7 +1603,7 @@ public class WorkQueueTests
             Assert.That(queue.Raise("a1"), Is.False);
             Assert.That(queue.Raise("gone"), Is.False);
             Assert.That(queue.Count, Is.EqualTo(3));
-            Assert.That(Enumerable.Range(0, 3).Select(_ => queue.Take()?.Id), Is.EqualTo(new[] { "a1", "b2", "b1" }));
+            Assert.That(Enumerable.Range(0, 3).Select(_ => queue.Take()?.Id), Is.EqualTo(AskedThenRaisedThenBackground));
         }
     }
 
@@ -1616,7 +1619,7 @@ public class WorkQueueTests
             Assert.That(queue.TryAdd(Job("a1"), WorkClass.Asked, most: 2), Is.True);
             Assert.That(queue.TryAdd(Job("a2"), WorkClass.Asked, most: 2), Is.False, "two renders wait already; the court is not one of them");
             Assert.That(queue.TryAdd(Court("c2"), WorkClass.Court, most: 2), Is.True);
-            Assert.That(queue.TakeCourts().Select(c => c.Id), Is.EqualTo(new[] { "c1", "c2" }));
+            Assert.That(queue.TakeCourts().Select(c => c.Id), Is.EqualTo(BothCourts));
             Assert.That(queue.Count, Is.EqualTo(2));
         }
         using var soon = new CancellationTokenSource(TimeSpan.FromSeconds(5));
