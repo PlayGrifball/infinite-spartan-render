@@ -195,6 +195,11 @@ def _colour(values):
     return tuple(_clamp(value) for value in values)
 
 
+def _field(probed, offset, default):
+    """Two floats of a probed material's buffer, or the default where its shader has no such field."""
+    return default if offset is None else probed.at(offset, 2) or default
+
+
 def _mix(a, b, t):
     return tuple(x + (y - x) * t for x, y in zip(a, b))
 
@@ -427,20 +432,29 @@ def restyle(style, custom, swatches):
 # each shader's own buffer ($Globals in its bytecode), under the names the shader gives them.
 PROBE = "probe"
 WATER_SHADER, ROCK_SHADER, GLASS_SHADER, BRIDGE_SHADER, BEAM_SHADER = -1926097993, -1266602220, 1266253794, 1814234000, 1924643363
+SNOW_SHADER, ICE_SHADER = 2066876511, 2123813020
 # fog_color_btm, water_roughness, waterLayer1_normal_texture (its index and its transform), water_normalIntensity
 WATER_AT = SimpleNamespace(deep=560, roughness=332, normal=40, transform=48, strength=96)
 # The third of a rock's three layers, which its mask shows all over: layer3_bottom_color, _mid_color, _top_color,
-# _control_map and _normal_map (their indices), _uv_scale, _uv_offset, _use_uv2, _roughness_black, _roughness_white,
-# _normal_intensity
-ROCK_AT = SimpleNamespace(bottom=368, mid=352, top=336, control=380, normal=72, scale=200, offset=192, second=220,
-                          black=320, white=316, strength=208)
+# _control_map and _normal_map (their indices), the control map's transform, _uv_scale, _uv_offset, _use_uv2,
+# _roughness_black, _roughness_white, _normal_intensity
+ROCK_AT = SimpleNamespace(bottom=368, mid=352, top=336, control=380, normal=72, transform=400, scale=200, offset=192, second=220,
+                          black=320, white=316, strength=208, what="its rock shader's top layer")
+# The first layer of snow and of ice, the one under the others: the same fields of layer1 (it has no scale, offset or
+# second coordinates of its own)
+SNOW_AT = SimpleNamespace(bottom=128, mid=112, top=100, control=64, normal=32, transform=80, scale=None, offset=None, second=None,
+                          black=148, white=144, strength=140, what="its snow shader's first layer")
+ICE_AT = SimpleNamespace(bottom=96, mid=80, top=64, control=32, normal=0, transform=48, scale=None, offset=None, second=None,
+                         black=116, white=112, strength=108, what="its ice shader's first layer")
 # layer1_bottom_color, _mid_color, _top_color, _control_map, _roughness_black, _roughness_white, _metallic; alpha_map
 GLASS_AT = SimpleNamespace(bottom=112, mid=96, top=80, control=160, black=64, white=60, metallic=76, alpha=192)
 # Color_Emissive, Emissive_Mult, Density_Add, Global_Opacity
 BRIDGE_AT = SimpleNamespace(glow=48, strength=60, least=112, opacity=456)
 # diffuse_texture1_tint, alpha_map, alpha_multiplier, mask_texture, mask_texture_bias
 BEAM_AT = SimpleNamespace(tint=48, alpha=148, strength=188, mask=116, bias=144)
-SHADERS = {WATER_SHADER: "water_look", ROCK_SHADER: "rock_look", GLASS_SHADER: "glass_look", BRIDGE_SHADER: "bridge_look", BEAM_SHADER: "beam_look"}
+SHADERS = {WATER_SHADER: ("water_look", WATER_AT), ROCK_SHADER: ("layer_look", ROCK_AT), SNOW_SHADER: ("layer_look", SNOW_AT),
+           ICE_SHADER: ("layer_look", ICE_AT), GLASS_SHADER: ("glass_look", GLASS_AT), BRIDGE_SHADER: ("bridge_look", BRIDGE_AT),
+           BEAM_SHADER: ("beam_look", BEAM_AT)}
 # The channels of a control picture ("rohg"): roughness, occlusion, height and where along its gradient the colour is.
 ROUGH_CHANNEL, GRADIENT_CHANNEL = 0, 3
 # The coordinates a tiled picture is read through: the mesh's first or second set, or the surface's own x and y.
@@ -505,6 +519,35 @@ def normal_texel(red, green, strength):
     x, y = (red * 2 - 1) * strength, (1 - green * 2) * strength
     z = _positive(1 - x * x - y * y) ** 0.5
     return (x + 1) / 2, (y + 1) / 2, (z + 1) / 2
+
+
+COLOUR_TILE, NORMAL_TILE, ROUGH_TILE = "colour", "normal", "rough"
+
+
+def tile_texels(kind, spec, source, numpy):
+    """One of a tiled material's pictures as rows of red, green and blue texels, from the rows of stored channels of
+    the game's picture it is made from (`source`, a numpy array; numpy is court.py's). `spec` is the Tiles' entry:
+    for the colours a control picture's gradient channel through the layer's three colours, sRGB-encoded; for the
+    normals the game's two channels made three; for the roughness (with the material's metal added to the entry) what
+    glTF reads: roughness in green, metal in blue."""
+    if kind == COLOUR_TILE:
+        levels = numpy.rint(source[..., GRADIENT_CHANNEL] * (STEPS - 1)).astype(numpy.int32)
+        return numpy.array(gradient_picture(*spec[1:4]), dtype=numpy.float32)[levels]
+    if kind == NORMAL_TILE:
+        return numpy.stack(normal_texel(source[..., 0], source[..., 1], spec[1]), axis=-1)
+    black, white, metallic = spec[1:4]
+    rough = numpy.clip(black + (white - black) * source[..., ROUGH_CHANNEL], 0.0, 1.0)
+    return numpy.stack([numpy.ones_like(rough), rough, numpy.full_like(rough, metallic)], axis=-1)
+
+
+def tile_coordinates(tiles, size, own, flat):
+    """The coordinates a mesh's tiled pictures are read through, corner by corner (numpy arrays): its `own` ones as
+    the game repeats the pictures over them, or for a flat surface its corners' x and y (`flat`) on an object `size`
+    times its mesh."""
+    if tiles.source == FLAT:
+        return flat * flat_repeats(tiles.scale, size)
+    times, plus = repeats(tiles.scale, tiles.offset)
+    return own * times + plus
 
 
 def repeats(scale, offset):
@@ -623,58 +666,64 @@ class Materials:
         color = tuple(_clamp(c) for c in info.get("color") or (1.0, 1.0, 1.0))
         return Paint(Look(color, emissive=tuple(c * _clamp(info.get("intensity", 1.0)) for c in color)), "its own light colour")
 
-    def water_look(self, probed):
+    def water_look(self, probed, at):
         """Forge's water: the colour of its depths (what it shows where nothing lies under it), its roughness, and
         its first layer of waves repeated over the plane."""
-        deep, roughness = probed.at(WATER_AT.deep, 3), probed.one(WATER_AT.roughness)
+        deep, roughness = probed.at(at.deep, 3), probed.one(at.roughness)
         if deep is None or roughness is None:
             return None
-        waves, scale, strength = self.picture(probed.textures.get(WATER_AT.normal)), probed.at(WATER_AT.transform, 2), probed.one(WATER_AT.strength)
+        waves, scale, strength = self.picture(probed.textures.get(at.normal)), probed.at(at.transform, 2), probed.one(at.strength)
         tiles = Tiles(normal=(str(waves), strength), source=FLAT, scale=scale) if waves and strength and scale and all(scale) else None
         return Paint(Look(_colour(deep), round(_clamp(roughness), 2)), "its water shader's deep colour, roughness and waves", tiles=tiles)
 
-    def rock_look(self, probed):
-        """A rock: the layer its mask shows all over, as that layer's control picture run through its three colours,
-        its roughness and its bumps, repeated as often as the shader repeats them."""
-        colours = [probed.at(offset, 3) for offset in (ROCK_AT.bottom, ROCK_AT.mid, ROCK_AT.top)]
-        control, mean = self.picture(probed.textures.get(ROCK_AT.control)), self.mean(probed.textures.get(ROCK_AT.control))
-        black, white = probed.one(ROCK_AT.black), probed.one(ROCK_AT.white)
+    def layer_look(self, probed, at):
+        """A rock, snow or ice: the one of its shader's layers that shows all over (`at`), as that layer's control
+        picture run through its three colours, its roughness and its bumps, repeated as often as the shader repeats
+        them (the layer's own scale and offset, where it has them, and its picture's transform)."""
+        colours = [probed.at(offset, 3) for offset in (at.bottom, at.mid, at.top)]
+        control, mean = self.picture(probed.textures.get(at.control)), self.mean(probed.textures.get(at.control))
+        black, white = probed.one(at.black), probed.one(at.white)
         if None in colours or mean is None or black is None or white is None:
             return None
-        bumps, strength = self.picture(probed.textures.get(ROCK_AT.normal)), probed.one(ROCK_AT.strength)
+        bumps, strength = self.picture(probed.textures.get(at.normal)), probed.one(at.strength)
+        scale, offset = _field(probed, at.scale, (1.0, 1.0)), _field(probed, at.offset, (0.0, 0.0))
+        transform = probed.at(at.transform, 4)
+        if not transform or not (transform[0] and transform[1]):  # a picture without a transform of its own repeats once
+            transform = (1.0, 1.0, 0.0, 0.0)
         tiles = Tiles((str(control), *colours), (str(bumps), strength) if bumps and strength else None, (str(control), black, white),
-                      SECOND if probed.one(ROCK_AT.second) else FIRST, probed.at(ROCK_AT.scale, 2) or (1.0, 1.0), probed.at(ROCK_AT.offset, 2) or (0.0, 0.0))
+                      SECOND if at.second is not None and probed.one(at.second) else FIRST,
+                      (scale[0] * transform[0], scale[1] * transform[1]), (offset[0] + transform[2], offset[1] + transform[3]))
         look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2))
-        return Paint(look, "its rock shader's top layer: colours, roughness and bumps", tiles=tiles)
+        return Paint(look, f"{at.what}: colours, roughness and bumps", tiles=tiles)
 
-    def glass_look(self, probed):
+    def glass_look(self, probed, at):
         """Forge's glass: one colour (its control picture's mean along its gradient), roughness and metal, and as
         see-through as its alpha picture says: that picture holds how transparent the glass is, as the object's
         name does (Glass Transparent 80%)."""
-        colours = [probed.at(offset, 3) for offset in (GLASS_AT.bottom, GLASS_AT.mid, GLASS_AT.top)]
-        mean, clear = self.mean(probed.textures.get(GLASS_AT.control)), self.mean(probed.textures.get(GLASS_AT.alpha))
-        black, white, metallic = probed.one(GLASS_AT.black), probed.one(GLASS_AT.white), probed.one(GLASS_AT.metallic)
+        colours = [probed.at(offset, 3) for offset in (at.bottom, at.mid, at.top)]
+        mean, clear = self.mean(probed.textures.get(at.control)), self.mean(probed.textures.get(at.alpha))
+        black, white, metallic = probed.one(at.black), probed.one(at.white), probed.one(at.metallic)
         if None in colours or None in (mean, clear, black, white, metallic):
             return None
         look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2),
                     round(_clamp(metallic), 2), alpha=round(_clamp(1 - clear[0]), 2))
         return Paint(look, "its glass shader's colour, roughness, metal and alpha picture")
 
-    def bridge_look(self, probed):
+    def bridge_look(self, probed, at):
         """A light bridge's panel: hard light of one colour, which is all it shows, as dense as its shader makes it
         at least (what its moving patterns add to that is left out)."""
-        glow, strength = probed.at(BRIDGE_AT.glow, 3), probed.one(BRIDGE_AT.strength)
-        least, opacity = probed.one(BRIDGE_AT.least), probed.one(BRIDGE_AT.opacity)
+        glow, strength = probed.at(at.glow, 3), probed.one(at.strength)
+        least, opacity = probed.one(at.least), probed.one(at.opacity)
         if None in (glow, strength, least, opacity):
             return None
         colour = _colour(c * strength for c in glow)
         return Paint(Look(colour, emissive=colour, alpha=round(_clamp(least * opacity), 2)), "its hard light shader's colour and least density")
 
-    def beam_look(self, probed):
+    def beam_look(self, probed, at):
         """A light bridge's beam, which the game adds to what is behind it: its tint as a glow (at the tint itself at
         most, as a picture's glow), as solid as its soft-edged alpha picture and its mask make it on the whole."""
-        tint, strength, bias = probed.at(BEAM_AT.tint, 3), probed.one(BEAM_AT.strength), probed.one(BEAM_AT.bias)
-        soft, mask = self.mean(probed.textures.get(BEAM_AT.alpha)), self.mean(probed.textures.get(BEAM_AT.mask))
+        tint, strength, bias = probed.at(at.tint, 3), probed.one(at.strength), probed.one(at.bias)
+        soft, mask = self.mean(probed.textures.get(at.alpha)), self.mean(probed.textures.get(at.mask))
         if None in (tint, strength, bias, soft, mask):
             return None
         colour = _colour(tint)
@@ -685,8 +734,8 @@ class Materials:
         """A material of a shader the dump does not describe, from what the dumper's research mode wrote of it; None
         when the data folder has none of that, the shader is not one read here or something it needs is missing."""
         probed = read_probed(read_json(Path(self.data, PROBE, "materials", f"{name}.json")))
-        recipe = SHADERS.get(probed.shader) if probed else None
-        return getattr(self, recipe)(probed) if recipe else None
+        recipe, at = SHADERS.get(probed.shader, (None, None)) if probed else (None, None)
+        return getattr(self, recipe)(probed, at) if recipe else None
 
     def decide(self, name, style, custom):
         """How a material is shown, by the kind of shader the data says it has; None for one that is not (a decal)."""
@@ -729,25 +778,35 @@ class Materials:
             self.made[name] = self.blender.new_material(name, look, pictures) if tiles is None else self.blender.new_tiled(name, look, tiles)
         return self.made[name]
 
+    def own_paint(self, own, style, material_id):
+        paint = self.paint_of(own, style, material_id)
+        return paint and paint._replace(name=own)
+
     def paints_of(self, mesh, rep, item):
         """The paint of each material slot of a mesh on a map object (a mesh always has one to paint). A slot without
         a material, or with the game's stand-in for one, shows the object's own material where the object has one
         (OWN); else a mesh without a material is neutral, and so is a water object all over. None when none of its
         materials is shown: such a mesh is not worth placing."""
-        slots = list(mesh.material_slots) or [None]
+        names = [slot.material.name if slot and slot.material else None for slot in list(mesh.material_slots) or [None]]
         style, material_id = rep.get("style", 0), getattr(item, "material_id", 0)
         own = OWN.get((getattr(item, "global_id", None), getattr(item, "variant", None)))
         if own is None and str(rep.get("model")) in self.water:
-            return [WATER] * len(slots)
+            return [WATER] * len(names)
         paints = []
-        for slot in slots:
-            name = slot.material.name if slot and slot.material else None
+        for name in names:
             if own is not None and (name is None or name.split(".")[0] in STAND_INS):
-                paint = self.paint_of(own, style, material_id)
-                paints.append(paint and paint._replace(name=own))
+                paints.append(self.own_paint(own, style, material_id))
             else:
                 paints.append(NO_MATERIAL if name is None else self.paint_of(name, style, material_id))
         return paints if any(paints) else None
+
+    def unbaked(self, instance, mesh, paint, scale, skinned):
+        """The material of a slot that is not baked: its tiled one, with the coordinates that needs, when the mesh
+        can carry them, else its flat one."""
+        if paint.tiles is None or skinned or self.frames.setdefault(mesh.name, paint.tiles[3:]) != paint.tiles[3:]:
+            return self.material(paint.look)
+        self.blender.tile(instance, paint.tiles, scale)
+        return self.material(paint.look, tiles=paint.tiles)
 
     def dress(self, instance, mesh, paints, scale):
         """Paints an instance of a mesh, slot by slot, on its object: the mesh stays shared by objects of other
@@ -768,11 +827,8 @@ class Materials:
             self.surface[key] = self.surface.get(key, 0.0) + area
             if paint.graph is not None:
                 baked[slot] = (paint, area)
-            elif paint.tiles is not None and not skinned and self.frames.setdefault(mesh.name, paint.tiles[3:]) == paint.tiles[3:]:
-                self.blender.tile(instance, paint.tiles, scale)
-                self.blender.paint(instance, slot, self.material(paint.look, tiles=paint.tiles))
             else:
-                self.blender.paint(instance, slot, self.material(paint.look))
+                self.blender.paint(instance, slot, self.unbaked(instance, mesh, paint, scale, skinned))
         if baked:
             key = (mesh.name, tuple((slot, paint.graph) for slot, (paint, _) in baked.items()))
             skin = self.skins.setdefault(key, Skin(mesh, {slot: paint for slot, (paint, _) in baked.items()}))

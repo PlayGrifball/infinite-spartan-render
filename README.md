@@ -187,10 +187,10 @@ alpha 0 and `alphaMode: MASK`, which draws nothing). Materials are named `court-
 then `-e<emissive>`, `-a<alpha>` and, for a baked one, `-t<number of its picture set>`. Metals need something to
 reflect, so a viewer should set an environment map as well as lights.
 
-**Water, rocks, glass and hard light** have shaders Ekur's dump does not describe (`shader_type` Unknown, no textures
+**Water, rocks, snow, ice, glass and hard light** have shaders Ekur's dump does not describe (`shader_type` Unknown, no textures
 listed). Their look is read from the dumper's research mode instead, when the data folder has its output
 (`<data>/probe`, see below): for every material of a shader it writes the constant buffer the pixel shader reads and
-its textures by the byte offset of their index in that buffer, and `forge.py` knows, for five shaders, at which
+its textures by the byte offset of their index in that buffer, and `forge.py` knows, for seven shaders, at which
 offsets the fields it needs are (the fields of the shader's own `$Globals` buffer, named in its bytecode). Nothing of
 these looks is a number of ours; where the game's shader does more than a glTF material can, the list says what is
 left out:
@@ -207,6 +207,9 @@ left out:
   (`metallicRoughnessTexture`) and its normal picture (`normalTexture`), repeated over the mesh's own texture
   coordinates as often as the layer's `uv_scale` says. The other two layers, the rock's own large normal picture and
   the blend with the terrain under it are left out.
+- **Snow and ice** (snow clumps, ice sheets): the first of their shader's layers, the one under the others, made
+  the same way as a rock's; the layers over it (much the same colours), the snow the shader lays on faces that look
+  up, and the tint of the object's own colour picture are left out.
 - **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal, as see-through
   as its alpha picture says. That picture holds how transparent the glass is, as the object's name does (Glass
   Transparent 80% holds 0.83), so the opacity is one minus it: read from the names, not proven against the game.
@@ -233,7 +236,7 @@ when the data says the material blends, and the export's log lists every materia
 covers: `ISR_COURT_MATERIAL real|fallback <m2> <material> <why>`, largest first, then
 `ISR_COURT_SURFACE real <m2> fallback <m2>`. The fallbacks are:
 
-- materials whose shader neither Ekur's dump nor `forge.py` describes: ice, banners, some light casings and foliage,
+- materials whose shader neither Ekur's dump nor `forge.py` describes: banners, some light casings and foliage,
   and every one of the above when the data folder has no `probe` folder;
 - a rock in another variant than the default, and any other model whose material is the game's stand-in;
 - meshes without a material;
@@ -254,8 +257,8 @@ The data folder needs, for courts: `forge_objects.json` (which model each Forge 
 none of these. For the materials it also needs `forge_materials.json` (Forge's swatches and palette), `globals.json`,
 and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/`; and for water, rocks, glass and
 light bridges the output of the dumper's research mode in `probe/` (`materials/` and `bitmaps/`), which a run of the
-dumper with `--probe-shader -1926097993 --probe-shader -1266602220 --probe-shader 1266253794 --probe-shader
-1814234000 --probe-shader 1924643363 --probe-depth 0` and the data folder as its `--save-path` writes.
+dumper with `--probe-shader` for each of -1926097993, -1266602220, 2066876511, 2123813020, 1266253794, 1814234000 and
+1924643363, `--probe-depth 0` and the data folder as its `--save-path` writes.
 What is missing of these makes a material neutral grey, not the export fail.
 
 CI has no Forge data, so there the script runs in real Blender only as far as Ekur's map reader (a data folder without

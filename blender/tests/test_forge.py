@@ -913,7 +913,7 @@ def test_a_probed_material_is_its_constants_by_byte_offset_and_its_textures_by_t
     probed = forge.read_probed({"shader": 5, "post_process": [{"constants": [[1, 2, 3, 4], [5, 6, 7, 8]], "textures": [{"bitmap": 30, "parameter_index": 40}]}]})
 
     assert probed == forge.Probed(5, (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0), {40: 30})
-    assert probed.at(4, 3) == (2.0, 3.0, 4.0) and probed.at(16) == (5.0,) and probed.one(28) == 8.0
+    assert probed.at(4, 3) == (2.0, 3.0, 4.0) and probed.at(16) == (5.0,) and probed.one(28) == pytest.approx(8.0)
     assert probed.at(24, 3) is None and probed.one(32) is None, "the buffer ends before them"
 
 
@@ -998,7 +998,7 @@ def test_a_rock_repeats_its_top_layers_colours_roughness_and_bumps(tmp_path):
 
 
 def test_a_rock_reads_the_second_coordinates_when_its_layer_says_so_and_needs_its_control_picture(tmp_path):
-    data = probe(data_with(tmp_path), "80", forge.ROCK_SHADER, {**STONE, forge.ROCK_AT.second: [1e-45]}, {forge.ROCK_AT.control: 50})
+    data = probe(data_with(tmp_path), "80", forge.ROCK_SHADER, {**STONE, forge.ROCK_AT.second: [1e-45], forge.ROCK_AT.transform: [2.0, 0.5, 0.25, 0.0]}, {forge.ROCK_AT.control: 50})
     probe(data, "81", forge.ROCK_SHADER, STONE)
     materials = forge.Materials(data, None, None, Paints({"50_0.png": (0.5, 1.0, 0.3, 0.25)}))
 
@@ -1097,3 +1097,45 @@ def test_a_mesh_with_a_baked_slot_or_pictures_that_repeat_another_way_shows_a_ti
     names = [(slot, material.name) for _, slot, material in paints.painted]
     assert names[:3] == [(0, "court-1a1a1a-r60-m00"), (0, "court-1a1a1a-r60-m00-p0"), (1, "court-334c40-r04-m00")], \
         "beside a baked slot the rock is its flat look; the water beside a rock repeats another way, so it is flat too"
+
+
+def test_a_rocks_pictures_repeat_by_its_layers_scale_and_its_pictures_transform_together(tmp_path):
+    data = probe(data_with(tmp_path), "80", forge.ROCK_SHADER, {**STONE, forge.ROCK_AT.transform: [2.0, 0.5, 0.25, 0.0]}, {forge.ROCK_AT.control: 50})
+
+    tiles = forge.Materials(data, None, None, Paints({"50_0.png": (0.5, 1.0, 0.3, 0.25)})).paint_of("80", 0, 0).tiles
+
+    assert (tiles.scale, tiles.offset) == ((6.0, 1.5), (0.25, 0.5))
+
+
+@pytest.mark.parametrize("shader, at", [(forge.SNOW_SHADER, forge.SNOW_AT), (forge.ICE_SHADER, forge.ICE_AT)])
+def test_snow_and_ice_repeat_their_first_layer_over_the_meshs_first_coordinates(tmp_path, shader, at):
+    fields = {at.bottom: [0.5, 0.6, 0.7], at.mid: [0.6, 0.7, 0.8], at.top: [0.8, 0.9, 1.0], at.black: [0.6], at.white: [0.4], at.strength: [1.0]}
+    data = probe(data_with(tmp_path), "85", shader, fields, {at.control: 52, at.normal: 53})
+
+    paint = forge.Materials(data, None, None, Paints({"52_0.png": (0.5, 1.0, 0.3, 1.0)})).paint_of("85", 0, 0)
+
+    assert paint.real and paint.why == f"{at.what}: colours, roughness and bumps" and "first layer" in at.what
+    assert (paint.tiles.source, paint.tiles.scale, paint.tiles.offset) == (forge.FIRST, (1.0, 1.0), (0.0, 0.0)), "a buffer without a transform repeats once"
+    assert paint.look == forge.Look((0.8, 0.9, 1.0), 0.5)
+
+
+def test_a_tiled_materials_pictures_are_made_from_the_games_channels():
+    numpy = pytest.importorskip("numpy")
+    source = numpy.array([[[0.0, 0.5, 0.3, 0.0], [1.0, 0.5, 0.3, 1.0]]], dtype=numpy.float32)  # one row of two texels
+
+    colour = forge.tile_texels(forge.COLOUR_TILE, ("p", (0.0, 0.0, 0.0), (0.5, 0.5, 0.5), (1.0, 1.0, 1.0)), source, numpy)
+    normal = forge.tile_texels(forge.NORMAL_TILE, ("p", 1.0), source, numpy)
+    rough = forge.tile_texels(forge.ROUGH_TILE, ("p", 0.2, 0.8, 1.0), source, numpy)
+
+    assert colour.shape == normal.shape == rough.shape == (1, 2, 3)
+    assert colour[0] == pytest.approx(numpy.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]])), "the gradient channel (alpha) picks the colour"
+    assert normal[0, 1].tolist() == pytest.approx([1.0, 0.5, 0.5]) and normal[0, 0].tolist() == pytest.approx([0.0, 0.5, 0.5])
+    assert rough[0] == pytest.approx(numpy.array([[1.0, 0.2, 1.0], [1.0, 0.8, 1.0]])), "roughness in green between its black and white, metal in blue"
+
+
+def test_tiled_coordinates_are_the_meshs_own_repeated_or_a_flat_surfaces_x_and_y_by_its_size():
+    numpy = pytest.importorskip("numpy")
+    own, flat = numpy.array([[0.0, 1.0], [0.5, 0.5]]), numpy.array([[-1.0, 1.0], [1.0, -1.0]])
+
+    assert forge.tile_coordinates(forge.Tiles(scale=(3.0, 3.0)), (9.0, 9.0, 9.0), own, flat) == pytest.approx(numpy.array([[0.0, 1.0], [1.5, -0.5]]))
+    assert forge.tile_coordinates(forge.Tiles(source=forge.FLAT, scale=(0.5, 0.25)), (10.0, 20.0, 1.0), own, flat) == pytest.approx(numpy.array([[-5.0, 5.0], [5.0, -5.0]]))

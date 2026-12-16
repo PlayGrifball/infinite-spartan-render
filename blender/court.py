@@ -142,18 +142,9 @@ def tile_picture(kind, spec):
     """One of a tiled material's pictures (forge.Tiles), made once from the game's own: its colours, its normals
     or its roughness and metal."""
     if (kind, spec) not in tile_pictures:
-        source = channels(spec[0])
-        if kind == "colour":
-            levels = numpy.rint(source[:, :, forge.GRADIENT_CHANNEL] * (forge.STEPS - 1)).astype(numpy.int32)
-            made = numpy.array(forge.gradient_picture(*spec[1:]), dtype=numpy.float32)[levels]
-        elif kind == "normal":
-            made = numpy.stack(forge.normal_texel(source[:, :, 0], source[:, :, 1], spec[1]), axis=2)
-        else:  # glTF reads roughness from green and metal from blue
-            black, white, metallic = spec[1:]
-            rough = numpy.clip(black + (white - black) * source[:, :, forge.ROUGH_CHANNEL], 0.0, 1.0)
-            made = numpy.stack([numpy.ones_like(rough), rough, numpy.full_like(rough, metallic)], axis=2)
+        made = forge.tile_texels(kind, spec, channels(spec[0]), numpy)
         image = bpy.data.images.new(f"tile {kind} {len(tile_pictures)}", made.shape[1], made.shape[0], alpha=False)
-        image.colorspace_settings.name = "sRGB" if kind == "colour" else "Non-Color"
+        image.colorspace_settings.name = "sRGB" if kind == forge.COLOUR_TILE else "Non-Color"
         image.pixels.foreach_set(numpy.concatenate([made, numpy.ones(made.shape[:2] + (1,), dtype=numpy.float32)], axis=2).ravel())
         tile_pictures[(kind, spec)] = image
     return tile_pictures[(kind, spec)]
@@ -174,15 +165,15 @@ def new_tiled(name, look, tiles):
         return picture.outputs["Color"]
 
     if tiles.colour:
-        tree.links.new(read("colour", tiles.colour), shader.inputs[COLOUR])
+        tree.links.new(read(forge.COLOUR_TILE, tiles.colour), shader.inputs[COLOUR])
     if tiles.normal:
         bumps = tree.nodes.new("ShaderNodeNormalMap")
         bumps.uv_map = TILE_UV
-        tree.links.new(read("normal", tiles.normal), bumps.inputs["Color"])
+        tree.links.new(read(forge.NORMAL_TILE, tiles.normal), bumps.inputs["Color"])
         tree.links.new(bumps.outputs["Normal"], shader.inputs["Normal"])
     if tiles.rough:
         split = tree.nodes.new("ShaderNodeSeparateColor")
-        tree.links.new(read("rough", (*tiles.rough, look.metallic)), split.inputs["Color"])
+        tree.links.new(read(forge.ROUGH_TILE, (*tiles.rough, look.metallic)), split.inputs["Color"])
         tree.links.new(split.outputs["Green"], shader.inputs["Roughness"])
         tree.links.new(split.outputs["Blue"], shader.inputs["Metallic"])
     return material
@@ -191,23 +182,21 @@ def new_tiled(name, look, tiles):
 def tile(instance, tiles, scale):
     """Gives an instance's mesh the coordinates its tiled pictures are read through. A mesh's own are scaled once for
     every object that shares it; a flat surface's come from its size, so such an object gets a mesh of its own."""
+    flat = tiles.source == forge.FLAT
+    if flat:
+        instance.data = instance.data.copy()
     data = instance.data
-    if tiles.source == forge.FLAT:
-        data = instance.data = data.copy()
-        co = numpy.empty(len(data.vertices) * 3, dtype=numpy.float32)
-        data.vertices.foreach_get("co", co)
-        corners = numpy.empty(len(data.loops), dtype=numpy.int32)
-        data.loops.foreach_get("vertex_index", corners)
-        uv = co.reshape(-1, 3)[corners][:, :2] * numpy.array(forge.flat_repeats(tiles.scale, scale), dtype=numpy.float32)
-    elif TILE_UV in data.uv_layers:
+    if TILE_UV in data.uv_layers:
         return
-    else:
-        source = data.uv_layers.get(tiles.source) or data.uv_layers[0]
-        uv = numpy.empty(len(data.loops) * 2, dtype=numpy.float32)
-        source.data.foreach_get("uv", uv)
-        times, plus = forge.repeats(tiles.scale, tiles.offset)
-        uv = uv.reshape(-1, 2) * numpy.array(times, dtype=numpy.float32) + numpy.array(plus, dtype=numpy.float32)
-    data.uv_layers.new(name=TILE_UV, do_init=False).data.foreach_set("uv", uv.astype(numpy.float32).ravel())
+    co = numpy.empty(len(data.vertices) * 3, dtype=numpy.float32)
+    data.vertices.foreach_get("co", co)
+    corners = numpy.empty(len(data.loops), dtype=numpy.int32)
+    data.loops.foreach_get("vertex_index", corners)
+    own = numpy.zeros(len(data.loops) * 2, dtype=numpy.float32)
+    if not flat:
+        (data.uv_layers.get(tiles.source) or data.uv_layers[0]).data.foreach_get("uv", own)
+    uv = forge.tile_coordinates(tiles, scale, own.reshape(-1, 2), co.reshape(-1, 3)[corners][:, :2])
+    data.uv_layers.new(name=TILE_UV, do_init=False).data.foreach_set("uv", numpy.asarray(uv, dtype=numpy.float32).ravel())
 
 
 def paint(instance, slot, material):
