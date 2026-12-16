@@ -11,12 +11,15 @@ import time
 from pathlib import Path
 
 import addon_utils
+import bmesh
 import bpy
 import mathutils
+import numpy
 
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import clips  # noqa: E402
 import floss  # noqa: E402
+import lite  # noqa: E402
 import rig  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
@@ -43,7 +46,8 @@ def phase(name):
 
 
 loadout_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
-# A picture may also draw more of its set's pictures, each name=path (rig.more_pictures), sparing their jobs the setup
+# A picture may also draw more of its set's pictures, each name=path (rig.more_pictures), sparing their jobs the setup; a
+# model may also write its light model (lite=path)
 more = rig.parse_more_pictures(sys.argv[sys.argv.index("--") + 1:][2:])
 loadout = json.loads(Path(loadout_path).read_text())
 core = loadout["Core"]
@@ -61,10 +65,13 @@ stance_id = loadout.get("Stance")
 if stance_id is None:
     stance_id = DEFAULT_STANCE
 framing = loadout.get("Framing", "body")
+# The light model (blender/lite.py): all a model of size lite is, and what any other model's run also writes when asked
+lite_only = output == "glb" and loadout.get("Size") == "lite"
+lite_path = (out if lite_only else more.get("lite")) if output == "glb" else None
 weapon = loadout.get("Weapon") or ""
 weapon_coating = loadout.get("WeaponCoating") or ""
 # A model can carry more poses of poses.json as clips (by stance id), each holding its weapon in the coating WeaponCoatings names
-extra_poses = set(loadout.get("ExtraPoses") or []) if output == "glb" else set()
+extra_poses = set(loadout.get("ExtraPoses") or []) if output == "glb" and not lite_only else set()
 weapon_coatings = loadout.get("WeaponCoatings") or {}
 
 addon_utils.enable(MOD, default_set=True)
@@ -517,7 +524,7 @@ if output == "glb":
     # and the import's thousands of marker empties made each bake pass 0.3 s slower
     rig.remove_all_but(bpy.data.objects, [*keep, *weapon_of, armature], bpy.data.batch_remove)
     neutral_path = rig.find_stance(DATA, DEFAULT_STANCE)
-    if neutral_path is None:
+    if neutral_path is None and not lite_only:
         sys.exit(f"The default stance {DEFAULT_STANCE} is missing from the data folder")
     pose_paths = [(title, rig.find_stance(DATA, stance)) for title, stance, _ in pose_list]
     absent = [title for title, path in pose_paths if path is None]
@@ -528,7 +535,9 @@ if output == "glb":
         x.parent, x.parent_type, x.parent_bone = armature, "BONE", rig.WEAPON_BONE
     bpy.context.view_layer.update()
     rig.set_frame_rate(sc)
-    rig.add_pose_clips(armature, [("neutral", neutral_path), ("stance", stance_path), *pose_paths, *[(name, None) for name in OWN_CLIPS]], load_clip, posed)
+    # The light model carries the stance alone: made on its own, no other clip is keyed
+    every_clip = [("neutral", neutral_path), ("stance", stance_path), *pose_paths, *[(name, None) for name in OWN_CLIPS]]
+    rig.add_pose_clips(armature, [(lite.CLIP, stance_path)] if lite_only else every_clip, load_clip, posed)
 else:
     load_clip(stance_path, "stance")
     sc.frame_set(1)
@@ -708,6 +717,27 @@ def bake_to_plain_materials(size):
         print("BAKED", obj.name, flush=True)
 
 
+def export_model(path, objects, texture, **options):
+    rig.export_glb(bpy.ops.export_scene.gltf, path, objects, armature, **options)
+    if blades:
+        # NOSONAR below: path is the render job's own output path, given by the service, which the exporter just wrote
+        glb = Path(path)
+        exported = glb.read_bytes()  # NOSONAR
+        glb.write_bytes(rig.add_energy_sword(exported, blades, lambda b: blade_png(b, texture, glb.parent)))  # NOSONAR
+
+
+def export_lite(path):
+    # The baked scene made light, then exported as the model is. It ends the scene's use for the full model, so it
+    # comes last.
+    shown = [x for x in weapon_of if weapon_of[x][0] == weapon]
+    # The weapons of the other poses are in none of its clips
+    lite.only_clip(weapon_of)
+    body = [x for x in keep if x not in weapon_of]
+    light = lite.make(bpy, bmesh, numpy, body, shown, armature, extent, weapon or "weapon")
+    rig.select_only(bpy.data.objects, [])
+    export_model(path, light, lite.TILE, **lite.EXPORT)
+
+
 if output == "glb":
     rig.show_armature_modifiers(keep)
     rig.mute_clips(weapon_of, True)
@@ -715,13 +745,21 @@ if output == "glb":
     phase("mesh")
     bake_to_plain_materials(rig.texture_size(full))
     rig.mute_clips(weapon_of, False)
-    rig.export_glb(bpy.ops.export_scene.gltf, out, keep, armature)
-    if blades:
-        # NOSONAR below: out is the render job's own output path, given by the service, which the exporter just wrote
-        glb = Path(out)
-        exported = glb.read_bytes()  # NOSONAR
-        glb.write_bytes(rig.add_energy_sword(exported, blades, lambda b: blade_png(b, rig.texture_size(full), glb.parent)))  # NOSONAR
-    phase("export")
+    if not lite_only:
+        export_model(out, keep, rig.texture_size(full))
+        phase("export")
+    if lite_only:
+        export_lite(lite_path)
+        phase("lite")
+    elif lite_path:
+        try:
+            export_lite(lite_path)
+            phase("lite")
+            # The service keeps the light model of another model's run only when it is named here
+            print("ISR_DRAWN lite", flush=True)
+        except Exception as e:  # noqa: BLE001 - the model asked for is written: a light model not made is made by its own job
+            print("LITE FAILED", e, flush=True)
+            Path(lite_path).unlink(missing_ok=True)  # NOSONAR - the path the service gave this run for the light model
     sys.exit(0)
 
 depsgraph = bpy.context.evaluated_depsgraph_get()

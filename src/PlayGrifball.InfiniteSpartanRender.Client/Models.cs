@@ -46,8 +46,14 @@ public sealed record SpartanLoadout : SpartanBodyOptions
     /// <summary><c>png</c> or <c>glb</c>.</summary>
     public string Output { get; init; } = "png";
 
-    /// <summary><c>small</c> or <c>full</c>.</summary>
+    /// <summary>
+    /// <c>small</c> or <c>full</c>; a <c>glb</c> can also be <see cref="Lite"/>: the light model, for a viewer that shows several
+    /// Spartans at once (a few MB: about 22,000 triangles in one skinned mesh, one small texture atlas, the <c>stance</c> clip only).
+    /// </summary>
     public string Size { get; init; } = "small";
+
+    /// <summary>The <see cref="Size"/> of the light model.</summary>
+    public const string Lite = "lite";
 
     /// <summary><c>body</c> or <c>head</c> (the head frames the helmet).</summary>
     public string Framing { get; init; } = "body";
@@ -105,10 +111,17 @@ public sealed record SpartanSetRequest : SpartanBodyOptions
     public string Size { get; init; } = "small";
 }
 
-/// <summary>One of the five files of a set: <see cref="Name"/> is glb, stance-body, stance-head, neutral-body or neutral-head.</summary>
-public sealed record SpartanSetItem(string Name, string State, string Output, string Url);
+/// <summary>
+/// One of the six files of a set: <see cref="Name"/> is glb, glb-lite (<see cref="LiteModel"/>: the GLB's light model, itself a GLB),
+/// stance-body, stance-head, neutral-body or neutral-head.
+/// </summary>
+public sealed record SpartanSetItem(string Name, string State, string Output, string Url)
+{
+    /// <summary>The <see cref="Name"/> of a set's light model. A service older than the light model has no such item.</summary>
+    public const string LiteModel = "glb-lite";
+}
 
-/// <summary>A set's state is the worst of its five items: failed, else done when all are, else running or queued.</summary>
+/// <summary>A set's state is the worst of its six items: failed, else done when all are, else running or queued.</summary>
 public sealed record SpartanSet(string Id, string State, IReadOnlyList<SpartanSetItem> Items)
 {
     public bool IsDone => State == "done";
