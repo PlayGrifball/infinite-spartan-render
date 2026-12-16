@@ -230,3 +230,262 @@ def test_the_light_model_keys_every_second_frame():
 
 def test_a_models_run_may_be_asked_for_its_light_model():
     assert rig.parse_more_pictures(["lite=/c/x.partial.glb", "full=/c/y.glb"]) == {"lite": "/c/x.partial.glb"}
+
+
+class Part(SimpleNamespace):
+    # Hashable, as Blender's objects are: the light model keeps each part's textures by the part
+    __hash__ = object.__hash__
+
+
+def test_welding_merges_the_vertices_that_meet_and_writes_the_mesh_back():
+    steps = []
+    welded = SimpleNamespace(verts="verts", from_mesh=lambda m: steps.append(("from", m)), to_mesh=lambda m: steps.append(("to", m)), free=lambda: steps.append("free"))
+    bmesh = SimpleNamespace(new=lambda: welded, ops=SimpleNamespace(remove_doubles=lambda bm, verts, dist: steps.append(("weld", verts, dist))))
+    mesh = SimpleNamespace(update=lambda: steps.append("update"))
+
+    lite.weld(bmesh, mesh)
+
+    assert steps == [("from", mesh), ("weld", "verts", lite.WELD), ("to", mesh), "free", "update"]
+
+
+class Modifiers(list):
+    def new(self, name, kind):
+        self.append(SimpleNamespace(name=name, type=kind, show_viewport=True, vertex_group=""))
+        return self[-1]
+
+
+def _decimating_blender(obj, result, seen):
+    def new_from_object(evaluated, preserve_all_data_layers, depsgraph):
+        seen.append({m.name: (m.show_viewport, getattr(m, "ratio", None), m.vertex_group) for m in obj.modifiers})
+        assert (evaluated, preserve_all_data_layers, depsgraph) == ("evaluated", True, "depsgraph")
+        return result
+
+    removed = []
+    meshes = SimpleNamespace(new_from_object=new_from_object, remove=removed.append)
+    return SimpleNamespace(context=SimpleNamespace(evaluated_depsgraph_get=lambda: "depsgraph"), data=SimpleNamespace(meshes=meshes)), removed
+
+
+def test_a_collapse_takes_only_the_decimation_into_the_mesh_and_leaves_the_armature_modifier():
+    modifiers = Modifiers([SimpleNamespace(name="Armature", type="ARMATURE", show_viewport=True, vertex_group="")])
+    obj = SimpleNamespace(data="mesh", modifiers=modifiers, update_tag=lambda: None, evaluated_get=lambda depsgraph: "evaluated")
+    seen = []
+    blender, removed = _decimating_blender(obj, "lighter mesh", seen)
+
+    lite.collapse(blender, obj, 0.25, "inside")
+
+    assert seen == [{"Armature": (False, None, ""), "lite": (True, 0.25, "inside")}], "evaluated with the armature off, so the mesh is not posed"
+    assert obj.data == "lighter mesh" and removed == ["mesh"]
+    assert [(m.name, m.show_viewport) for m in modifiers] == [("Armature", True)], "the decimation is gone, the armature shown again"
+
+
+class Layer:
+    def __init__(self, name, uvs):
+        self.name, self.uvs = name, list(uvs)
+        self.data = self
+
+    def __len__(self):
+        return len(self.uvs) // 2
+
+    def foreach_get(self, attribute, into):
+        into[:] = self.uvs
+
+    def foreach_set(self, attribute, values):
+        self.uvs = list(values)
+
+
+class Loops(list):
+    def foreach_get(self, attribute, into):
+        into[:] = self
+
+
+def _mesh(faces, uvs):
+    corners = Loops(v for face in faces for v in face)
+    layer = Layer("bake", uvs)
+    return SimpleNamespace(polygons=[SimpleNamespace(vertices=face) for face in faces], loops=corners, vertices=range(max(corners) + 1),
+                           uv_layers=SimpleNamespace(active=layer))
+
+
+class Groups(dict):
+    def new(self, name):
+        self[name] = SimpleNamespace(name=name, added=[], add=lambda vertices, weight, mode: self[name].added.append((vertices, weight, mode)))
+        return self[name]
+
+    def remove(self, group):
+        del self[group.name]
+
+
+def test_a_part_is_decimated_inside_its_islands_first_then_anywhere_for_the_rest(monkeypatch):
+    # Four triangles in two islands that meet at vertices 1 and 2 with other UVs; half are wanted
+    faces = [(0, 1, 2), (0, 2, 3), (1, 4, 2), (4, 5, 2)]
+    uvs = [0, 0, 0.1, 0, 0.1, 0.1, 0, 0, 0.1, 0.1, 0, 0.1, 0.5, 0, 0.6, 0, 0.5, 0.1, 0.6, 0, 0.6, 0.1, 0.5, 0.1]
+    obj = SimpleNamespace(data=_mesh(faces, uvs), vertex_groups=Groups())
+    passes, inside = [], []
+
+    def collapse(bpy, part, ratio, group=None):
+        passes.append((ratio, group))
+        if group:
+            inside.extend(part.vertex_groups[group].added)
+        part.data = _mesh(faces[:3] if group else faces[:2], uvs[:18] if group else uvs[:12])
+
+    monkeypatch.setattr(lite, "weld", lambda bmesh, mesh: passes.append("weld"))
+    monkeypatch.setattr(lite, "collapse", collapse)
+
+    lite.simplify("bpy", "bmesh", obj, 0.5)
+
+    assert passes == ["weld", (0.5, lite.INSIDE), (pytest.approx(2 / 3), None)]
+    assert inside == [([0, 3, 4, 5], 1.0, "REPLACE")], "the vertices the two islands share are not in the group"
+    assert not obj.vertex_groups and lite.triangles(obj.data.polygons) == 2
+
+
+def test_a_part_that_keeps_everything_is_only_welded(monkeypatch):
+    passes = []
+    monkeypatch.setattr(lite, "weld", lambda bmesh, mesh: passes.append("weld"))
+    monkeypatch.setattr(lite, "collapse", lambda *a, **k: passes.append("collapse"))
+
+    lite.simplify("bpy", "bmesh", SimpleNamespace(data=_mesh([(0, 1, 2)], [0] * 6)), 1.0)
+
+    assert passes == ["weld"]
+
+
+class Pixels:
+    def __init__(self, values=None):
+        self.values = values
+
+    def foreach_get(self, into):
+        into[:] = self.values
+
+    def foreach_set(self, values):
+        self.values = values
+
+
+def _baked(np, side, value):
+    image = np.full((side, side, 4), value, dtype=np.float32)
+    return SimpleNamespace(size=(side, side), pixels=Pixels(image.ravel()))
+
+
+def _atlas_blender(made):
+    def new(name, width, height, alpha):
+        made[name] = SimpleNamespace(name=name, size=(width, height), alpha=alpha, pixels=Pixels(), colorspace_settings=SimpleNamespace(name=""), packed=False)
+        made[name].pack = lambda image=made[name]: setattr(image, "packed", True)
+        return made[name]
+
+    return SimpleNamespace(data=SimpleNamespace(images=SimpleNamespace(new=new)))
+
+
+def test_the_atlas_holds_every_parts_tile_and_the_parts_uvs_move_into_it():
+    np = pytest.importorskip("numpy")
+    big = Part(data=_mesh([(0, 1, 2)], [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]))
+    small = Part(data=_mesh([(0, 1, 2)], [0.0, 0.0, 1.0, 1.0, 0.5, 0.5]))
+    images = {big: {key: _baked(np, 8, 0.5) for key in ("color", "rough", "metal", "normal")},
+              small: {key: _baked(np, 4, 0.25) for key in ("color", "rough", "metal", "normal", "emit")}}
+    made = {}
+
+    atlases = lite.build_atlas(_atlas_blender(made), np, [big, small], images, lambda x: 2.0 if x is big else 0.5, 2.0)
+
+    assert sorted(atlases) == ["color", "emit", "normal", "orm"] and atlases["color"] is made["lite_color"]
+    assert {m: (i.size, i.colorspace_settings.name, i.packed, i.alpha) for m, i in atlases.items()} == {
+        "color": ((16, 16), "sRGB", True, False), "emit": ((16, 16), "sRGB", True, False),
+        "normal": ((16, 16), "Non-Color", True, False), "orm": ((16, 16), "Non-Color", True, False)}
+    colour = atlases["color"].pixels.values.reshape(16, 16, 4)
+    assert colour[0, 0, 0] == pytest.approx(0.5) and colour[0, 8, 0] == pytest.approx(0.25) and colour[15, 15].tolist() == [0.0, 0.0, 0.0, 1.0]
+    assert atlases["orm"].pixels.values.reshape(16, 16, 4)[0, 8].tolist() == [1.0, 0.25, 0.25, 1.0]
+    assert atlases["emit"].pixels.values.reshape(16, 16, 4)[0, 0, 0] == pytest.approx(0.0), "the part that does not glow is dark in the light atlas"
+    assert big.data.uv_layers.active.uvs == [0.0, 0.0, 0.5, 0.0, 0.0, 0.5]
+    assert small.data.uv_layers.active.uvs == [0.5, 0.0, 0.75, 0.25, 0.625, 0.125]
+    assert "emit" not in lite.build_atlas(_atlas_blender({}), np, [big], images, lambda x: 2.0, 2.0)
+
+
+class Sockets(dict):
+    def __missing__(self, name):
+        self[name] = SimpleNamespace(name=name, default_value=None)
+        return self[name]
+
+
+def _material_blender(links):
+    def new_material(name):
+        nodes = []
+
+        def new_node(kind):
+            nodes.append(SimpleNamespace(kind=kind, inputs=Sockets(), outputs=Sockets(), image=None, uv_map=None))
+            return nodes[-1]
+
+        tree = SimpleNamespace(nodes=SimpleNamespace(clear=nodes.clear, new=new_node), links=SimpleNamespace(new=lambda a, b: links.append((a.name, b.name))))
+        return SimpleNamespace(name=name, use_nodes=False, node_tree=tree, all_nodes=nodes)
+
+    return SimpleNamespace(data=SimpleNamespace(materials=SimpleNamespace(new=new_material)))
+
+
+def test_the_one_material_reads_the_atlases_with_roughness_in_green_and_metal_in_blue():
+    links = []
+    material = lite.atlas_material(_material_blender(links), {"color": "c", "orm": "o", "normal": "n", "emit": "e"}, "bake")
+
+    assert links == [("BSDF", "Surface"), ("Color", "Base Color"), ("Color", "Color"), ("Green", "Roughness"), ("Blue", "Metallic"),
+                     ("Color", "Color"), ("Normal", "Normal"), ("Color", "Emission Color")]
+    assert sorted(n.image for n in material.all_nodes if n.kind == "ShaderNodeTexImage") == ["c", "e", "n", "o"]
+    assert next(n for n in material.all_nodes if n.kind == "ShaderNodeNormalMap").uv_map == "bake"
+    assert next(n for n in material.all_nodes if n.kind == "ShaderNodeBsdfPrincipled").inputs["Emission Strength"].default_value == pytest.approx(1.0)
+
+
+def test_a_model_with_no_light_has_no_emission_texture():
+    links = []
+    lite.atlas_material(_material_blender(links), {"color": "c", "orm": "o", "normal": "n"}, "bake")
+
+    assert ("Color", "Emission Color") not in links
+
+
+class Faces(list):
+    def foreach_set(self, attribute, values):
+        self.set = (attribute, list(values))
+
+
+def _joinable(name):
+    return SimpleNamespace(name=name, data=SimpleNamespace(materials=["old"], polygons=Faces([1, 2])))
+
+
+def test_joined_parts_are_one_object_with_the_one_material():
+    joined = []
+
+    class Override:
+        def __init__(self, **context):
+            joined.append(context)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *error):
+            return False
+
+    blender = SimpleNamespace(context=SimpleNamespace(temp_override=Override), ops=SimpleNamespace(object=SimpleNamespace(join=lambda: joined.append("join"))))
+    first, second = _joinable("helmet"), _joinable("chest")
+
+    made = lite.join(blender, [first, second], "Spartan", "atlas")
+    alone = lite.join(blender, [second], "weapon", "atlas")
+
+    assert made is first and first.name == "Spartan" and first.data.materials == ["atlas"] and first.data.polygons.set == ("material_index", [0, 0])
+    assert joined == [{"active_object": first, "object": first, "selected_objects": [first, second], "selected_editable_objects": [first, second]}, "join"]
+    assert alone is second and second.name == "weapon", "one part needs no join"
+
+
+def test_the_light_model_is_the_spartan_the_held_weapon_and_a_blade_as_it_is(monkeypatch):
+    def part(name, faces, baked=True):
+        return Part(name=name, baked=baked, animation_data=None, material_slots=[SimpleNamespace(material=name)],
+                    data=SimpleNamespace(polygons=[SimpleNamespace(vertices=(0, 1, 2))] * faces, uv_layers=SimpleNamespace(active=SimpleNamespace(name="bake"))))
+
+    helmet, chest, hilt, blade = part("helmet", 30000), part("chest", 10000), part("hilt", 6000), part("blade", 800, baked=False)
+    armature = SimpleNamespace(animation_data=None)
+    by_material = {p.name: p for p in (helmet, chest, hilt, blade)}
+    simplified, atlased, joins = [], [], []
+    monkeypatch.setattr(lite, "baked_images", lambda material: {"color": material} if by_material[material].baked else None)
+    monkeypatch.setattr(lite, "simplify", lambda bpy, bmesh, obj, ratio: simplified.append((obj.name, ratio)))
+    monkeypatch.setattr(lite, "build_atlas", lambda bpy, np, parts, images, extent_of, height: atlased.append(([p.name for p in parts], extent_of(parts[0]), height)) or "atlases")
+    monkeypatch.setattr(lite, "atlas_material", lambda bpy, atlases, layer: (atlases, layer))
+    monkeypatch.setattr(lite, "join", lambda bpy, objects, name, material: joins.append(([o.name for o in objects], name, material)) or objects[0])
+    blender = SimpleNamespace(context=SimpleNamespace(view_layer=SimpleNamespace(update=lambda: None)))
+
+    made = lite.make(blender, "bmesh", "np", [helmet, chest], [hilt, blade], armature, lambda objs: float(len(objs)), "Energy Sword")
+
+    assert simplified == [("helmet", pytest.approx(lite.TRIANGLES / 40000)), ("chest", pytest.approx(lite.TRIANGLES / 40000)),
+                          ("hilt", pytest.approx(lite.WEAPON_TRIANGLES / 6000)), ("blade", lite.BLADE_RATIO)]
+    assert atlased == [(["helmet", "chest", "hilt"], 1.0, 2.0)]
+    assert joins == [(["helmet", "chest"], "Spartan", ("atlases", "bake")), (["hilt"], "Energy Sword", ("atlases", "bake"))]
+    assert made == [helmet, hilt, blade]
