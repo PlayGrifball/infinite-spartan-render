@@ -218,7 +218,7 @@ again. The limits are settings like the others (see Settings), with these defaul
 | `CourtMaxUploads` | 2 | maps being read from their requests at once (each is in memory until it is written to the work folder); one more gets 503 with `Retry-After` |
 
 A whole league map has about 2,000 to 2,200 objects, bakes 170 to 180 pictures of 50 megapixels together and takes
-five to six minutes; its court at radius 30 to 40 has 250 to 360 objects, 35 pictures of 16 megapixels and takes one
+five to seven minutes; its court at radius 30 to 40 has 250 to 360 objects, 35 pictures of 16 megapixels and takes one
 and a half to three minutes. The defaults leave room several times over and still refuse what no map needs. The map file is
 read by Ekur's reader, which may take a minute over it and no longer. The maps of waiting courts are in the work
 folder (`<work>/courts/`) until their run ends; what a stopped service left there is deleted at the next start. The
@@ -369,13 +369,13 @@ replaces a swatch's three gradient colours in proportion to the layer's colour i
 the palette (254, 255) keeps the swatch's own colours (the firs and grass of maps are stored that way, so that much
 holds).
 
-A whole map of 2,011 placed objects is 36 MB with 180 pictures and takes 340 s to export: 100 s reading the models,
-217 s baking; another of 1,855 objects 30 MB and 300 s. A picture has its full 32 texels a meter within 150 m of the
+A whole map of 2,010 placed objects is 42 MB with 177 baked pictures and takes 380 s to export; another of 1,854
+objects 35 MB with 169 and 340 s: 110 s reading the models, 205 s baking. A picture has its full 32 texels a meter within 150 m of the
 court and as much less as the nearest object that shows it is further out (half at 300 m). The court is where the
 map's ball lies (the middle of them, with several), else the middle of its spawn points, else the map's origin: a
 court built away from its map's origin is as sharp as one built at it. So the court is as
-sharp as before and the scenery costs a third less to bake; a surface kilometres across (a backdrop) still has one
-picture of at most 1024 px, which is coarse. A court of 255 placed objects (radius 40, 86 of them reaching in from
+sharp as before and the scenery costs a third less to bake; a surface more than 2 km a side (a backdrop) is not
+baked at all and repeats its material (above). A court of 255 placed objects (radius 40, 86 of them reaching in from
 beyond it) is 20.2 MB with 35 pictures and takes 100 s; at radius 30 (143 objects) 16.2 MB and 78 s, and the first
 such export of a data folder measures every model of the map and takes about 90 s longer. With `"draco": true` the meshes are
 Draco-compressed (`KHR_draco_mesh_compression`), several times smaller; a three.js `GLTFLoader` reads such a file only

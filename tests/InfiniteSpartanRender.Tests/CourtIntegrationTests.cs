@@ -132,8 +132,10 @@ public class CourtIntegrationTests
             var materials = gltf.GetProperty("materials").EnumerateArray().ToList();
             var textured = materials.Select((m, i) => (m, i)).Where(x => x.m.TryGetProperty("pbrMetallicRoughness", out var pbr) && pbr.TryGetProperty("baseColorTexture", out _)).Select(x => x.i).ToHashSet();
             var primitives = gltf.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray()).ToList();
-            // The court's materials are baked into pictures: JPEGs, read through the one set of texture coordinates
-            Assert.That(gltf.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Is.Not.Empty.And.All.EqualTo("image/jpeg"));
+            // The court's materials are baked into pictures: JPEGs (a cut-out's is a PNG, for its alpha), read through the one set of texture coordinates
+            var kinds = gltf.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()).ToList();
+            Assert.That(kinds, Has.Some.EqualTo("image/jpeg"));
+            Assert.That(kinds, Is.All.AnyOf("image/jpeg", "image/png"));
             Assert.That(textured, Is.Not.Empty);
             Assert.That(primitives.Where(p => p.TryGetProperty("material", out var m) && textured.Contains(m.GetInt32())), Is.Not.Empty.And.All.Matches<System.Text.Json.JsonElement>(
                 p => p.GetProperty("attributes").TryGetProperty("TEXCOORD_0", out _) && !p.GetProperty("attributes").TryGetProperty("TEXCOORD_1", out _)));
