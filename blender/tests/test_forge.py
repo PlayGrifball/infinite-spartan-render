@@ -180,11 +180,35 @@ def test_a_court_with_some_models_missing_is_kept():
 
 
 def test_a_court_with_nothing_of_the_map_in_it_is_refused():
-    assert "within the radius" in tally().problem()
-    assert tally(objects=10).problem() == "None of the map's objects within the radius has anything to show.", \
+    assert "within the radius" in tally().problem().reason
+    assert tally(objects=10).problem() == forge.Problem("None of the map's objects within the radius has anything to show."), \
         "markers and blockers only: no model is missing from the data folder"
-    assert "data folder" in tally(objects=10, skipped=10).problem()
-    assert "mesh" in tally(objects=10, models=("a",)).problem()
+    assert "data folder" in tally(objects=10, skipped=10).problem().reason
+    assert "mesh" in tally(objects=10, models=("a",)).problem().reason
+
+
+def test_only_a_reason_that_is_the_maps_own_is_a_refusal_the_service_remembers():
+    assert tally().problem().line() == "ISR_COURT_REFUSED The map has no objects within the radius."
+    assert tally(objects=10, models=("a",)).problem().lasting
+    missing = tally(objects=10, skipped=10).problem()
+    assert not missing.lasting, "the data folder may hold the models the next time"
+    assert missing.line() == "ISR_COURT_FAILED None of the models of the map's objects are in the data folder."
+
+
+def test_a_whole_map_is_not_told_of_a_radius_it_did_not_ask_for():
+    def whole(*args, **kwargs):
+        t = tally(*args, **kwargs)
+        t.whole = True
+        return t
+
+    assert whole().problem().reason == "The map has no objects."
+    assert whole(objects=10).problem().reason == "None of the map's objects has anything to show."
+    assert whole(objects=10, models=("a",)).problem().reason == "None of the map's objects has a mesh."
+    limits = forge.Limits(objects=3000, pictures=300, pixels=128_000_000)
+    for reason in (forge.over(limits, objects=4000, whole=True), forge.over(limits, 700, pictures=301, whole=True),
+                   forge.over(limits, 700, 40, pixels=300 * 1024 * 1024, whole=True)):
+        assert "radius." not in reason.replace("(a radius).", "") and reason.endswith("ask for a part of the map (a radius).")
+    assert forge.over(limits, objects=4000, whole=True).startswith("The map has 4000 objects, more than the 3000")
 
 
 class Links:
@@ -227,9 +251,9 @@ def item(global_id, position=(0.0, 0.0, 0.0), variant=0, scale=(1.0, 1.0, 1.0)):
                            rotation_forward=(1.0, 0.0, 0.0), rotation_up=(0.0, 0.0, 1.0))
 
 
-def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unseen=(), measures=None):
+def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unseen=(), measures=None, marks=None):
     """A court over a data folder holding `models` (name to the meshes its import gives), and what was imported."""
-    (tmp_path / "models").mkdir(exist_ok=True)
+    (tmp_path / "models").mkdir(exist_ok=True, parents=True)
     for name in models:
         (tmp_path / "models" / f"{name}.ekur").write_bytes(b"m")
     imports = []
@@ -248,7 +272,8 @@ def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unsee
         blockers=["-878406789"], incorrect=list(incorrect), quaternion=lambda rows: ("quat", rows), measures=measures,
         moved=lambda position, location, scale, quat: tuple(p + o * s for p, o, s in zip(position, location, scale)),
         box=lambda mesh: (tuple(mesh.location), tuple(at + side for at, side in zip(mesh.location, mesh.get("size", (1.0, 1.0, 1.0))))))
-    return forge.Court(tmp_path, definitions, blender, materials, unseen), imports, scene
+    return (forge.Court(tmp_path, definitions, blender, materials, unseen) if marks is None else
+            forge.Court(tmp_path, definitions, blender, materials, unseen, marks)), imports, scene
 
 
 def test_a_model_is_imported_once_and_its_meshes_are_shared_by_every_object_that_shows_it(tmp_path):

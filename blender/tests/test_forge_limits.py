@@ -265,3 +265,120 @@ def test_a_baked_material_that_does_not_blend_is_opaque(tmp_path, blend):
     materials = forge.Materials(data, None, None, Paints())
 
     assert [(materials.paint_of(name, 0, 0).look.alpha, materials.paint_of(name, 0, 0).real) for name in ("5", "6")] == [(1.0, True), (1.0, True)]
+
+
+def test_measures_that_are_not_numbers_are_no_measures_so_a_damaged_file_is_measured_again():
+    good = {"box": [[0, 0, 0], [1, 1, 1]], "permutation_name": None, "region_name": None}
+    for corner in ('"a"', "null", "[1]", "true", "NaN", "Infinity"):
+        damaged = '{"bad": [{"box": [[0, 0, 0], [1, 1, %s]]}], "good": [%s]}' % (corner, json.dumps(good))
+        assert forge.read_measures(damaged) == {"good": [good]}, corner
+
+
+def test_the_measures_are_kept_in_the_courts_own_cache_folder_and_read_back(tmp_path):
+    path = forge.measures_file(tmp_path / "courts")
+    measured = {"hill": [forge.measure(((0.0, 0.0, 0.0), (1.0, 2.0, 3.0)), 5, None)], "gone": None}
+
+    assert path == tmp_path / "courts" / "measures.json" and forge.measures_file(None) is None and forge.measures_file("") is None
+    assert forge.load_measures(path) == {} and forge.load_measures(None) == {}, "nothing kept yet, or nowhere to keep it"
+    assert forge.save_measures(path, measured, 41) is None
+    assert forge.load_measures(path) == {"hill": measured["hill"]}
+    assert [f.name for f in path.parent.iterdir()] == ["measures.json"], "the file it was written as is moved into place"
+    assert forge.save_measures(None, measured, 41) is None
+
+
+def test_two_exports_write_their_measures_under_names_of_their_own(tmp_path):
+    path = forge.measures_file(tmp_path)
+    # The other export's half-written file is in the way of neither
+    (tmp_path / "measures.json.7.partial").write_text("{half")
+
+    assert forge.save_measures(path, {"a": []}, 8) is None
+
+    assert forge.load_measures(path) == {"a": []}
+    assert (tmp_path / "measures.json.7.partial").read_text() == "{half"
+
+
+def test_measures_that_cannot_be_kept_or_read_only_cost_time(tmp_path):
+    (tmp_path / "file").write_text("x")
+    (tmp_path / "measures.json").mkdir()
+
+    assert "were not kept" in forge.save_measures(tmp_path / "file" / "measures.json", {"a": []}, 1)
+    assert "were not kept" in forge.save_measures(tmp_path / "measures.json", {"a": []}, 2)
+    assert not (tmp_path / "measures.json.2.partial").exists(), "nothing half-written is left behind"
+    assert forge.load_measures(tmp_path / "measures.json") == {}
+    assert "were not kept" in forge.save_measures(tmp_path / "other.json", {"a": {1, 2}}, 3)
+
+
+def marked(tmp_path, positions, marks):
+    models = {"wall": [Thing("wall", data="wall")], "ball": [Thing("ball", data="ball")], "spawn": [Thing("spawn", data="spawn")]}
+    definitions = {"1": {"representations": [rep("wall")]}, "2": {"representations": [rep("ball")]}, "3": {"representations": [rep("spawn")]}}
+    court, _, _ = court_for(tmp_path, models, definitions, unseen={"ball"}, marks=marks)
+    court.add([item(kind, position) for kind, position in positions], math.inf)
+    return court
+
+
+def test_pictures_are_sharpest_around_the_court_which_is_where_the_ball_is_not_the_maps_origin(tmp_path):
+    court = marked(tmp_path, [(2, (130.0, 0.0, 7.0)), (3, (0.0, 90.0, 0.0)), (1, (130.0, 10.0, 0.0)), (1, (0.0, 0.0, 0.0))], [{"ball"}, {"spawn"}])
+
+    walls = [p for p in court.blender.court.objects.items if p.data == "wall"]
+    assert court.centre == (130.0, 0.0), "the ball, though the map has spawn points too"
+    assert [w["distance"] for w in walls] == pytest.approx([10 * 3.048, 129 * 3.048]), "to the nearest of what each shows, from the court"
+    assert forge.picture_size(100.0, walls[0]["distance"]) == 512 and forge.picture_size(100.0, walls[1]["distance"]) == 128
+
+
+def test_without_a_ball_the_court_is_amid_the_spawn_points_and_without_either_at_the_origin(tmp_path):
+    spawns = marked(tmp_path / "a", [(3, (100.0, 40.0, 0.0)), (3, (200.0, 60.0, 5.0)), (1, (0.0, 0.0, 0.0))], [{"ball"}, {"spawn"}])
+    bare = marked(tmp_path / "b", [(1, (50.0, 0.0, 0.0))], [{"ball"}, {"spawn"}])
+    unmarked = marked(tmp_path / "c", [(2, (130.0, 0.0, 0.0)), (1, (50.0, 0.0, 0.0))], [])
+    endless = item(2, (math.inf, 0.0, 0.0))
+
+    assert spawns.centre == pytest.approx((150.0, 50.0))
+    assert bare.centre == (0.0, 0.0) and unmarked.centre == (0.0, 0.0)
+    assert bare.blender.court.objects.items[0]["distance"] == pytest.approx(50 * 3.048)
+    assert bare.middle([endless, item(2, (4.0, 2.0, 0.0))]) == (4.0, 2.0), "a mark with unusable numbers says nothing"
+    assert forge.centre([]) == (0.0, 0.0)
+    assert forge.ground_distance([(13.0, 4.0, 0.0)], (10.0, 0.0)) == pytest.approx(5.0)
+
+
+def test_the_object_limit_counts_the_objects_that_reach_in_too_and_stops_before_reading_another_model(tmp_path):
+    models = {"hill": [Thing("hill", data="hill", size=(100.0, 10.0, 5.0), location=(-100.0, -5.0, 0.0))], "post": [Thing("post", data="post")],
+              "late": [Thing("late", data="late")]}
+    definitions = {"1": {"representations": [rep("hill")]}, "2": {"representations": [rep("post")]}, "3": {"representations": [rep("late")]}}
+    court, imports, _ = court_for(tmp_path, models, definitions)
+
+    tally = court.add([item(2), item(1, (120.0, 0.0, 0.0)), item(1, (125.0, 0.0, 0.0)), item(3), item(3)], 30, most=2)
+
+    assert tally.crowded and tally.objects == 3, "the post and two hills that reach in from beyond the radius"
+    assert sorted(Path(path).stem for path in imports) == ["hill", "post"], "no model is read for what is over the limit"
+    assert "hill" in court.measured, "what was measured so far is still there to keep"
+    assert forge.over(forge.Limits(objects=2), tally.objects, counted=False) == \
+        "The map has more than 2 objects within the radius, more than the 2 a court may have: ask for a smaller radius."
+    assert tally.everything() is None, "a count that stopped says nothing of the whole map"
+    again, _, _ = court_for(tmp_path, models, definitions)
+    assert not again.add([item(2), item(1, (120.0, 0.0, 0.0))], 30, most=2).crowded, "the limit itself is allowed"
+
+
+def test_a_radius_that_leaves_none_of_the_map_out_says_so_and_how_far_the_map_goes(tmp_path):
+    models = {"hill": [Thing("hill", data="hill", size=(100.0, 10.0, 5.0), location=(-100.0, -5.0, 0.0))], "post": [Thing("post", data="post")]}
+    definitions = {"1": {"representations": [rep("hill")]}, "2": {"representations": [rep("post")]}}
+    objects = [item(2, (3.0, 4.0, 90.0)), item(1, (120.5, 0.0, 0.0)), item(404, (0.0, -20.0, 0.0)), item(2, (math.nan, 0.0, 0.0))]
+
+    def tallied(radius, more=()):
+        court, _, _ = court_for(tmp_path, models, definitions)
+        return court.add(objects + list(more), radius)
+
+    every = tallied(1000)
+    assert (every.beyond, every.extent) == (0, 120.5) and every.everything() == "ISR_COURT_WHOLE 121"
+    assert tallied(30).everything() == "ISR_COURT_WHOLE 121", "the hill reaches in: nothing is left out, though its origin is beyond"
+    part = tallied(30, [item(2, (500.0, 0.0, 0.0))])
+    assert part.beyond == 1 and part.everything() is None, "a post was left out"
+    assert tallied(math.inf).everything() == "ISR_COURT_WHOLE 121", "the whole map says how far it goes too: a radius that large is then known to be it"
+    assert tallied(math.inf).whole and not every.whole
+    assert "left out beyond it: 1" in part.notes()[0]
+
+
+def test_an_object_with_nothing_to_show_beyond_the_radius_is_still_one_the_radius_left_out(tmp_path):
+    court, _, _ = court_for(tmp_path, {"post": [Thing("post", data="post")]}, {"2": {"representations": [rep("post")]}})
+
+    tally = court.add([item(2), item(404, (0.0, -60.0, 0.0))], 30)
+
+    assert tally.beyond == 1 and tally.everything() is None, "the whole map would count it among its objects"

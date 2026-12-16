@@ -34,10 +34,13 @@ def phase(name):
     _last = now
 
 
-def refuse(reason):
-    """Ends the run with a reason the service passes on to the caller: asking again would not help."""
-    print(f"ISR_COURT_REFUSED {reason}", flush=True)
-    sys.exit(reason)
+def refuse(reason, lasting=True):
+    """Ends the run with a reason the service passes on to the caller. A lasting one is the map's own: asking again
+    would not help, and the service remembers it. One that is not (the data folder's, a read that hung) is a failure
+    that may be asked again."""
+    problem = reason if isinstance(reason, forge.Problem) else forge.Problem(reason, lasting)
+    print(problem.line(), flush=True)
+    sys.exit(problem.reason)
 
 
 @contextlib.contextmanager
@@ -59,29 +62,8 @@ def size(mesh):
     return tuple(max(corner[i] for corner in mesh.bound_box) - min(corner[i] for corner in mesh.bound_box) for i in range(3))
 
 
-def measures_file():
-    """Where the models' measures are kept between exports: with the bakes, which go when the data or Ekur changes."""
-    cache = os.environ.get("ISR_BAKE_CACHE")
-    return Path(cache, f"court-measures-{os.environ.get('ISR_DATA_VERSION', '')}.json") if cache else None
-
-
-def read_measures():
-    path = measures_file()
-    return forge.read_measures(path.read_text()) if path and path.is_file() else {}
-
-
-def write_measures(measured):
-    """Written whole and moved into place; a cache that cannot be written only costs the next export time."""
-    path = measures_file()
-    if path is None:
-        return
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        partial = path.with_suffix(".partial")
-        partial.write_text(forge.write_measures(measured))
-        partial.replace(path)
-    except (OSError, TypeError, ValueError) as e:
-        print(f"The models' measures were not kept: {e}", flush=True)
+# The models' measures are kept between exports in the courts' own cache folder (forge.measures_file).
+MEASURES = forge.measures_file(os.environ.get("ISR_COURT_CACHE"))
 
 
 def box(mesh):
@@ -376,7 +358,7 @@ map_path, radius, draco = forge.read_job(Path(job_path).read_text())  # NOSONAR
 limits = forge.read_limits(Path(job_path).read_text())  # NOSONAR
 objects_path = Path(DATA, "forge_objects.json")
 if not objects_path.is_file():
-    refuse("The data folder has no forge_objects.json: it holds no Forge data.")
+    refuse("The data folder has no forge_objects.json: it holds no Forge data.", lasting=False)
 
 addon_utils.enable(MOD, default_set=True)
 bpy.context.preferences.addons[MOD].preferences.data_folder = DATA
@@ -392,14 +374,17 @@ try:
     with within(forge.MAP_SECONDS):
         level = reader.get_forge_map("", "", map_path)
 except TimeoutError:
-    refuse("The map file took too long to read as a Forge map.")
+    # Not the map's own for sure (a real one is read in about a second): a failure, which may be asked again
+    refuse("The map file took too long to read as a Forge map.", lasting=False)
 except Exception as e:  # Ekur's reader raises whatever the bytes made it trip on
     print(f"The map could not be read: {type(e).__name__}: {e}", flush=True)
     refuse("The map file could not be read as a Forge map.")
 catalog = json.loads(objects_path.read_text())
 definitions = catalog["objects"]
-# Before any model is read: a map with more around its origin than a court may have is refused at once
-crowded = forge.over(limits, objects=sum(1 for item in level.objects if forge.usable(item) and forge.near(item.position, radius)))
+whole = radius == float("inf")
+# Before any model is read: a map with more placed around its origin than a court may have is refused at once (the
+# objects that reach in from beyond are counted as they are added, and stop the export the same way)
+crowded = forge.over(limits, objects=sum(1 for item in level.objects if forge.usable(item) and forge.near(item.position, radius)), whole=whole)
 if crowded:
     refuse(crowded)
 for leftover in list(bpy.data.objects):
@@ -422,25 +407,31 @@ materials = forge.Materials(DATA, catalog.get("root_categories"), level.material
     any_region=constants.ANY_REGION))
 court = forge.Court(DATA, definitions, SimpleNamespace(
     import_model=lambda path: ModelImporter().start_import(path, bones=False),
-    new_object=bpy.data.objects.new, masters=masters, court=collection, box=box, measures=read_measures(),
+    new_object=bpy.data.objects.new, masters=masters, court=collection, box=box, measures=forge.load_measures(MEASURES),
     blockers=constants.BLOCKER_MATERIAL, incorrect=constants.INCORRECT_RTGOS,
     quaternion=lambda rows: Matrix(rows).to_quaternion(), moved=moved, size=size), materials,
-    forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY) | forge.named_models(catalog.get("root_categories"), forge.BALL))
-tally = court.add(level.objects, radius)
+    forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY) | forge.named_models(catalog.get("root_categories"), forge.BALL),
+    marks=(forge.named_models(catalog.get("root_categories"), forge.BALL), forge.category_models(catalog.get("root_categories"), forge.SPAWN_CATEGORY)))
+tally = court.add(level.objects, radius, limits.objects)
 phase("import")
 
+# Before any refusal: what was measured is kept whatever becomes of this export
+unkept = forge.save_measures(MEASURES, court.measured, os.getpid())
+if unkept:
+    print(unkept, flush=True)
 if tally.missing:
     print(f"Models missing from the data folder: {sorted(tally.missing)}", flush=True)
+if tally.crowded:
+    refuse(forge.over(limits, tally.objects, whole=whole, counted=False))
 problem = tally.problem()
 if problem:
     refuse(problem)
 for line in tally.notes():
     print(line, flush=True)
-write_measures(court.measured)
 # Before any picture is baked: the bake is what takes the time and the memory
 pictures, pixels = forge.bake_plan(materials.skins.values())
 print(f"Pictures to bake: {pictures} pixels: {pixels}", flush=True)
-problem = forge.over(limits, tally.objects, pictures, pixels)
+problem = forge.over(limits, tally.objects, pictures, pixels, whole)
 if problem:
     refuse(problem)
 # The placed objects are out of the scene while the masters are baked: every bake reads the whole scene first, and a
@@ -472,4 +463,6 @@ phase("export")
 for line in materials.report():
     print(line, flush=True)
 print(f"Materials: {len(materials.made)} baked: {baked}", flush=True)
+if tally.everything():
+    print(tally.everything(), flush=True)
 print(tally.summary(), flush=True)
