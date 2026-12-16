@@ -278,6 +278,55 @@ public class IntegrationTests
         }
     }
 
+    private static System.Text.Json.JsonElement GlbJson(byte[] bytes)
+        => System.Text.Json.JsonDocument.Parse(System.Text.Encoding.UTF8.GetString(bytes, 20, BitConverter.ToInt32(bytes, 12))).RootElement;
+
+    private static int Triangles(System.Text.Json.JsonElement json)
+        => json.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray())
+            .Sum(p => json.GetProperty("accessors")[p.GetProperty("indices").GetInt32()].GetProperty("count").GetInt32() / 3);
+
+    private static string[] JointNames(System.Text.Json.JsonElement json)
+        => [.. json.GetProperty("skins")[0].GetProperty("joints").EnumerateArray().Select(j => json.GetProperty("nodes")[j.GetInt32()].GetProperty("name").GetString()!).Order()];
+
+    private static readonly string[] StanceOnly = ["stance"];
+    private static readonly string[] SpartanAndRifle = ["Spartan", "VK78 Commando Rifle"];
+
+    [Test]
+    public async Task AGlbsRun_AlsoWritesItsLightModel_OneSkinnedMeshOnTheSameRigWithTheStanceClip()
+    {
+        var output = Path.Combine(_work, "with-light.glb");
+        var light = Path.Combine(_work, "light.glb");
+        var alone = Path.Combine(_work, "light-alone.glb");
+        var loadout = new Loadout { Core = "Mark VII", Output = "glb", Stance = 1756613951, Weapon = "VK78 Commando Rifle" };
+
+        await _runner.RunAsync(loadout, output, new Dictionary<string, string> { ["lite"] = light }, CancellationToken.None);
+        await _runner.RunAsync(loadout.AsLite(), alone, CancellationToken.None);
+
+        Keep(output);
+        Keep(light);
+        Keep(alone);
+        var (model, lite, own) = (GlbJson(await File.ReadAllBytesAsync(output)), GlbJson(await File.ReadAllBytesAsync(light)), GlbJson(await File.ReadAllBytesAsync(alone)));
+        var meshNodes = lite.GetProperty("nodes").EnumerateArray().Where(n => n.TryGetProperty("mesh", out _)).ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(model.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EquivalentTo(Clips), "the model is as it was");
+            Assert.That(Triangles(model), Is.GreaterThan(50_000));
+            Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
+            Assert.That(lite.GetProperty("skins").GetArrayLength(), Is.EqualTo(1));
+            Assert.That(JointNames(lite), Is.EqualTo(JointNames(model)), "the same skeleton, bone for bone");
+            Assert.That(meshNodes.Select(n => n.GetProperty("name").GetString()), Is.EquivalentTo(SpartanAndRifle));
+            Assert.That(meshNodes.Count(n => n.TryGetProperty("skin", out _)), Is.EqualTo(1), "the Spartan is skinned, the weapon rides the grip bone");
+            Assert.That(Triangles(lite), Is.InRange(5_000, 25_000));
+            Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.EqualTo(1));
+            Assert.That(lite.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Has.Count.InRange(3, 4).And.All.EqualTo("image/jpeg"));
+            Assert.That(lite.TryGetProperty("extensionsRequired", out _), Is.False, "plain glTF: nothing to decode");
+            Assert.That(new FileInfo(light).Length, Is.LessThan(4_000_000));
+            Assert.That(Triangles(own), Is.EqualTo(Triangles(lite)), "asked for alone it is the same model");
+            Assert.That(own.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
+            Assert.That(JointNames(own), Is.EqualTo(JointNames(model)));
+        }
+    }
+
     [Test]
     public async Task TheSameArmorInAnotherStance_ReusesTheBakedTextures()
     {

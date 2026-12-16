@@ -21,7 +21,7 @@ POST /spartans
   "bodyType": "Small",  // optional: Small | Medium | Large; left out = Medium
   "leftArm": "Half",    // optional prosthetics: arms None | Extremity | Half | Full, legs (leftLeg, rightLeg) None | Full; left out = None
   "output": "png",     // png | glb
-  "size": "small",     // small | full
+  "size": "small",     // small | full; a glb can also be lite, the light model (below)
   "framing": "body",   // body | head (head frames the helmet)
   "stance": 39388885,  // optional StanceId of a player's action pose; left out = the default relaxed stance
   "weapon": "VK78 Commando Rifle",   // optional, a name from the catalog's `weapons`, held in the right hand
@@ -40,10 +40,10 @@ POST /spartan-sets
 { "core": "Mark VII", "armor": {}, "coating": "1120495519", "stance": 39388885, "weapon": "VK78 Commando Rifle", "size": "small" }   // stance is required
 -> 202 { "id", "state", "items": [ { "name", "state", "output", "url" } ] }
 
-GET /spartan-sets/{id}    -> the same; state is the worst of the five: failed, else done when all are, else running or queued
+GET /spartan-sets/{id}    -> the same; state is the worst of the six: failed, else done when all are, else running or queued
 ```
 
-The five items are `glb`, `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and our own, scripted here: `Floss` (`blender/floss.py`) and `Dab`, `Salute` (held still), `Wave`, `Teabag`, `Twerk`, `Nod`, `Clap` and `Impatient` (`blender/clips.py`, a table of key poses each), so anyone can pose it or add their own animations; each
+The six items are `glb`, `glb-lite`, `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and our own, scripted here: `Floss` (`blender/floss.py`) and `Dab`, `Salute` (held still), `Wave`, `Teabag`, `Twerk`, `Nod`, `Clap` and `Impatient` (`blender/clips.py`, a table of key poses each), so anyone can pose it or add their own animations; each
 `url` is a `/spartans/{id}/file`. They are ordinary jobs (the same cache, queue and limits), so a set whose pieces were
 rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not survive a restart: post again.
 
@@ -75,7 +75,7 @@ entry per region; it wins over `armor` for that region, and a part that matches 
 default piece; `coating` left out gets the default coating; `visor` left out gets the core's default visor, and a title not in the catalog's `visors` is refused.
 
 A body type and the prosthetics are Halo's own options (the names its customization gives a player's `SpartanBody`), and a set
-gives them to all five renders. Each core's theme says which pieces each option puts in place of the base body (Medium, no
+gives them to all six renders. Each core's theme says which pieces each option puts in place of the base body (Medium, no
 prosthetics): `blender/bodies.json`, taken from the nine themes' `CoreRegionData` (`BodyTypeSmallOverrides`,
 `BodyTypeLargeOverrides`, `Prosthetic{Left,Right}{Arm,Leg}Overrides`; the themes are named in each entry). The body type goes first,
 then each limb, so a prosthetic wins a region both name (a full arm takes the shoulder) and replaces the glove; permutation 0 empties a
@@ -97,10 +97,25 @@ default. Each weapon is baked once per coating and reused. Every clip is a whole
 adds time to a model even with its weapon baked: with the stance and seven extra poses, keying and exporting take about
 a minute.
 
-| size  | png                    | glb                       |
-|-------|------------------------|---------------------------|
-| small | 700x1000, 48 samples   | textures at most 1024 px  |
-| full  | 2100x3000, 128 samples | original textures         |
+| size  | png                    | glb                                              |
+|-------|------------------------|--------------------------------------------------|
+| small | 700x1000, 48 samples   | textures at most 1024 px                         |
+| full  | 2100x3000, 128 samples | original textures                                |
+| lite  | -                      | the light model: one mesh, one atlas, one clip   |
+
+The light model (`"output": "glb", "size": "lite"`, and a set's `glb-lite` item) is the same Spartan for a viewer that shows
+several at once, where the model's 100,000 and more triangles, dozens of skinned meshes and around a hundred textures each
+are too much: about 22,000 triangles (19,000 for the Spartan, 3,000 for the weapon in its hands), 2 to 3 MB. Each part
+is welded and decimated (`blender/lite.py`; no part goes below 150 triangles), the Spartan's parts are joined into one
+skinned mesh named `Spartan` and the weapon's into one named after the weapon, on the same grip bone; both wear one
+material whose textures are one 1024 px atlas a map (colour, roughness and metal, normals, and light when a part glows),
+each part's baked textures scaled to a square of at most 256 px in it. The skeleton is the model's, bone for bone, in
+the same place and scale, and the only clip is `stance` (the neutral stance when none was chosen), holding the weapon.
+It is plain glTF 2.0 with JPEG textures: no mesh or texture compression to decode. An energy sword's blade stays its own
+mesh with the model's `PLAYGRIFBALL_energy_sword` extension. From a few metres it reads as the model; up close its
+silhouette is coarser (most on a weapon's thin parts) and its textures softer. It is a job like any other, with its own
+id and file; a model's run writes its waiting light model too (the scene is built and baked: about ten seconds more),
+which is how a set makes it, and asked for alone it reuses the model's baked textures.
 
 A PNG has a transparent background (RGBA); the scene is still lit by the grey world.
 
@@ -127,7 +142,7 @@ Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
 - **Swagger**: `/swagger` (OpenAPI 3.2 at `/swagger/v1/swagger.json`).
 - **Health**: `/health/live` runs no checks; `/health/ready` checks that Blender, the mounted data (`Render:DataDirectory`) and a writable cache are there.
-- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, scene, render, and `output`; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span.
+- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and `output`; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span.
 - **Client address**: behind a proxy, set `ForwardedHeaders:KnownIPNetworks` (or `KnownProxies`, `ForwardedForHeaderName`) so the submit rate limit counts real clients.
 - **Helm chart**: `charts/infinite-spartan-render` (one replica, Recreate, read-only root, the game data PVC mounted read-only at `/data`, a cache PVC, NetworkPolicy, Traefik IngressRoute, PrometheusRule). CI lints, unit-tests and schema-checks it.
 

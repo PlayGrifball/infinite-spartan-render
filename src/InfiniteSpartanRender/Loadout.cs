@@ -34,6 +34,7 @@ public sealed record Loadout : BodyOptions
     // Ekur's Disable Damage: leaves out the 7th or 4th material zone, the layer of grime and wear.
     public bool DisableDamage { get; init; }
     public string Output { get; init; } = "png";
+    // small | full, and for a model lite: the light model (blender/lite.py), a few MB for a viewer showing several Spartans.
     public string Size { get; init; } = "small";
     // body | head: the head frames the helmet only.
     public string Framing { get; init; } = "body";
@@ -51,6 +52,11 @@ public sealed record Loadout : BodyOptions
     private static readonly Regex CoatingId = new(@"^-?\d{1,12}$", RegexOptions.Compiled);
 
     public bool HasExtraPoses => ExtraPoses is { Count: > 0 };
+
+    public const string Lite = "lite";
+
+    // This Spartan's light model: one clip (its stance, holding its weapon), so no extra poses and none of their weapons.
+    public Loadout AsLite() => this with { Output = "glb", Size = Lite, Framing = "body", ExtraPoses = null, WeaponCoatings = null };
 
     public string? Validate(IReadOnlyCollection<string> cores, IReadOnlyCollection<string>? visors = null, IReadOnlyCollection<CatalogWeapon>? weapons = null,
         IReadOnlyCollection<CatalogPose>? poses = null)
@@ -71,7 +77,8 @@ public sealed record Loadout : BodyOptions
     private string? ShapeProblem()
     {
         if (Output is not ("png" or "glb")) return "output must be png or glb";
-        if (Size is not ("small" or "full")) return "size must be small or full";
+        if (Size is not ("small" or "full" or Lite)) return "size must be small, full or lite";
+        if (Size == Lite && Output != "glb") return "size lite needs output glb";
         return Framing is not ("body" or "head") ? "framing must be body or head" : null;
     }
 
@@ -79,6 +86,7 @@ public sealed record Loadout : BodyOptions
     {
         if (!HasExtraPoses) return null;
         if (Output != "glb") return "extra poses need output glb";
+        if (Size == Lite) return "extra poses need size small or full: the light model has the stance clip only";
         if (ExtraPoses!.Count > MaxExtraPoses) return $"extra poses has at most {MaxExtraPoses} entries";
         if (poses is null) return null;
         var chosen = ExtraPoses.Select(s => poses.FirstOrDefault(p => p.Stance == s)).ToList();

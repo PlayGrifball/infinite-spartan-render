@@ -103,6 +103,18 @@ def test_export_selects_everything_and_writes_a_rigged_glb_with_nla_clips():
     assert options["export_optimize_animation_keep_anim_object"] is True, "a weapon's one-key visibility clips are constant, and dropped otherwise"
 
 
+def test_the_model_is_exported_with_no_more_options_and_the_light_model_with_its_own():
+    exported = []
+    obj = SimpleNamespace(select_set=lambda v: None)
+
+    rig.export_glb(lambda **k: exported.append(k), "out.glb", [obj], obj)
+    rig.export_glb(lambda **k: exported.append(k), "lite.glb", [obj], obj, export_frame_step=2)
+    model, light = exported
+
+    assert "export_frame_step" not in model
+    assert light == {**model, "filepath": "lite.glb", "export_frame_step": 2}
+
+
 def test_only_what_is_exported_stays_in_the_scene():
     mesh, armature, marker, camera = (SimpleNamespace(name=n) for n in ("mesh", "armature", "marker", "camera"))
     scene = [mesh, marker, armature, camera]
