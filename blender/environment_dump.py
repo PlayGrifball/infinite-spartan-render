@@ -26,7 +26,7 @@ def read_cube(raw, size=SIZE):
 
 
 def main(argv):
-    raw = Path(argv[1]).read_bytes()  # NOSONAR: an operator tool run by hand on a path they give
+    raw = Path(argv[1]).read_bytes()  # NOSONAR
     level = argv[2]
     out = Path(argv[3], "environment")
     out.mkdir(parents=True, exist_ok=True)  # NOSONAR
