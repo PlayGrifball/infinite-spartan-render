@@ -126,9 +126,8 @@ GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done)
 A court is a job like a render: the same queue and the one slot (a court and a Spartan never run at once), the same
 limits (`MaxQueued`, `SubmitsPerMinute`, 503 and 429), the same optional `X-Api-Key`, and the same cache and sweep
 (`<cache>/courts/`). The id is a hash of the map's bytes, the radius, `draco`, the court scripts (`blender/court.py`,
-`blender/forge.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
-script or data folder exports it again. An export of a court takes seconds to a minute (16 s for a court of 111 objects
-from 42 models, most of it reading the models).
+`blender/forge.py`, `blender/rig.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
+script or data folder exports it again. An export of a court takes about a minute (see below).
 
 `blender/court.py` reads the map with Ekur, and for every object within `radius` of the map's origin (measured on the
 ground) picks the model Ekur's own Forge map import picks, imports each model once and places the objects as nodes
@@ -151,32 +150,50 @@ So an engine point (x, y, z) is at (−3.048 y, 3.048 z, −3.048 x) in the file
 `court`, a quarter turn about z and a scale of 3.048 (`forge.ROOT`), above the glTF exporter's own z-up to y-up turn;
 every placed object is a child of it, with the map's own position, rotation and scale.
 
-**The GLB's materials** are flat colours: every mesh primitive has a glTF PBR material with a base colour factor, a
-roughness and a metallic factor, some an emissive factor (lights and glowing lines) and a few `alphaMode: BLEND` with
-an alpha below 1 (glass, light bridges). There are no textures, texture coordinates or vertex colours, so the file is
-the size of its geometry. A material is named after its look (`court-<base colour>-r<roughness>-m<metallic>`, then
-`-e<emissive>` and `-a<alpha>` when it has them, the colours as linear hex) and shared by everything that looks so: a
-court has a few dozen. Metals need something to reflect, so a viewer should set an environment map as well as lights.
+**The GLB's materials** are the game's own look wherever the data folder describes it, and a plain grey where it does
+not; nothing is given a made-up colour. Ekur builds a shader graph for a layered material (most Forge objects: up to
+seven swatch layers spread by mask pictures), a layered level material and one of a single colour picture.
+`court.py` has Ekur build that graph in the style the object names, repainted by the map's own material for the object
+(its swatches, palette colours, roughness, forced metal, grime and scratches), and bakes its colours into a picture
+(Cycles, one sample, no light): one for each mesh in each set of materials objects show it in, shared by all of
+them. A picture is a JPEG of 64 to 1024 px a side (32 texels a meter of the largest object that shows it), read
+through `TEXCOORD_0`, a fresh unwrap of the mesh (the game's own coordinates tile and overlap); a mesh with no baked
+material has no texture coordinates. A material that gives off light also has its emission baked
+(`emissiveTexture`), at the layer's own colour at most: the game's emissive amounts go far above 1, which a picture
+could only show as white. Roughness and metal are one factor each for a material, those of the layer that shows on
+most of it; there are no normal, roughness or metal pictures, and no vertex colours. A self-illuminated material is a
+flat colour that glows with it. Decals are left out (one that shares a mesh with other materials is a material of
+alpha 0 and `alphaMode: MASK`, which draws nothing). Materials are named `court-<base colour>-r<roughness>-m<metallic>`,
+then `-e<emissive>`, `-a<alpha>` and, for a baked one, `-t<number of its picture set>`. Metals need something to
+reflect, so a viewer should set an environment map as well as lights.
 
-How a colour is picked (`forge.Materials`): a layered material (most Forge objects) has up to seven layers that its
-mask pictures spread over the surface; the layers come from the style the object names, and a map's own material for
-an object (its swatches, palette colours, roughness and forced metal) replaces them one by one. The GLB takes the look
-that shows on most of the surface, measured by the mean of each mask channel, and for a layer its middle colour. A
-diffuse material is the mean of its colour picture, a self-illuminated one glows with its colour, and decals are left
-out (as flat colours they would hide what is under them; one that shares a mesh with other materials is a material of
-alpha 0 and `alphaMode: MASK`, which draws nothing). Materials whose shader Ekur's dump does not describe (ice,
-snow, banners, some props) are a neutral grey, or a pale see-through when they blend; Forge's water objects are a pale
-blue. So lines, floors, walls and lights have the map's colours, and nothing has its pattern or picture.
+What is **not** the game's look is a neutral grey (`court-808080-r80-m00`), see-through (`-a25`, `alphaMode: BLEND`)
+when the data says the material blends, and the export's log lists every material of the court with the surface it
+covers: `ISR_COURT_MATERIAL real|fallback <m2> <material> <why>`, largest first, then
+`ISR_COURT_SURFACE real <m2> fallback <m2>`. The fallbacks are:
 
-With
-`"draco": true` the meshes are Draco-compressed (`KHR_draco_mesh_compression`), about a quarter of the size (4.4 MB
-to 1.0 MB for the court above); a three.js `GLTFLoader` reads such a file only after `setDRACOLoader(new DRACOLoader())`
-with the decoder's path set, so it is off unless asked for.
+- materials whose shader Ekur's dump does not describe (`shader_type` Unknown, no textures listed): glass, light
+  bridges, ice, banners, some light casings and foliage;
+- the game's own stand-in for a material it could not load (`shaders\missingruntime`), which is what the default
+  materials of some models are in the data, the alpine rocks' among them (their real materials are of the first
+  kind);
+- Forge's water objects, which have no material in the data at all, and meshes without a material;
+- a material whose file, style or colour picture the data folder lacks.
+
+Two things about a map's own materials are read from the data and not proven against the game: a palette colour
+replaces a swatch's three gradient colours in proportion to the layer's colour intensity, and a colour index beyond
+the palette (254, 255) keeps the swatch's own colours (the firs and grass of maps are stored that way, so that much
+holds).
+
+A court of 169 placed objects (radius 40) is 14.6 MB, 1.9 MB of it 34 pictures, and takes 80 s to export: 40 s
+reading the models, 33 s baking; at radius 30 (110 objects) 7.1 MB and 55 s. With `"draco": true` the meshes are
+Draco-compressed (`KHR_draco_mesh_compression`), several times smaller; a three.js `GLTFLoader` reads such a file only
+after `setDRACOLoader(new DRACOLoader())` with the decoder's path set, so it is off unless asked for.
 
 The data folder needs, for courts: `forge_objects.json` (which model each Forge object shows) and, in `models/` and
 `runtime_geo/`, the `.ekur` model files of the objects of the maps to export. A folder trimmed to the Spartans has
-none of these. For the colours it also needs `forge_materials.json` (Forge's swatches and palette), `globals.json`,
-and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/` (the masks and colour pictures);
+none of these. For the materials it also needs `forge_materials.json` (Forge's swatches and palette), `globals.json`,
+and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/`;
 what is missing of these makes a material neutral grey, not the export fail.
 
 CI has no Forge data, so there the script runs in real Blender only as far as Ekur's map reader (a data folder without
@@ -200,8 +217,8 @@ results are still in the cache). A render that cannot load all its materials fai
   materials may need baking first.
 - No listing of the pieces and coatings a core has, and no gamertag input.
 - Only the default pose and camera.
-- Courts have flat colours only: no textures, so no panel patterns, decals, banners' pictures or foliage cut-outs, and
-  materials the dump does not describe are grey. Nothing of the map beyond the radius: no scenery, sky or lighting.
+- Courts: materials the data does not describe (rocks, glass, light bridges, water) are neutral grey; no decals, normal
+  maps or cut-outs. Nothing of the map beyond the radius: no scenery, sky or lighting.
 
 Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
@@ -209,7 +226,7 @@ Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
 - **Swagger**: `/swagger` (OpenAPI 3.2 at `/swagger/v1/swagger.json`).
 - **Health**: `/health/live` runs no checks; `/health/ready` checks that Blender, the mounted data (`Render:DataDirectory`) and a writable cache are there.
-- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, scene, render, and a court's map, import, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span, each court export one `court` span.
+- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span, each court export one `court` span.
 - **Client address**: behind a proxy, set `ForwardedHeaders:KnownIPNetworks` (or `KnownProxies`, `ForwardedForHeaderName`) so the submit rate limit counts real clients.
 - **Helm chart**: `charts/infinite-spartan-render` (one replica, Recreate, read-only root, the game data PVC mounted read-only at `/data`, a cache PVC, NetworkPolicy, Traefik IngressRoute, PrometheusRule). CI lints, unit-tests and schema-checks it.
 

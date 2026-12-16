@@ -25,7 +25,7 @@ public sealed class RenderOptions
 {
     public string BlenderPath { get; set; } = "/opt/blender/blender";
     public string ScriptPath { get; set; } = "/app/blender/spartan.py";
-    // Exports a Forge map's court (POST /courts); forge.py beside it joins it.
+    // Exports a Forge map's court (POST /courts); forge.py and rig.py beside it join it.
     public string CourtScriptPath { get; set; } = "/app/blender/court.py";
     public string CacheDirectory { get; set; } = "/cache";
     public string DataDirectory { get; set; } = "/data";

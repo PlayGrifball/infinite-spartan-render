@@ -1,5 +1,6 @@
 """What a court export decides without Blender: which Forge objects are near the court, which model stands for each,
-how each is turned, the space the GLB is in, and the flat colour each material gets. court.py does the Blender part."""
+how each is turned, the space the GLB is in, and how each material is shown: baked from the graph Ekur builds for it,
+or a flat stand-in when the data does not describe it. court.py does the Blender part."""
 import json
 import math
 from pathlib import Path
@@ -132,13 +133,16 @@ class Tally:
         return None
 
 
+JPEG_QUALITY = 85
+
+
 def export_options(path, draco):
-    """What the glTF exporter is asked for: the selected objects as one GLB whose materials are flat colours (Look).
-    No textures, so no texture coordinates, and no vertex colours. Draco makes the file several times smaller, but a
-    three.js GLTFLoader reads it only with a DRACOLoader set."""
+    """What the glTF exporter is asked for: the selected objects as one GLB with their materials, the baked pictures
+    as JPEG (a stock three.js GLTFLoader reads those) and the texture coordinates they are read through; no vertex
+    colours. Draco makes the meshes several times smaller, but a GLTFLoader reads them only with a DRACOLoader set."""
     return {
         "filepath": path, "export_format": "GLB", "use_selection": True, "export_apply": False, "export_animations": False,
-        "export_materials": "EXPORT", "export_image_format": "NONE", "export_texcoords": False,
+        "export_materials": "EXPORT", "export_image_format": "JPEG", "export_jpeg_quality": JPEG_QUALITY, "export_texcoords": True,
         "export_vertex_color": "NONE", "export_skins": False, "export_morph": False,
         "export_draco_mesh_compression_enable": bool(draco),
     }
@@ -161,11 +165,11 @@ class Look(NamedTuple):
         return text if self.alpha >= 1 else text + f"-a{round(self.alpha * 100):02d}"
 
 
-# A material nothing is known of (its shader is not one Ekur reads), and a see-through one of those.
+# A material nothing is known of (its shader is not one Ekur reads) is a plain grey, never a made-up colour; one that
+# blends is that grey, see-through (that it blends is in the data, how much is not).
 NEUTRAL = Look((0.5, 0.5, 0.5))
-GLASS = Look((0.55, 0.7, 0.75), roughness=0.1, alpha=0.25)
-# Forge's water objects (a water plane is often a court's floor) have a shader Ekur does not read either.
-WATER = Look((0.45, 0.62, 0.72), roughness=0.1)
+SEE_THROUGH = Look((0.5, 0.5, 0.5), alpha=0.25)
+# Forge's water objects have no material in the data at all.
 WATER_CATEGORY = "Water"
 # Forge's blockers stop players, vehicles or one team, and the game draws none of them.
 BLOCKER_CATEGORY = "Blockers"
@@ -272,6 +276,10 @@ def style_layers(info, coating, entries, any_region, old=False):
     return [intention_layer(info.get(key, 0), region, common, entries, old, i) for i, key in enumerate(INTENTIONS[:count])]
 
 
+# A layer's colours: its gradient picture runs from the bottom one through the middle one to the top one.
+GRADIENT = ("top_color", "mid_color", "bot_color")
+
+
 def forge_layer(layer, choice, swatches, palette):
     """A layer as a map's own material changes it. `choice` is the map's layer (Ekur's ForgeLayer): its swatch
     replaces the layer (none chosen keeps the model's), its colour, when it is one of the palette's, replaces the
@@ -283,7 +291,9 @@ def forge_layer(layer, choice, swatches, palette):
     if chosen is None:
         return result
     if 0 <= choice.color < len(palette):
-        result["mid_color"] = _mix(result["mid_color"], palette[choice.color], _clamp(choice.color_intensity))
+        for key in GRADIENT:
+            if key in result:
+                result[key] = _mix(result[key], palette[choice.color], _clamp(choice.color_intensity))
     for key in ("roughness_white", "roughness_black"):
         result[key] = _clamp(result.get(key, 0.8) * choice.roughness)
     if choice.force_metallic:
@@ -327,12 +337,76 @@ def main_look(layers, covers):
     return max(shares, key=shares.get) if shares else None
 
 
+class Graph(NamedTuple):
+    """A material Ekur builds a shader graph for, as an object shows it: the material, the style of the object's
+    representation and the map's own material that repaints it (0 for none). Blender bakes its colours into a picture;
+    `glow` says it may give off light, so its emission is baked as well."""
+    name: str
+    style: int
+    custom: int
+    glow: bool = False
+
+
+class Paint(NamedTuple):
+    """How one material of an object is shown. `look` is the flat part, and all of it without a `graph`; with one the
+    colour is the picture baked from the graph, and the look gives the roughness and metal. `real` says whether that
+    is the game's own look, and `why` what it was made from, or what the data lacks."""
+    look: Look
+    why: str
+    real: bool = True
+    graph: Graph = None
+
+
+class Skin:
+    """A mesh in one set of baked materials: the graphs of its baked slots, the paint of each, the objects that wear
+    it and the largest surface (m2) one of them shows of it."""
+
+    def __init__(self, mesh, paints):
+        self.mesh = mesh
+        self.paints = paints
+        self.instances = []
+        self.area = 0.0
+
+
+# A baked picture has this many texels along a meter of a square as large as the surface, within these sizes.
+TEXELS_A_METER = 32
+SMALLEST_PICTURE, LARGEST_PICTURE = 64, 1024
+
+
+def picture_size(area):
+    """The side of the picture a surface of that many m2 is baked into: a power of two, and never above the largest,
+    so a court's pictures stay a few MB however large its objects are."""
+    size = SMALLEST_PICTURE
+    while size < LARGEST_PICTURE and size < math.sqrt(max(area, 0.0)) * TEXELS_A_METER:
+        size *= 2
+    return size
+
+
+def picture_glow(layer):
+    """A layer whose glow fits a picture: the game's emissive amounts go far above 1, which a baked picture can only
+    show as white, so the layer glows with its own colour at most."""
+    if not layer or (layer.get("emissive_amount") or 0.0) <= 1.0:
+        return layer
+    return dict(layer, emissive_amount=1.0)
+
+
+def restyle(style, custom, swatches):
+    """A style as a map's own material changes it beyond the layers: its grime swatch (none chosen keeps the
+    style's) and how much grime and scratching shows."""
+    if custom is None:
+        return style
+    return dict(style, grime_swatch=swatches.get(custom.grime) or style.get("grime_swatch"),
+                grime_amount=custom.grime_amount, scratch_amount=custom.scratch_amount)
+
+
 class Materials:
     """Decides how each material of a court looks. `blender` is what court.py gives it: image_mean(path) (the mean
-    red, green, blue and alpha of a picture as stored, or None), new_material(name, look), paint(object, slot,
-    material) and any_region (Ekur's name for a style's common region). `custom` are the map's own materials (Ekur's
-    ForgeMat), which its objects name by material_id, and `categories` Forge's object categories (forge_objects.json's
-    root_categories), which say what is water."""
+    red, green, blue and alpha of a picture as stored, or None), new_material(name, look, pictures) (pictures: what a
+    bake gave, or None for a flat colour), paint(object, slot, material), areas(mesh, scale) (the surface in m2 of each
+    material slot of a mesh at an object's scale), bake(mesh, graphs, size, glow) (the pictures of a mesh's slots
+    {slot: Graph}) and any_region (Ekur's name for a style's common region). `custom` are the map's own materials
+    (Ekur's ForgeMat), which its objects name by material_id, and `categories` Forge's object categories
+    (forge_objects.json's root_categories), which say what is water."""
 
     def __init__(self, data, categories, custom, blender):
         self.data = data
@@ -343,9 +417,11 @@ class Materials:
         self.palette = [tuple(color) for color in forge_materials.get("colors") or []]
         self.entries = (read_json(Path(data, "globals.json")) or {}).get("entries") or {}
         self.custom = {material.name: material for material in custom or [] if material.name}
-        self.looks = {}
+        self.paints = {}
         self.made = {}
         self.means = {}
+        self.skins = {}
+        self.surface = {}
 
     def mean(self, bitmap):
         """The mean of a bitmap's picture, read once; None when the data folder lacks it."""
@@ -362,76 +438,149 @@ class Materials:
             covers += list(mean[:3]) if mean else [0.0] * LAYERS_A_MASK
         return covers
 
-    def layered(self, material, style, custom):
-        """The style's layers, repainted by the map's own material, and of those the look that shows most."""
+    def definition(self, name):
+        """A material's file in the data folder, or None."""
+        return read_json(Path(self.data, "materials", f"{name}.json"))
+
+    def repaint(self, custom, index, layer):
+        """A layer of a material's style (its `index` counts from the base) as the map's own material `custom` (an id,
+        0 for none) shows it: what Blender puts in Ekur's graph in its place."""
+        choices = self.custom[custom].layers if custom in self.custom else []
+        return picture_glow(forge_layer(layer, choices[index], self.swatches, self.palette) if index < len(choices) else layer)
+
+    def restyle(self, custom, style):
+        """A style as the map's own material `custom` changes its grime and scratches."""
+        return restyle(style, self.custom.get(custom), self.swatches)
+
+    def layered(self, name, material, style, custom):
+        """A layered material: its colours are baked from Ekur's graph, with the style's layers repainted by the map's
+        own material; one roughness and metal, those of the layer that shows most."""
         info = material.get("style_info") or {}
         reference = style_reference(read_json(Path(self.data, "stylelists", f"{info.get('stylelist')}.json")), style)
         coating = None if reference is None else read_json(Path(self.data, "styles", f"{reference}.json"))
+        if coating is None:
+            return Paint(NEUTRAL, "its style is not in the data", False)
         layers = style_layers(info, coating, self.entries, self.blender.any_region, old="_" in str(reference))
-        for i, choice in enumerate(custom.layers if custom else []):
-            if i < len(layers):
-                layers[i] = forge_layer(layers[i], choice, self.swatches, self.palette)
-        return main_look(layers, self.covers(material.get("textures") or {})) or NEUTRAL
+        layers = [self.repaint(custom, i, layer) for i, layer in enumerate(layers)]
+        most = main_look(layers, self.covers(material.get("textures") or {})) or NEUTRAL
+        glow = any(layer and not layer.get("disabled") and layer.get("emissive_amount") for layer in layers)
+        return Paint(Look(WHITE, most.roughness, most.metallic), "baked from its layers", True, Graph(name, style, custom, glow))
 
-    def diffuse(self, material):
-        mean = self.mean((material.get("textures") or {}).get("Color"))
-        return NEUTRAL if mean is None else Look(tuple(round(linear(c), 4) for c in mean[:3]))
+    def diffuse(self, name, material):
+        """A material of one colour picture: baked from Ekur's graph (the picture, tinted)."""
+        textures = material.get("textures") or {}
+        if bitmap_file(self.data, textures.get("Color")) is None:
+            return Paint(NEUTRAL, "its colour picture is not in the data", False)
+        info = material.get("diffuse_info") or {}
+        roughness = (_clamp(info.get("roughness_white", 0.8)) + _clamp(info.get("roughness_black", 0.8))) / 2
+        metallic = (_clamp(info.get("metallic_white", 0.0)) + _clamp(info.get("metallic_black", 0.0))) / 2
+        return Paint(Look(WHITE, round(roughness, 2), round(metallic, 2)), "baked from its colour picture", True,
+                     Graph(name, 0, 0, "Emissive" in textures))
 
     def glowing(self, material):
         info = material.get("illum_info") or {}
         color = tuple(_clamp(c) for c in info.get("color") or (1.0, 1.0, 1.0))
-        return Look(color, emissive=tuple(c * _clamp(info.get("intensity", 1.0)) for c in color))
+        return Paint(Look(color, emissive=tuple(c * _clamp(info.get("intensity", 1.0)) for c in color)), "its own light colour")
 
     def decide(self, name, style, custom):
-        """A material's look by the kind of shader the data says it has; None for one that is not shown."""
-        material = read_json(Path(self.data, "materials", f"{name}.json"))
-        kind = (material or {}).get("shader_type")
+        """How a material is shown, by the kind of shader the data says it has; None for one that is not (a decal)."""
+        material = None if name in STAND_INS else self.definition(name)
+        if material is None:
+            return Paint(NEUTRAL, "the game's stand-in for a material it lacks" if name in STAND_INS else "not in the data", False)
+        kind = material.get("shader_type")
         if kind in DECALS:
             return None
         if kind == "Layered" and material.get("style_info"):
-            return self.layered(material, style, custom)
+            return self.layered(name, material, style, custom)
         if kind == "Diffuse":
-            return self.diffuse(material)
+            return self.diffuse(name, material)
+        if kind == "LayeredLevel":
+            return Paint(Look(WHITE), "baked from its layers", True, Graph(name, style, 0))
         if kind == "SelfIllum":
             return self.glowing(material)
-        return NEUTRAL if (material or {}).get("alpha_blend_mode", "Opaque") == "Opaque" else GLASS
+        blend = material.get("alpha_blend_mode", "Opaque")
+        return Paint(NEUTRAL if blend == "Opaque" else SEE_THROUGH, f"its shader is not in the data ({kind}, {blend})", False)
 
-    def look(self, name, style, material_id):
-        """The look of a model's material on an object: `name` is the material's (Blender may have numbered it),
+    def paint_of(self, name, style, material_id):
+        """How a model's material is shown on an object: `name` is the material's (Blender may have numbered it),
         `style` the object's representation's and `material_id` the map's own material for it (0 for none). None for
         a material that is not shown (a decal)."""
         key = (str(name).split(".")[0], style, material_id if material_id in self.custom else 0)
-        if key not in self.looks:
-            self.looks[key] = self.decide(key[0], style, self.custom.get(key[2]))
-        return self.looks[key]
+        if key not in self.paints:
+            self.paints[key] = self.decide(*key)
+        return self.paints[key]
 
-    def material(self, look):
-        """The Blender material of a look: one for each look, shared by everything that looks so."""
-        name = look.name()
+    def material(self, look, pictures=None, skin=None):
+        """The Blender material of a look: one for each look, shared by everything that looks so; a baked one is its
+        skin's alone."""
+        name = look.name() if skin is None else f"{look.name()}-t{skin}"
         if name not in self.made:
-            self.made[name] = self.blender.new_material(name, look)
+            self.made[name] = self.blender.new_material(name, look, pictures)
         return self.made[name]
 
-    def looks_of(self, mesh, rep, item):
-        """The look of each material slot of a mesh on a map object (a mesh always has one to paint; one without a
-        material is neutral, and a water object is water all over). None when none of its materials is shown: such a
-        mesh is not worth placing."""
+    def paints_of(self, mesh, rep, item):
+        """The paint of each material slot of a mesh on a map object (a mesh always has one to paint; one without a
+        material is neutral, and a water object is neutral all over: Forge's water has no material in the data). None
+        when none of its materials is shown: such a mesh is not worth placing."""
         slots = list(mesh.material_slots) or [None]
         if str(rep.get("model")) in self.water:
             return [WATER] * len(slots)
         style, material_id = rep.get("style", 0), getattr(item, "material_id", 0)
-        looks = [self.look(slot.material.name, style, material_id) if slot and slot.material else NEUTRAL for slot in slots]
-        return looks if any(looks) else None
+        paints = [self.paint_of(slot.material.name, style, material_id) if slot and slot.material else NO_MATERIAL for slot in slots]
+        return paints if any(paints) else None
 
-    def dress(self, instance, looks):
+    def dress(self, instance, mesh, paints, scale):
         """Paints an instance of a mesh, slot by slot, on its object: the mesh stays shared by objects of other
-        materials. A decal beside materials that are shown is there, and not seen."""
-        for slot, look in enumerate(looks):
-            self.blender.paint(instance, slot, self.material(look or HIDDEN))
+        materials. A flat slot is painted now, a baked one once its picture is (bake); a decal beside materials that
+        are shown is there, and not seen. The surface of each is counted for the report."""
+        areas = list(self.blender.areas(mesh, scale))
+        baked = {}
+        for slot, paint in enumerate(paints):
+            area = areas[slot] if slot < len(areas) else 0.0
+            if paint is None:
+                self.blender.paint(instance, slot, self.material(HIDDEN))
+                continue
+            name = mesh.material_slots[slot].material.name.split(".")[0] if slot < len(mesh.material_slots) and mesh.material_slots[slot].material else "-"
+            key = (name, paint.why, paint.real)
+            self.surface[key] = self.surface.get(key, 0.0) + area
+            if paint.graph is None:
+                self.blender.paint(instance, slot, self.material(paint.look))
+            else:
+                baked[slot] = (paint, area)
+        if baked:
+            key = (mesh.name, tuple((slot, paint.graph) for slot, (paint, _) in baked.items()))
+            skin = self.skins.setdefault(key, Skin(mesh, {slot: paint for slot, (paint, _) in baked.items()}))
+            skin.instances.append(instance)
+            skin.area = max(skin.area, sum(area for _, area in baked.values()))
+
+    def bake(self):
+        """Bakes each skin's picture, as large as the largest surface an object shows of it needs, and paints the
+        objects that wear it. How many pictures were baked."""
+        for number, skin in enumerate(self.skins.values()):
+            graphs = {slot: paint.graph for slot, paint in skin.paints.items()}
+            pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area), any(graph.glow for graph in graphs.values()))
+            for instance in skin.instances:
+                for slot, paint in skin.paints.items():
+                    self.blender.paint(instance, slot, self.material(paint.look, pictures, number))
+        return len(self.skins)
+
+    def report(self):
+        """What the court's surface is made of, largest first: a line for each material and reason, saying whether it
+        is the game's own look (real) or a neutral stand-in (fallback), over how many m2."""
+        rows = sorted(self.surface.items(), key=lambda row: -row[1])
+        lines = [f"ISR_COURT_MATERIAL {'real' if real else 'fallback'} {area:.0f} {name} {why}" for (name, why, real), area in rows]
+        real = sum(area for (_, _, real), area in rows if real)
+        return lines + [f"ISR_COURT_SURFACE real {real:.0f} fallback {sum(self.surface.values()) - real:.0f}"]
 
 
+WHITE = (1.0, 1.0, 1.0)
 # What a decal beside materials that are shown becomes.
 HIDDEN = Look((0.0, 0.0, 0.0), alpha=0.0)
+# The game's own stand-in for a material it could not load (shaders\missingruntime, a checker picture): some models'
+# default materials are it in the data, the alpine rocks' among them.
+STAND_INS = ("4349481",)
+NO_MATERIAL = Paint(NEUTRAL, "the mesh has no material", False)
+WATER = Paint(NEUTRAL, "Forge water: no material in the data", False)
 
 
 class Court:
@@ -483,11 +632,20 @@ class Court:
             named = named_geometry(definition, item.variant)
             if named:
                 geometry, models = named
-                same = closest([self.size(str(model["model"]), item.variant) for model in models],
-                               self.size(str(geometry["model"]), item.variant))
+                same = self.same_size(models, self.size(str(geometry["model"]), item.variant), item.variant)
                 rep = rep if same is None else models[same]
             self.chosen[key] = rep
         return self.chosen[key]
+
+    def same_size(self, models, target, variant):
+        """Which of the models is as big as the target: the first within a twentieth of it along every axis (the
+        rest are then not even read: a rock's model takes seconds), else the closest; None without a target."""
+        sizes = []
+        for model in models if target is not None else []:
+            sizes.append(self.size(str(model["model"]), variant))
+            if sizes[-1] is not None and all(abs(a - b) <= b / 20 for a, b in zip(sizes[-1], target)):
+                break
+        return closest(sizes, target)
 
     def blocker(self, mesh):
         return any(slot.material and slot.material.name in self.blender.blockers for slot in mesh.material_slots)
@@ -499,16 +657,16 @@ class Court:
         for mesh in parts(meshes, item.variant):
             if mesh.data is None or self.blocker(mesh):
                 continue
-            looks = self.materials.looks_of(mesh, rep, item) if self.materials else []
-            if looks is None:
+            paints = self.materials.paints_of(mesh, rep, item) if self.materials else []
+            if paints is None:
                 continue
             instance = self.blender.new_object(str(rep["name"]), mesh.data)  # the mesh is shared: one copy a model in the file
             instance.location = self.blender.moved(item.position, mesh.location, item.scale, quat)
             instance.rotation_mode = "QUATERNION"
             instance.rotation_quaternion = quat
             instance.scale = item.scale
-            if looks:
-                self.materials.dress(instance, looks)
+            if paints:
+                self.materials.dress(instance, mesh, paints, item.scale)
             self.blender.court.objects.link(instance)
             count += 1
         return count

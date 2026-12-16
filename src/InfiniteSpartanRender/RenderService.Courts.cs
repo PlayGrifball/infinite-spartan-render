@@ -14,12 +14,12 @@ public sealed partial class RenderService
 
     private readonly ConcurrentDictionary<string, JobStatus> _courts = new();
 
-    // The court script, forge.py beside it, the Ekur commit and the game data: a change to any changes every court id.
+    // The court script, forge.py and rig.py (the bake helpers) beside it, the Ekur commit and the game data: a change to any changes every court id.
     private readonly Lazy<string> _courtRenderer = new(() =>
     {
         var script = options.Value.CourtScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "ekur.version")), data.Version);
+        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "ekur.version")), data.Version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
     // Courts have a folder of their own in the cache, so a court's id never answers for a Spartan's file.

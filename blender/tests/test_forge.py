@@ -243,16 +243,6 @@ def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unsee
     return forge.Court(tmp_path, definitions, blender, materials, unseen), imports, scene
 
 
-def test_the_exporter_writes_one_glb_of_the_selected_objects_with_their_materials_and_compresses_only_when_asked():
-    options = forge.export_options("out.glb", False)
-
-    assert (options["filepath"], options["export_format"], options["use_selection"]) == ("out.glb", "GLB", True)
-    assert options["export_materials"] == "EXPORT"
-    assert (options["export_image_format"], options["export_texcoords"], options["export_vertex_color"]) == ("NONE", False, "NONE"), "flat colours: no pictures"
-    assert options["export_draco_mesh_compression_enable"] is False
-    assert forge.export_options("out.glb", True)["export_draco_mesh_compression_enable"] is True
-
-
 def test_a_model_is_imported_once_and_its_meshes_are_shared_by_every_object_that_shows_it(tmp_path):
     wall = Thing("wall", data="wall mesh")
     court, imports, scene = court_for(tmp_path, {"fo_wall": [wall]}, {"1": {"representations": [rep("fo_wall")]}})
@@ -352,7 +342,7 @@ def test_a_variant_that_names_runtime_geometry_shows_the_model_of_its_size(tmp_p
 
     assert tally.models == {"small"}, "not Ekur's second model, nor its first for the ids it lists: the one that was measured"
     assert [p.name for p in court.blender.court.objects.items] == ["small", "small"]
-    assert len(imports) == 4, "measured once, however many objects show it"
+    assert [Path(path).stem for path in imports] == ["geometry", "small"], "measured once, and no further than the model that fits"
 
 
 def test_a_model_is_measured_by_the_meshes_the_variant_shows(tmp_path):
@@ -604,24 +594,33 @@ def test_layers_that_look_the_same_count_together():
 
 
 class Paints:
-    """What court.py gives Materials of Blender, with the mean of each picture by its bitmap."""
+    """What court.py gives Materials of Blender, with the mean of each picture by its bitmap and the surface of each
+    slot of a mesh (1 m2 a slot unless told)."""
 
     any_region = "any"
 
-    def __init__(self, means=None):
+    def __init__(self, means=None, surface=None):
         self.means = means or {}
-        self.read, self.made, self.painted = [], [], []
+        self.surface = surface or {}
+        self.read, self.made, self.painted, self.baked = [], [], [], []
 
     def image_mean(self, path):
         self.read.append(Path(path).name)
         return self.means.get(Path(path).name)
 
-    def new_material(self, name, look):
+    def new_material(self, name, look, pictures=None):
         self.made.append(name)
-        return SimpleNamespace(name=name, look=look)
+        return SimpleNamespace(name=name, look=look, pictures=pictures)
 
     def paint(self, instance, slot, material):
         self.painted.append((instance, slot, material))
+
+    def areas(self, mesh, scale):
+        return [area * scale[0] for area in self.surface.get(mesh.name, [1.0] * max(len(mesh.material_slots), 1))]
+
+    def bake(self, mesh, graphs, size, glow):
+        self.baked.append((mesh.name, graphs, size, glow))
+        return f"pictures {len(self.baked)}"
 
 
 def data_with(tmp_path, materials=None, bitmaps=(), forge_materials=None, stylelists=None, styles=None, entries=None):
@@ -644,136 +643,225 @@ def layered(textures=None, layers=4):
     return {"shader_type": "Layered", "alpha_blend_mode": "Opaque", "textures": textures or {}, "style_info": info(layers)}
 
 
-STYLES = {"plain": {"regions": {"10": {"layers": {"100": layer((0.5, 0.5, 0.5)), "101": layer((0.0, 1.0, 1.0)), "102": layer((1.0, 0.0, 0.0))}}}},
-          "seven": {"regions": {"10": {"layers": {"100": layer((0.1, 0.1, 0.1))}}}}}
+STYLES = {"plain": {"regions": {"10": {"layers": {"100": layer((0.5, 0.5, 0.5)), "101": layer((0.0, 1.0, 1.0), metallic=1.0), "102": layer((1.0, 0.0, 0.0))}}}},
+          "seven": {"regions": {"10": {"layers": {"100": layer((0.1, 0.1, 0.1), roughness_white=1.0, roughness_black=1.0)}}}}}
 STYLELISTS = {"1": {"default_style": {"reference": "plain"}, "styles": {"7": {"reference": "seven"}}}}
 
 
-def test_a_layered_material_takes_its_objects_style_and_the_layer_its_mask_shows_most(tmp_path):
+def test_a_layered_material_is_baked_from_its_graph_with_the_roughness_and_metal_of_the_layer_that_shows_most(tmp_path):
     data = data_with(tmp_path, {"5": layered({"Mask0": 20})}, ["20_0.png"], stylelists=STYLELISTS, styles=STYLES)
-    paints = Paints({"20_0.png": (0.9, 0.1, 1.0, 1.0)})
-    materials = forge.Materials(data, None, None, paints)
+    materials = forge.Materials(data, None, None, Paints({"20_0.png": (0.9, 0.1, 1.0, 1.0)}))
 
-    assert materials.look("5", 0, 0) == forge.layer_look(layer((0.0, 1.0, 1.0))), "mask 0's red covers most"
-    assert materials.look("5", 7, 0) == forge.layer_look(layer((0.1, 0.1, 0.1))), "the style the object names has only a base"
+    paint = materials.paint_of("5", 0, 0)
 
-
-def test_a_layered_material_without_a_mask_or_a_style_is_its_base_or_neutral(tmp_path):
-    data = data_with(tmp_path, {"5": layered(), "6": layered()}, stylelists={"1": {}}, styles=STYLES)
-
-    assert forge.Materials(data, None, None, Paints()).look("6", 0, 0) == forge.NEUTRAL
-    (tmp_path / "stylelists" / "1.json").write_text(json.dumps(STYLELISTS["1"]))
-    assert forge.Materials(data, None, None, Paints()).look("5", 0, 0) == forge.layer_look(layer((0.5, 0.5, 0.5)))
+    assert paint.graph == forge.Graph("5", 0, 0, False) and paint.real
+    assert paint.look == forge.Look((1.0, 1.0, 1.0), roughness=0.4, metallic=1.0), "white under the picture; mask 0's red covers most"
+    assert materials.paint_of("5", 7, 0).graph == forge.Graph("5", 7, 0, False), "in the style the object names"
+    assert materials.paint_of("5", 7, 0).look.roughness == 1.0
 
 
-def test_a_maps_own_material_repaints_the_layers_of_the_objects_that_name_it(tmp_path):
-    swatches = {"Glow": {"name": 56, "layer": layer((0.0, 1.0, 0.0), emissive_amount=30.0)}}
+def test_a_layered_material_whose_style_the_data_lacks_is_neutral_and_not_real(tmp_path):
+    data = data_with(tmp_path, {"5": layered()}, stylelists={"1": {}}, styles=STYLES)
+
+    paint = forge.Materials(data, None, None, Paints()).paint_of("5", 0, 0)
+
+    assert (paint.look, paint.real, paint.graph) == (forge.NEUTRAL, False, None)
+    assert "style" in paint.why
+
+
+def test_a_maps_own_material_repaints_the_layers_blender_puts_in_the_graph(tmp_path):
+    swatches = {"Glow": {"name": 56, "layer": layer((0.0, 1.0, 0.0), emissive_amount=30.0)}, "Grime": {"name": 77, "layer": layer((0.1, 0.1, 0.1))}}
     data = data_with(tmp_path, {"5": layered()}, forge_materials={"layers": swatches, "colors": [[1, 1, 1], [0, 0, 1]]},
                      stylelists=STYLELISTS, styles=STYLES)
-    custom = [SimpleNamespace(name=900, layers=[choice(56, color=1), choice(0), choice(0), choice(0)]),
-              SimpleNamespace(name=0, layers=[choice(56)])]
+    custom = [SimpleNamespace(name=900, layers=[choice(56, color=1), choice(0)], grime=77, grime_amount=0.5, scratch_amount=0.25)]
     materials = forge.Materials(data, None, custom, Paints())
 
-    assert materials.look("5", 0, 900) == forge.Look((0.0, 0.0, 1.0), roughness=0.4, emissive=(0.0, 0.0, 1.0))
-    assert materials.look("5", 0, 0) == forge.layer_look(layer((0.5, 0.5, 0.5))), "an object with no material of the map's"
-    assert materials.look("5", 0, 12345) == materials.look("5", 0, 0), "nor one the map does not hold"
+    assert materials.paint_of("5", 0, 900).graph == forge.Graph("5", 0, 900, True), "the swatch glows"
+    assert materials.paint_of("5", 0, 0).graph == forge.Graph("5", 0, 0, False), "an object with no material of the map's"
+    assert materials.paint_of("5", 0, 12345) is materials.paint_of("5", 0, 0), "nor one the map does not hold"
+    repainted = materials.repaint(900, 0, layer((0.5, 0.5, 0.5)))
+    assert repainted["mid_color"] == (0.0, 0.0, 1.0) and repainted["emissive_amount"] == 1.0, "glows with its colour at most"
+    assert materials.repaint(900, 1, layer((0.5, 0.5, 0.5)))["mid_color"] == [0.5, 0.5, 0.5], "no swatch chosen"
+    assert materials.repaint(900, 5, None) is None and materials.repaint(0, 0, None) is None
+    assert materials.repaint(0, 0, layer((0.5, 0.5, 0.5), emissive_amount=13.0))["emissive_amount"] == 1.0
+    style = {"grime_swatch": layer((0.9, 0.9, 0.9)), "grime_amount": 1.0, "scratch_amount": 1.0, "regions": {}}
+    assert materials.restyle(0, style) is style
+    assert materials.restyle(900, style) == {"grime_swatch": layer((0.1, 0.1, 0.1)), "grime_amount": 0.5, "scratch_amount": 0.25, "regions": {}}
 
 
-def test_a_diffuse_material_is_the_mean_of_its_colour_picture_made_linear(tmp_path):
-    diffuse = {"shader_type": "Diffuse", "alpha_blend_mode": "Opaque", "textures": {"Color": 30}}
-    data = data_with(tmp_path, {"5": diffuse, "6": {**diffuse, "textures": {"Color": 31}}, "7": {**diffuse, "textures": {}}}, ["30_0_t.png"])
-    materials = forge.Materials(data, None, None, Paints({"30_0_t.png": (0.5, 1.0, 0.0, 1.0)}))
+def test_a_map_material_without_a_grime_swatch_keeps_the_styles():
+    style = {"grime_swatch": layer((0.9, 0.9, 0.9)), "grime_amount": 1.0, "scratch_amount": 1.0}
+    custom = SimpleNamespace(grime=0, grime_amount=0.0, scratch_amount=0.5)
 
-    assert materials.look("5", 0, 0) == forge.Look((0.214, 1.0, 0.0))
-    assert materials.look("6", 0, 0) == forge.NEUTRAL, "the data lacks the picture"
-    assert materials.look("7", 0, 0) == forge.NEUTRAL
+    assert forge.restyle(style, custom, {}) == {"grime_swatch": layer((0.9, 0.9, 0.9)), "grime_amount": 0.0, "scratch_amount": 0.5}
+
+
+def test_a_maps_colour_replaces_all_three_colours_of_the_swatchs_gradient():
+    swatch = layer((0.2, 0.2, 0.2), top_color=(1.0, 1.0, 1.0), bot_color=(0.0, 0.0, 0.0))
+
+    repainted = forge.forge_layer(None, choice(5, color=0, intensity=0.5), {5: swatch}, [(0.0, 0.0, 1.0)])
+
+    assert repainted["top_color"] == (0.5, 0.5, 1.0) and repainted["bot_color"] == (0.0, 0.0, 0.5)
+    assert repainted["mid_color"] == pytest.approx((0.1, 0.1, 0.6))
+
+
+def test_a_material_of_one_colour_picture_is_baked_and_may_glow(tmp_path):
+    diffuse = {"shader_type": "Diffuse", "alpha_blend_mode": "Opaque", "textures": {"Color": 30, "Emissive": 32},
+               "diffuse_info": {"roughness_white": 0.2, "roughness_black": 0.6, "metallic_white": 1.0, "metallic_black": 0.0}}
+    data = data_with(tmp_path, {"5": diffuse, "6": {**diffuse, "textures": {"Color": 31}}, "7": {**diffuse, "textures": {}},
+                                "8": {**diffuse, "textures": {"Color": 30}, "diffuse_info": None}}, ["30_0_t.png"])
+    materials = forge.Materials(data, None, None, Paints())
+
+    assert materials.paint_of("5", 9, 0) == forge.Paint(forge.Look((1.0, 1.0, 1.0), roughness=0.4, metallic=0.5), "baked from its colour picture", True,
+                                                        forge.Graph("5", 0, 0, True))
+    assert materials.paint_of("8", 0, 0).graph == forge.Graph("8", 0, 0, False)
+    for lacking in ("6", "7"):
+        assert (materials.paint_of(lacking, 0, 0).look, materials.paint_of(lacking, 0, 0).real) == (forge.NEUTRAL, False)
+
+
+def test_a_layered_level_material_is_baked(tmp_path):
+    data = data_with(tmp_path, {"5": {"shader_type": "LayeredLevel", "alpha_blend_mode": "Opaque", "textures": {}}})
+
+    assert forge.Materials(data, None, None, Paints()).paint_of("5", 3, 0).graph == forge.Graph("5", 3, 0, False)
 
 
 def test_a_self_illuminated_material_glows_with_its_colour(tmp_path):
     glow = {"shader_type": "SelfIllum", "alpha_blend_mode": "Additive", "textures": {}, "illum_info": {"color": [0.0, 0.5, 1.0], "intensity": 0.5, "opacity": 1.0}}
     data = data_with(tmp_path, {"5": glow})
 
-    assert forge.Materials(data, None, None, Paints()).look("5", 0, 0) == forge.Look((0.0, 0.5, 1.0), emissive=(0.0, 0.25, 0.5))
+    paint = forge.Materials(data, None, None, Paints()).paint_of("5", 0, 0)
+
+    assert paint.look == forge.Look((0.0, 0.5, 1.0), emissive=(0.0, 0.25, 0.5)) and paint.real and paint.graph is None
 
 
 @pytest.mark.parametrize("kind", ["Decal", "ColorDecal", "ColorTintDecal"])
 def test_a_decal_is_not_shown(tmp_path, kind):
     data = data_with(tmp_path, {"5": {"shader_type": kind, "alpha_blend_mode": "DecalAlphaBlend", "textures": {}}})
 
-    assert forge.Materials(data, None, None, Paints()).look("5", 0, 0) is None
+    assert forge.Materials(data, None, None, Paints()).paint_of("5", 0, 0) is None
 
 
-def test_a_material_ekur_cannot_read_is_neutral_or_see_through_when_it_blends(tmp_path):
+def test_a_material_the_data_does_not_describe_is_a_neutral_grey_and_never_real(tmp_path):
     data = data_with(tmp_path, {"5": {"shader_type": "Unknown", "alpha_blend_mode": "Opaque", "textures": {}},
                                 "6": {"shader_type": "Unknown", "alpha_blend_mode": "AlphaBlend", "textures": {}},
-                                "8": {"shader_type": "Layered", "alpha_blend_mode": "Opaque", "textures": {}, "style_info": None}})
+                                "8": {"shader_type": "Layered", "alpha_blend_mode": "Opaque", "textures": {}, "style_info": None},
+                                forge.STAND_INS[0]: {"shader_type": "Diffuse", "alpha_blend_mode": "Opaque", "textures": {"Color": 30}}}, ["30_0.png"])
     materials = forge.Materials(data, None, None, Paints())
 
-    assert materials.look("5", 0, 0) == forge.NEUTRAL
-    assert materials.look("6", 0, 0) == forge.GLASS and forge.GLASS.alpha < 1
-    assert materials.look("7", 0, 0) == forge.NEUTRAL, "no file in the data"
-    assert materials.look("8", 0, 0) == forge.NEUTRAL
+    assert materials.paint_of("5", 0, 0) == forge.Paint(forge.NEUTRAL, "its shader is not in the data (Unknown, Opaque)", False)
+    assert materials.paint_of("6", 0, 0).look == forge.SEE_THROUGH and not materials.paint_of("6", 0, 0).real
+    assert forge.SEE_THROUGH.color == forge.NEUTRAL.color and forge.SEE_THROUGH.alpha < 1, "see-through, and no colour of its own"
+    assert materials.paint_of("7", 0, 0) == forge.Paint(forge.NEUTRAL, "not in the data", False)
+    assert (materials.paint_of("8", 0, 0).look, materials.paint_of("8", 0, 0).real) == (forge.NEUTRAL, False)
+    stand_in = materials.paint_of(forge.STAND_INS[0], 0, 0)
+    assert (stand_in.look, stand_in.real, stand_in.graph) == (forge.NEUTRAL, False, None), "the game's missing-material picture is not a look"
+    assert "stand-in" in stand_in.why
 
 
-def test_a_look_is_decided_once_for_a_material_whatever_number_blender_gave_its_copy(tmp_path):
+def test_a_paint_is_decided_once_for_a_material_whatever_number_blender_gave_its_copy(tmp_path):
     data = data_with(tmp_path, {"5": layered({"Mask0": 20})}, ["20_0.png"], stylelists=STYLELISTS, styles=STYLES)
     paints = Paints({"20_0.png": (0.9, 0.1, 1.0, 1.0)})
     materials = forge.Materials(data, None, None, paints)
 
-    assert materials.look("5", 0, 0) == materials.look("5.001", 0, 0) == materials.look("5", 0, 0)
+    assert materials.paint_of("5", 0, 0) is materials.paint_of("5.001", 0, 0)
     assert paints.read == ["20_0.png"], "the mask is read once"
-    assert len(materials.looks) == 1
+    assert len(materials.paints) == 1
 
 
-def test_everything_that_looks_the_same_shares_one_material():
+def test_everything_that_looks_the_same_shares_one_material_and_a_baked_one_is_its_skins():
     materials = forge.Materials("nowhere", None, None, Paints())
 
     first = materials.material(forge.Look((0.2, 0.2, 0.2)))
     again = materials.material(forge.Look((0.2, 0.2, 0.2)))
     other = materials.material(forge.Look((0.2, 0.2, 0.2), metallic=1.0))
+    baked = materials.material(forge.Look((1.0, 1.0, 1.0)), "pictures", 3)
 
     assert first is again and other is not first
-    assert materials.blender.made == ["court-333333-r80-m00", "court-333333-r80-m100"]
-    assert first.look == forge.Look((0.2, 0.2, 0.2))
+    assert materials.blender.made == ["court-333333-r80-m00", "court-333333-r80-m100", "court-ffffff-r80-m00-t3"]
+    assert first.look == forge.Look((0.2, 0.2, 0.2)) and first.pictures is None and baked.pictures == "pictures"
+    assert materials.material(forge.Look((1.0, 1.0, 1.0)), "pictures", 3) is baked
 
 
 WATER = [{"name": "Biomes", "sub_categories": [{"name": "Water", "objects": [{"id": 1, "representations": [{"model": "sea"}]}]}]}]
 
 
-def test_a_water_object_is_water_all_over_and_a_mesh_without_a_material_is_neutral(tmp_path):
+def test_a_water_object_and_a_mesh_without_a_material_are_neutral_and_not_real(tmp_path):
     materials = forge.Materials(data_with(tmp_path), WATER, None, Paints())
 
-    assert materials.looks_of(Thing("plane"), {"model": "sea"}, item(1)) == [forge.WATER]
-    assert materials.looks_of(Thing("plane", materials=["a", "b"]), {"model": "sea"}, item(1)) == [forge.WATER, forge.WATER]
-    assert materials.looks_of(Thing("crate"), {"model": "crate"}, item(1)) == [forge.NEUTRAL]
-    assert materials.looks_of(Thing("crate", materials=[None, "gone"]), {"model": "crate"}, item(1)) == [forge.NEUTRAL, forge.NEUTRAL]
+    assert materials.paints_of(Thing("plane"), {"model": "sea"}, item(1)) == [forge.WATER]
+    assert materials.paints_of(Thing("plane", materials=["a", "b"]), {"model": "sea"}, item(1)) == [forge.WATER, forge.WATER]
+    assert materials.paints_of(Thing("crate"), {"model": "crate"}, item(1)) == [forge.NO_MATERIAL]
+    assert [paint.why for paint in materials.paints_of(Thing("crate", materials=[None, "gone"]), {"model": "crate"}, item(1))] == ["the mesh has no material", "not in the data"]
+    assert forge.WATER.look == forge.NO_MATERIAL.look == forge.NEUTRAL and not forge.WATER.real and not forge.NO_MATERIAL.real
+
+
+@pytest.mark.parametrize("area, size", [(0.0, 64), (-1.0, 64), (4.0, 64), (4.1, 128), (100.0, 512), (1024.0, 1024), (1e9, 1024)])
+def test_a_picture_is_as_large_as_its_surface_needs_within_limits(area, size):
+    assert forge.picture_size(area) == size
+
+
+def test_the_exporter_writes_one_glb_of_the_selected_objects_with_jpeg_pictures_and_compresses_only_when_asked():
+    options = forge.export_options("out.glb", False)
+
+    assert (options["filepath"], options["export_format"], options["use_selection"]) == ("out.glb", "GLB", True)
+    assert options["export_materials"] == "EXPORT"
+    assert (options["export_image_format"], options["export_texcoords"], options["export_vertex_color"]) == ("JPEG", True, "NONE")
+    assert 0 < options["export_jpeg_quality"] <= 100
+    assert options["export_draco_mesh_compression_enable"] is False
+    assert forge.export_options("out.glb", True)["export_draco_mesh_compression_enable"] is True
 
 
 DECAL = {"shader_type": "Decal", "alpha_blend_mode": "DecalAlphaBlend", "textures": {}}
+UNKNOWN = {"shader_type": "Unknown", "alpha_blend_mode": "Opaque", "textures": {}}
 
 
-def test_each_instance_is_painted_on_its_own_object_with_the_material_of_the_maps_object(tmp_path):
-    swatches = {"Red": {"name": 55, "layer": layer((1.0, 0.0, 0.0))}, "Green": {"name": 56, "layer": layer((0.0, 1.0, 0.0))}}
-    data = data_with(tmp_path, {"5": layered(), "9": DECAL}, forge_materials={"layers": swatches, "colors": []}, stylelists=STYLELISTS, styles=STYLES)
-    custom = [SimpleNamespace(name=900, layers=[choice(55)]), SimpleNamespace(name=901, layers=[choice(56)])]
-    paints = Paints()
-    wall = Thing("wall", materials=["5", "9"])
-    court, _, _ = court_for(tmp_path, {"m": [wall]}, {"1": {"representations": [rep("m")]}}, materials=forge.Materials(data, None, custom, paints))
-    red, green, plain = item(1), item(1), item(1)
-    red.material_id, green.material_id, plain.material_id = 900, 901, 0
+def dressed(tmp_path, paints, meshes, objects):
+    """A court of object 1 (model m, the meshes) placed as the items say, with two map materials: what was placed."""
+    swatches = {"Red": {"name": 55, "layer": layer((1.0, 0.0, 0.0))}, "Green": {"name": 56, "layer": layer((0.0, 1.0, 0.0), emissive_amount=2.0)}}
+    data = data_with(tmp_path, {"5": layered(), "6": UNKNOWN, "9": DECAL}, forge_materials={"layers": swatches, "colors": []}, stylelists=STYLELISTS, styles=STYLES)
+    custom = [SimpleNamespace(name=900, layers=[choice(55)], grime=0, grime_amount=0.0, scratch_amount=0.0),
+              SimpleNamespace(name=901, layers=[choice(56)], grime=0, grime_amount=0.0, scratch_amount=0.0)]
+    materials = forge.Materials(data, None, custom, paints)
+    court, _, _ = court_for(tmp_path, {"m": meshes}, {"1": {"representations": [rep("m")]}}, materials=materials)
+    items = []
+    for material_id, scale in objects:
+        items.append(item(1, scale=(scale, scale, scale)))
+        items[-1].material_id = material_id
+    tally = court.add(items, 30)
+    return court.blender.court.objects.items, materials, tally
 
-    tally = court.add([red, green, plain, red], 30)
 
-    placed = court.blender.court.objects.items
+def test_each_instance_is_painted_on_its_own_object_and_a_skin_is_baked_once_for_the_objects_that_wear_it(tmp_path):
+    paints = Paints(surface={"wall": [10.0, 1.0, 5.0]})
+    wall = Thing("wall", materials=["5", "9", "6"])
+
+    placed, materials, tally = dressed(tmp_path, paints, [wall], [(900, 1.0), (901, 1.0), (0, 1.0), (900, 3.0)])
+
     assert [p.data for p in placed] == ["mesh"] * 4, "the mesh stays shared"
-    assert [(placed.index(instance), slot, material.name) for instance, slot, material in paints.painted] == [
-        (0, 0, "court-ff0000-r40-m00"), (0, 1, "court-000000-r80-m00-a00"),
-        (1, 0, "court-00ff00-r40-m00"), (1, 1, "court-000000-r80-m00-a00"),
-        (2, 0, "court-808080-r40-m00"), (2, 1, "court-000000-r80-m00-a00"),
-        (3, 0, "court-ff0000-r40-m00"), (3, 1, "court-000000-r80-m00-a00")]
-    assert len(paints.made) == 4, "one material a look: the decal beside the paint is there, and not seen"
+    flat = [(placed.index(instance), slot, material.name) for instance, slot, material in paints.painted]
+    assert flat == [(i, slot, name) for i in range(4) for slot, name in ((1, "court-000000-r80-m00-a00"), (2, "court-808080-r80-m00"))], \
+        "the decal beside the paint is there, and not seen; the unknown one is grey; the baked slot waits for its picture"
+    assert paints.baked == []
+
+    assert materials.bake() == 3
+    assert paints.baked == [("wall", {0: forge.Graph("5", 0, 900, False)}, 256, False), ("wall", {0: forge.Graph("5", 0, 901, True)}, 128, True),
+                            ("wall", {0: forge.Graph("5", 0, 0, False)}, 128, False)], "as large as the largest object that wears it needs"
+    baked = [(placed.index(instance), slot, material.name, material.pictures) for instance, slot, material in paints.painted[8:]]
+    assert baked == [(0, 0, "court-ffffff-r40-m00-t0", "pictures 1"), (3, 0, "court-ffffff-r40-m00-t0", "pictures 1"),
+                     (1, 0, "court-ffffff-r40-m00-t1", "pictures 2"), (2, 0, "court-ffffff-r40-m00-t2", "pictures 3")]
     assert wall.material_slots[0].material.name == "5", "the model's own materials are left as imported"
     assert tally.instances == 4
+
+
+def test_the_report_says_how_much_of_the_surface_is_the_games_own_look_material_by_material(tmp_path):
+    paints = Paints(surface={"wall": [10.0, 1.0, 5.0], "post": [2.0]})
+
+    _, materials, _ = dressed(tmp_path, paints, [Thing("wall", materials=["5", "9", "6"]), Thing("post")], [(900, 1.0), (0, 2.0)])
+
+    assert materials.report() == ["ISR_COURT_MATERIAL real 30 5 baked from its layers",
+                                  "ISR_COURT_MATERIAL fallback 15 6 its shader is not in the data (Unknown, Opaque)",
+                                  "ISR_COURT_MATERIAL fallback 6 - the mesh has no material",
+                                  "ISR_COURT_SURFACE real 30 fallback 21"]
 
 
 def test_a_mesh_of_decals_only_is_not_placed(tmp_path):
