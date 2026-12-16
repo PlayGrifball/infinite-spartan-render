@@ -167,7 +167,7 @@ public sealed partial class RenderService
         }
         var o = options.Value;
         var map = CourtMapPath(id);
-        var job = new CourtJob(map, request.WholeRadius, request.Draco, o.CourtMaxObjects, o.CourtMaxPictures, o.CourtMaxMegapixels * 1_000_000L);
+        var job = new CourtJob(map, request.WholeRadius(), request.Draco, o.CourtMaxObjects, o.CourtMaxPictures, o.CourtMaxMegapixels * 1_000_000L);
         if (WriteCourtMap(id, map, request.Map ?? []) && _queue.Writer.TryWrite(new QueuedCourt(id, job, Activity.Current?.Context ?? default, caller)))
             return new CourtStatus(id, JobState.Queued, null, null);
         Interlocked.Decrement(ref _courtsWaiting);

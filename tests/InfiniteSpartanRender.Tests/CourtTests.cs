@@ -254,6 +254,8 @@ public class CourtTests
     [Test]
     public async Task AnotherMapRadiusOrCompression_IsAnotherCourt()
     {
+        _settings["Render:CourtMaxQueued"] = "4";
+        Start();
         var ids = new[]
         {
             await Post(),
@@ -1009,7 +1011,7 @@ public class CourtRequestTests
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Court(radius: radius).WholeRadius, Is.EqualTo(whole));
+            Assert.That(Court(radius: radius).WholeRadius(), Is.EqualTo(whole));
             Assert.That(Court(radius: radius).Id("r"), Is.EqualTo(Court(radius: whole).Id("r")));
         }
     }

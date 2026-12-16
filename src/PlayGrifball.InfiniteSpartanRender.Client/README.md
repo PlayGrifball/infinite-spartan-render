@@ -45,6 +45,9 @@ if (court.IsDone) File.WriteAllBytes("court.glb", await client.GetCourtFileAsync
 ```
 
 `SpartanRenderException` carries the status code: 400 (invalid loadout or court request, with the API's message), 413 (a map
-over 32 MB), 429 (rate limit) or 503 (queue full, or no Forge data for a court), with `RetryAfter` when the API gave one. Jobs,
+over 32 MB), 429 (rate limit) or 503 (queue full, too many courts waiting or maps being sent, or no Forge data for a court), with
+`RetryAfter` when the API gave one. Jobs,
 sets and courts are held in the API's memory, so after an API restart `GetJobAsync`, `GetSetAsync` and `GetCourtAsync` return null
-and `WaitAsync` throws: submit again. A failed court's `Error` says why when the map can never give one.
+and `WaitAsync` throws: submit again. A failed court's `Error` says why when the map or the radius can never give one (the map
+cannot be read, nothing within the radius, more objects or pictures than a court may have, or too long an export): the API
+remembers that, and the same request again comes back failed at once. A court's radius is 1 to 100 and exported in whole units.

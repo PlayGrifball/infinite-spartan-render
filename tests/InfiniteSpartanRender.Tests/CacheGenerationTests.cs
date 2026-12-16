@@ -270,9 +270,9 @@ public class CacheGenerationTests
     [Test]
     public void ANewSpartanRenderer_OrAFirstStart_LeavesTheCourtsAlone()
     {
+        CacheGeneration.ApplyCourts(_cache, Courts);
         var court = Put(Path.Combine("courts", new string('c', 32) + ".glb"));
         var counts = Put(Path.Combine("courts", new string('c', 32) + ".json"));
-        CacheGeneration.ApplyCourts(_cache, Courts);
 
         var first = CacheGeneration.Apply(_cache, Current);
         var render = Put(new string('0', 32) + ".png");

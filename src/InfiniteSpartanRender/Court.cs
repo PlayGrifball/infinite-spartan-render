@@ -23,8 +23,8 @@ public sealed record CourtRequest
     public bool Draco { get; init; }
 
     // The radius a court is exported at and named by: whole engine units, so 30, 30.001 and 30.002 are one court and
-    // one export, not three.
-    public double WholeRadius => Math.Round(Radius, MidpointRounding.AwayFromZero);
+    // one export, not three. (A method: a property would be part of the request's schema.)
+    public double WholeRadius() => Math.Round(Radius, MidpointRounding.AwayFromZero);
 
     public string? Validate(double maxRadius = DefaultMaxRadius)
     {
@@ -37,7 +37,7 @@ public sealed record CourtRequest
     public string Id(string renderer = "")
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(Encoding.UTF8.GetBytes($"court\n{renderer}\n{WholeRadius.ToString("R", CultureInfo.InvariantCulture)}\n{Draco}\n"));
+        hash.AppendData(Encoding.UTF8.GetBytes($"court\n{renderer}\n{WholeRadius().ToString("R", CultureInfo.InvariantCulture)}\n{Draco}\n"));
         hash.AppendData(Map ?? []);
         return Convert.ToHexString(hash.GetHashAndReset())[..32].ToLowerInvariant();
     }

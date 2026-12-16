@@ -234,6 +234,22 @@ public class ClientTests
     }
 
     [Test]
+    public async Task ACourtTheApiRefusedBefore_ComesBackFailedFromTheSubmit_AndIsNotPolled()
+    {
+        var reason = "The map has 4000 objects within the radius, more than the 3000 a court may have: ask for a smaller radius.";
+        var stub = new Stub((_, _) => Reply(HttpStatusCode.Accepted, $$"""{"id":"c1","state":"failed","error":"{{reason}}"}"""));
+        var client = ClientFor(stub);
+
+        var court = await client.WaitAsync(await client.SubmitCourtAsync(new ForgeCourtRequest { Map = [1], Radius = 100 }), TimeSpan.FromMilliseconds(1));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((court.IsFailed, court.Error), Is.EqualTo((true, reason)));
+            Assert.That(stub.Requests, Has.Count.EqualTo(1), "the answer is already final");
+        }
+    }
+
+    [Test]
     public async Task AFailedCourt_CarriesTheApisReason()
     {
         var stub = new Stub((_, _) => Reply(HttpStatusCode.OK, """{"id":"c1","state":"failed","error":"The map file could not be read as a Forge map."}"""));

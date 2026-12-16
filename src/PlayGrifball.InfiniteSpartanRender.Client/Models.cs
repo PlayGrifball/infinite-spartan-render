@@ -163,7 +163,10 @@ public sealed record ForgeCourtRequest
     /// <summary>The map file (<c>map.mvar</c>), at most 32 MB; sent as base64.</summary>
     public required byte[] Map { get; init; }
 
-    /// <summary>Engine units (10 ft each) around the map's origin, measured on the ground; 1 to 1000.</summary>
+    /// <summary>
+    /// Engine units (10 ft each) around the map's origin, measured on the ground; 1 to 100 unless the API is set otherwise.
+    /// The API exports in whole units: 30 and 30.2 are the same court.
+    /// </summary>
     public double Radius { get; init; } = 30;
 
     /// <summary>Draco-compressed meshes: a file several times smaller, which a three.js <c>GLTFLoader</c> reads only with a <c>DRACOLoader</c> set.</summary>
@@ -171,7 +174,8 @@ public sealed record ForgeCourtRequest
 }
 
 /// <summary>
-/// A court export: <see cref="State"/> is queued, running, done or failed. Once done, of the map's <see cref="Objects"/> within the radius
+/// A court export: <see cref="State"/> is queued, running, done or failed. A court the API refused before (the map or the radius can never
+/// give one: <see cref="Error"/> says why) is failed in the answer to the submit itself. Once done, of the map's <see cref="Objects"/> within the radius
 /// <see cref="Placed"/> are in the GLB and <see cref="Skipped"/> are not because the API's game data lacks their model (the rest have nothing
 /// to show); <see cref="Models"/> is how many different models were read for them.
 /// </summary>
