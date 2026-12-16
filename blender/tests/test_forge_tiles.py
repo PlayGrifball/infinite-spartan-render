@@ -55,12 +55,12 @@ def skin(name, area, tiles=forge.Tiles(), slots=1, distance=0.0):
 
 
 def test_a_surface_too_large_for_a_picture_repeats_its_material_and_every_other_is_baked():
-    ring, hill, far = skin("ring", 7.0e8), skin("hill", 250000.0), skin("far", 250000.0, distance=5000.0)
+    ring, hill, far = skin("ring", 7.0e8), skin("hill", 2600000.0), skin("far", 250000.0, distance=5000.0)
     bare, mixed = skin("bare", 7.0e8, None), skin("mixed", 7.0e8, slots=2)
     mixed.paints[1] = mixed.paints[1]._replace(tiles=forge.Tiles(scale=(2.0, 2.0)))
     skins = [ring, hill, far, bare, mixed]
 
-    assert forge.thin(ring) and not forge.thin(hill), "under two texels a meter at 1024 px: more than 512 m a side"
+    assert forge.thin(ring) and not forge.thin(hill), "under half a texel a meter at 1024 px: more than 2 km a side; a mountain is baked"
     assert not forge.thin(far), "a picture made smaller because it is far away is no reason"
     assert forge.tiled_skins(skins) == [ring], "not one without pictures to repeat, nor one whose slots repeat them differently"
     assert forge.baked_skins(skins) == [hill, far, bare, mixed]
@@ -153,3 +153,35 @@ def test_the_log_lists_the_objects_whose_mesh_has_no_material_and_that_name_none
 
     assert materials.notes() == ["No material of its own: object 1 variant 0 model m, 2 placed", "No material of its own: object 3 variant 7 model n, 1 placed"], \
         "not the object that names a material of its own"
+
+
+def test_a_terrain_piece_repeats_the_top_layer_of_its_shader_like_a_rock_and_names_its_material_itself(tmp_path):
+    at = forge.TERRAIN_AT
+    fields = {at.bottom: [0.0, 0.0, 0.0], at.mid: [0.2, 0.2, 0.2, 0.0], at.top: [0.4, 0.4, 0.4, 0.0], at.black: [0.0], at.white: [1.0],
+              at.strength: [1.0], at.scale: [3.0, 3.0], at.offset: [0.0, 0.0]}
+    data = probe(data_with(tmp_path), "81", forge.TERRAIN_SHADER, fields, {at.control: 50, at.normal: 51}, rows=170)
+    materials = forge.Materials(data, None, None, Paints({"50_0.png": (0.5, 1.0, 0.3, 0.5)}))
+
+    paint = materials.paint_of("81", 0, 0)
+
+    control = str(data / "probe" / "bitmaps" / "50_0.png")
+    assert paint.real and paint.why == "its terrain shader's top layer: colours, roughness and bumps"
+    assert paint.tiles.colour == (control, (0.0, 0.0, 0.0), (0.2, 0.2, 0.2), (0.4, 0.4, 0.4)) and paint.tiles.scale == (3.0, 3.0)
+    assert paint.look.color == pytest.approx((0.2, 0.2, 0.2))
+    assert forge.OWN[(-32087135, forge.DEFAULT_VARIANT)] == "-1414631166"
+
+
+def test_an_icicle_repeats_the_third_layer_of_its_shader(tmp_path):
+    at = forge.ICICLE_AT
+    fields = {at.bottom: [0.0, 0.05, 0.1], at.mid: [0.7, 0.8, 1.0, 0.0], at.top: [0.8, 0.9, 0.9, 0.0], at.black: [0.85], at.white: [-0.62],
+              at.strength: [0.15], at.scale: [30.0, 30.0]}
+    data = probe(data_with(tmp_path), "82", forge.ICICLE_SHADER, fields, {at.control: 50, at.normal: 51}, rows=212)
+    materials = forge.Materials(data, None, None, Paints({"50_0.png": (0.4, 1.0, 0.3, 0.5)}))
+
+    paint = materials.paint_of("82", 0, 0)
+
+    assert paint.real and paint.why == "its icicle shader's third layer: colours, roughness and bumps"
+    assert paint.tiles.scale == (30.0, 30.0) and paint.tiles.normal[1] == pytest.approx(0.15)
+    assert paint.tiles.rough[1:] == pytest.approx((0.85, -0.62))
+    assert paint.look.color == pytest.approx((0.7, 0.8, 1.0))
+    assert paint.look.roughness == pytest.approx(0.26), "between its black and its white"

@@ -276,15 +276,26 @@ material has no texture coordinates. A material that gives off light also has it
 could only show as white. Roughness and metal are one factor each for a material, those of the layer that shows on
 most of it; a baked material has no normal, roughness or metal pictures, and there are no vertex colours. A
 self-illuminated material is a
-flat colour that glows with it. Decals are left out (one that shares a mesh with other materials is a material of
+flat colour that glows with it.
+
+**A surface too large for a picture repeats its material instead.** A mesh whose baked picture would have fewer than
+half a texel along a meter at 1024 px (a surface of more than 2 km a side: a backdrop ring kilometres across came to a
+texel every 80 m, which smeared into streaks) is not baked. A mountain a kilometre or two across still is: a texel
+every meter or two with all its layers shows more of it than one layer repeated. It shows the swatch of the layer that shows on most of it,
+as the game repeats it: the swatch's gradient picture run through the layer's bottom, middle and top colours
+(`baseColorTexture`), its roughness channel (`metallicRoughnessTexture`) and, when it repeats as often as the
+gradient does, its normal picture (`normalTexture`), each at most 512 px and read through the mesh's own texture
+coordinates times the material's texel density and the swatch's transform. The material's other layers (what its
+mask pictures spread over it: trims, light bands, grime) are not shown on such a surface, and the map's own material
+still picks the swatch and its colours. The export's log names each mesh shown this way. Decals are left out (one that shares a mesh with other materials is a material of
 alpha 0 and `alphaMode: MASK`, which draws nothing). Materials are named `court-<base colour>-r<roughness>-m<metallic>`,
 then `-e<emissive>`, `-a<alpha>` and, for a baked one, `-t<number of its picture set>`. Metals need something to
 reflect, so a viewer should set an environment map as well as lights.
 
-**Water, rocks, snow, ice, glass and hard light** have shaders Ekur's dump does not describe (`shader_type` Unknown, no textures
+**Water, rocks, terrain, icicles, snow, ice, foliage, glass and hard light** have shaders Ekur's dump does not describe (`shader_type` Unknown, no textures
 listed). Their look is read from the dumper's research mode instead, when the data folder has its output
 (`<data>/probe`, see below): for every material of a shader it writes the constant buffer the pixel shader reads and
-its textures by the byte offset of their index in that buffer, and `forge.py` knows, for seven shaders, at which
+its textures by the byte offset of their index in that buffer, and `forge.py` knows, for ten shaders, at which
 offsets the fields it needs are (the fields of the shader's own `$Globals` buffer, named in its bytecode). Nothing of
 these looks is a number of ours; where the game's shader does more than a glTF material can, the list says what is
 left out:
@@ -300,15 +311,29 @@ left out:
   (`metallicRoughnessTexture`) and its normal picture (`normalTexture`), repeated over the mesh's own texture
   coordinates as often as the layer's `uv_scale` says. The other two layers, the rock's own large normal picture and
   the blend with the terrain under it are left out.
+- **Terrain** (a Forge terrain piece): its shader has the same three layers; the third lies over the others at
+  full opacity and is made the same way as a rock's. The blend with what it stands on is left out.
+- **Icicles** (a glacier's hanging rocks): a rock's shader with a fourth layer. Its mask picture shows the third all
+  over (its green and blue are 1 everywhere), which is made the same way as a rock's; the fourth (snow, only on faces
+  that look up) and the icicle's own large normal picture are left out.
 - **Snow and ice** (snow clumps, ice sheets): the first of their shader's layers, the one under the others, made
   the same way as a rock's; the layers over it (much the same colours), the snow the shader lays on faces that look
   up, and the tint of the object's own colour picture are left out.
+- **Foliage** (a bush's boughs: leaves on cards): the gradient channel (red) of the leaves' picture run through the
+  shader's `bottom_color`, `mid_color` and `top_color`, each times its `surface_color_tint` (`baseColorTexture`, a PNG
+  whose alpha is the picture's transparency channel, blue, with `alphaMode: MASK` and the shader's `ac_threshold` as
+  `alphaCutoff`); roughness (blue) between `roughness_remap_black` and `_white` and the normal from the shader's
+  second picture. Read through the mesh's own texture coordinates. The shader's translucency (light through the
+  leaves), its `metallic` and its time-of-day fade are left out.
 - **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal. How
   see-through it is is **not settled**: its alpha picture holds the number in the object's name (0.83 for Glass
   Transparent 80%, 0.13 for 10%), the shader writes that picture to alpha as it is and the material's blend mode is
   `AlphaBlend`, which read as an ordinary blend makes the 80% pane 83% solid and near black. The pane is shown as
   its name has it instead, as transparent as the picture says (17% solid), and the log says so, until the game's
-  blend is known.
+  blend is known. What the shader's code settles: its lit pass reads only the pane's own normal, control and alpha
+  pictures and a reflection cube map (nothing of the scene behind it: no refraction pass), its colour is not
+  multiplied by the alpha (not premultiplied), and the alpha picture's red goes to the alpha of both of its targets
+  unchanged. What it does not hold is how the targets are blended: that is the engine's, by the blend mode's name.
 - **Light bridges**: the game adds a bridge's light to what is behind it and hides nothing (its shaders write no
   alpha), which glTF cannot do, so both of its meshes are a see-through glow. The panel is its `Color_Emissive`, as
   its colour and its glow, as solid as the least density its shader gives the light (`Density_Add`); the patterns
@@ -361,8 +386,8 @@ The data folder needs, for courts: `forge_objects.json` (which model each Forge 
 none of these. For the materials it also needs `forge_materials.json` (Forge's swatches and palette), `globals.json`,
 and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/`; and for water, rocks, glass and
 light bridges the output of the dumper's research mode in `probe/` (`materials/` and `bitmaps/`), which a run of the
-dumper with `--probe-shader` for each of -1926097993, -1266602220, 2066876511, 2123813020, 1266253794, 1814234000 and
-1924643363, `--probe-depth 0` and the data folder as its `--save-path` writes.
+dumper with `--probe-shader` for each of -1926097993, -1266602220, 2066876511, 2123813020, 1266253794, 1814234000,
+1924643363, -584670765 (foliage), -1575736814 (terrain) and -1837796922 (icicles), `--probe-depth 0` and the data folder as its `--save-path` writes.
 What is missing of these makes a material neutral grey, not the export fail.
 
 CI has no Forge data, so there the script runs in real Blender only as far as Ekur's map reader (a data folder without
@@ -388,8 +413,9 @@ results are still in the cache). A render that cannot load all its materials fai
   materials may need baking first.
 - No listing of the pieces and coatings a core has, and no gamertag input.
 - Only the default pose and camera.
-- Courts: materials the data does not describe (rocks, glass, light bridges, water) are neutral grey; no decals, normal
-  maps or cut-outs. No sky or lighting, and a backdrop kilometres across is one coarse picture.
+- Courts: a material of a shader that is not read here is neutral grey; no decals, and a baked material has no normal
+  map. No sky, fog or lighting: the level's fog and lighting are in tags whose fields the data does not name. A
+  surface too large to bake shows one layer of its material.
 
 Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 

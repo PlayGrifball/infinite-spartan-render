@@ -222,8 +222,9 @@ def bake_plan(skins):
 
 # A picture with fewer texels than this along a meter of its surface, at the largest a picture may be, is no picture
 # of that surface (a backdrop kilometres across comes to a texel every 80 m): such a surface repeats its material's
-# own pictures instead, where the material has them to repeat.
-TILED_BELOW = 2.0
+# own pictures instead, where the material has them to repeat. A mountain a kilometre or two across is still better
+# baked (a texel every meter or two, with all its layers) than repeated (one layer).
+TILED_BELOW = 0.5
 
 
 def thin(skin):
@@ -738,7 +739,7 @@ def restyle(style, custom, swatches):
 PROBE = "probe"
 WATER_SHADER, ROCK_SHADER, GLASS_SHADER, BRIDGE_SHADER, BEAM_SHADER = -1926097993, -1266602220, 1266253794, 1814234000, 1924643363
 SNOW_SHADER, ICE_SHADER = 2066876511, 2123813020
-FOLIAGE_SHADER = -584670765
+FOLIAGE_SHADER, TERRAIN_SHADER, ICICLE_SHADER = -584670765, -1575736814, -1837796922
 # nnrt_map_texture and grayscale_map_texture (their indices), top_color, mid_color, bottom_color,
 # roughness_remap_white and _black, ac_threshold, surface_color_tint
 FOLIAGE_AT = SimpleNamespace(normal=8, control=36, top=64, mid=80, bottom=96, white=108, black=112, cut=156, tint=196)
@@ -755,6 +756,14 @@ SNOW_AT = SimpleNamespace(bottom=128, mid=112, top=100, control=64, normal=32, t
                           black=148, white=144, strength=140, what="its snow shader's first layer")
 ICE_AT = SimpleNamespace(bottom=96, mid=80, top=64, control=32, normal=0, transform=48, scale=None, offset=None, second=None,
                          black=116, white=112, strength=108, what="its ice shader's first layer")
+# A Forge terrain piece: the third of its three layers, the one over the others at full opacity (the same fields as a
+# rock's third layer)
+TERRAIN_AT = SimpleNamespace(bottom=320, mid=304, top=288, control=332, normal=24, transform=352, scale=152, offset=144, second=172,
+                             black=272, white=268, strength=160, what="its terrain shader's top layer")
+# An icicle (a glacier's hanging rock): a rock's shader with a fourth layer; its mask shows the third all over, and the
+# fourth (snow) only on faces that look up
+ICICLE_AT = SimpleNamespace(bottom=576, mid=560, top=544, control=588, normal=256, transform=608, scale=392, offset=384, second=412,
+                            black=528, white=524, strength=400, what="its icicle shader's third layer")
 # layer1_bottom_color, _mid_color, _top_color, _control_map, _roughness_black, _roughness_white, _metallic; alpha_map
 GLASS_AT = SimpleNamespace(bottom=112, mid=96, top=80, control=160, black=64, white=60, metallic=76, alpha=192)
 # Color_Emissive, Emissive_Mult, Density_Add, Global_Opacity
@@ -763,7 +772,8 @@ BRIDGE_AT = SimpleNamespace(glow=48, strength=60, least=112, opacity=456)
 BEAM_AT = SimpleNamespace(tint=48, alpha=148, strength=188, mask=116, bias=144)
 SHADERS = {WATER_SHADER: ("water_look", WATER_AT), ROCK_SHADER: ("layer_look", ROCK_AT), SNOW_SHADER: ("layer_look", SNOW_AT),
            ICE_SHADER: ("layer_look", ICE_AT), GLASS_SHADER: ("glass_look", GLASS_AT), BRIDGE_SHADER: ("bridge_look", BRIDGE_AT),
-           BEAM_SHADER: ("beam_look", BEAM_AT), FOLIAGE_SHADER: ("foliage_look", FOLIAGE_AT)}
+           BEAM_SHADER: ("beam_look", BEAM_AT), FOLIAGE_SHADER: ("foliage_look", FOLIAGE_AT), TERRAIN_SHADER: ("layer_look", TERRAIN_AT),
+           ICICLE_SHADER: ("layer_look", ICICLE_AT)}
 # The channels of a control picture ("rohg"): roughness, occlusion, height and where along its gradient the colour is.
 ROUGH_CHANNEL, GRADIENT_CHANNEL = 0, 3
 RED, GREEN, BLUE = 0, 1, 2
@@ -1460,11 +1470,12 @@ class Court:
 
 # An object's own material, where its model has none or the game's stand-in for one: {(object, variant): material}.
 # The game takes it from the material palette the object's variant names, which the dump does not carry; these are
-# the palettes that name a material of a shader read here (the two water planes, and each rock in the variant a map
-# stores by default), read from the game's tags with the dumper's research mode.
+# the palettes that name a material of a shader read here (the two water planes, a terrain piece, and each rock in the
+# variant a map stores by default), read from the game's tags with the dumper's research mode.
 DEFAULT_VARIANT = 1120495519
 OWN = {(thing, DEFAULT_VARIANT): material for material, things in {
     "-77141691": (-1990751545, -414884733),
+    "-1414631166": (-32087135,),
     "-2067344824": (-2038184581, -1418584172, -52133979, -26569928, 587667485, 1020008154, 1237302024),
     "-2013216621": (-2066994573, -370548665, -263669555, 696150591, 1708640340, 1956545209, 2047488532),
     "-1990361653": (-1600190957, -623124596, -608923979, -237488185, 836453594, 906312408, 2068056861),
