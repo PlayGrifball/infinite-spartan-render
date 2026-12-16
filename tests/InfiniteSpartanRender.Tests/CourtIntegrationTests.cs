@@ -90,6 +90,8 @@ public class CourtIntegrationTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(System.Text.Encoding.ASCII.GetString(bytes, 0, 4), Is.EqualTo("glTF"));
+            // The JSON chunk comes first: 12 bytes of header, then the chunk's length and type
+            Assert.That(System.Text.Encoding.UTF8.GetString(bytes, 20, BitConverter.ToInt32(bytes, 12)), Does.Contain("\"materials\"").And.Contain("baseColorFactor").And.Not.Contain("\"images\""));
             Assert.That(counts.Placed, Is.GreaterThan(0));
             Assert.That(counts.Placed + counts.Skipped, Is.LessThanOrEqualTo(counts.Objects));
             Assert.That(counts.Models, Is.GreaterThan(0));

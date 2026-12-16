@@ -147,14 +147,33 @@ So an engine point (x, y, z) is at (−3.048 y, 3.048 z, −3.048 x) in the file
 `court`, a quarter turn about z and a scale of 3.048 (`forge.ROOT`), above the glTF exporter's own z-up to y-up turn;
 every placed object is a child of it, with the map's own position, rotation and scale.
 
-The GLB is geometry only: positions, normals and indices, no materials, texture coordinates or vertex colours. With
+**The GLB's materials** are flat colours: every mesh primitive has a glTF PBR material with a base colour factor, a
+roughness and a metallic factor, some an emissive factor (lights and glowing lines) and a few `alphaMode: BLEND` with
+an alpha below 1 (glass, light bridges). There are no textures, texture coordinates or vertex colours, so the file is
+the size of its geometry. A material is named after its look (`court-<base colour>-r<roughness>-m<metallic>`, then
+`-e<emissive>` and `-a<alpha>` when it has them, the colours as linear hex) and shared by everything that looks so: a
+court has a few dozen. Metals need something to reflect, so a viewer should set an environment map as well as lights.
+
+How a colour is picked (`forge.Materials`): a layered material (most Forge objects) has up to seven layers that its
+mask pictures spread over the surface; the layers come from the style the object names, and a map's own material for
+an object (its swatches, palette colours, roughness and forced metal) replaces them one by one. The GLB takes the look
+that shows on most of the surface, measured by the mean of each mask channel, and for a layer its middle colour. A
+diffuse material is the mean of its colour picture, a self-illuminated one glows with its colour, and decals are left
+out (as flat colours they would hide what is under them; one that shares a mesh with other materials is a material of
+alpha 0 and `alphaMode: MASK`, which draws nothing). Materials whose shader Ekur's dump does not describe (ice,
+snow, banners, some props) are a neutral grey, or a pale see-through when they blend; Forge's water objects are a pale
+blue. So lines, floors, walls and lights have the map's colours, and nothing has its pattern or picture.
+
+With
 `"draco": true` the meshes are Draco-compressed (`KHR_draco_mesh_compression`), about a quarter of the size (4.4 MB
 to 1.0 MB for the court above); a three.js `GLTFLoader` reads such a file only after `setDRACOLoader(new DRACOLoader())`
 with the decoder's path set, so it is off unless asked for.
 
-The data folder needs, for courts: `forge_objects.json` (which model each Forge object shows), `forge_materials.json`
-(for the materials step to come; Ekur's import reads it) and, in `models/` and `runtime_geo/`, the `.ekur` model files
-of the objects of the maps to export. A folder trimmed to the Spartans has none of these.
+The data folder needs, for courts: `forge_objects.json` (which model each Forge object shows) and, in `models/` and
+`runtime_geo/`, the `.ekur` model files of the objects of the maps to export. A folder trimmed to the Spartans has
+none of these. For the colours it also needs `forge_materials.json` (Forge's swatches and palette), `globals.json`,
+and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/` (the masks and colour pictures);
+what is missing of these makes a material neutral grey, not the export fail.
 
 CI has no Forge data, so there the script runs in real Blender only as far as Ekur's map reader (a data folder without
 Forge data and a file that is no map are both refused); `forge.py`, which holds every decision that needs no Blender,
@@ -177,8 +196,8 @@ results are still in the cache). A render that cannot load all its materials fai
   materials may need baking first.
 - No listing of the pieces and coatings a core has, and no gamertag input.
 - Only the default pose and camera.
-- Courts have no materials or textures yet (`court.py` marks where the materials step goes), and nothing of the map
-  beyond the radius: no scenery, sky or lighting.
+- Courts have flat colours only: no textures, so no panel patterns, decals, banners' pictures or foliage cut-outs, and
+  materials the dump does not describe are grey. Nothing of the map beyond the radius: no scenery, sky or lighting.
 
 Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
