@@ -12,7 +12,8 @@ public sealed record JobStatus(string Id, JobState State, string? Error, DateTim
 // A job waiting for a slot, with the request that asked for it: its span is the render span's parent, and Caller is the
 // name of the API key the request carried (null: none), so the render shows in the caller's trace and metrics.
 // What waits in the queue for a slot: a render (QueuedJob), a court export (QueuedCourt) or an animation export
-// (QueuedAnimations). One queue for all three, so no two of them ever run at once.
+// (QueuedAnimations). One set of slots for all three, so no two of them ever run at once; the courts wait in a queue
+// of their own, behind the renders and the animations.
 public abstract record QueuedWork(string Id, ActivityContext Parent, string? Caller);
 
 public sealed record QueuedJob(string Id, Loadout Loadout, ActivityContext Parent, string? Caller) : QueuedWork(Id, Parent, Caller);
@@ -26,7 +27,15 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         new BoundedChannelOptions(Math.Max(1, options.Value.MaxQueued)) { FullMode = BoundedChannelFullMode.Wait });
     private readonly ConcurrentDictionary<string, JobStatus> _jobs = new();
 
-    public int QueueDepth => _queue.Reader.Count;
+    public int QueueDepth => _queue.Reader.Count + _courtQueue.Reader.Count;
+
+    // What a freed slot takes: a waiting render (or animation) before a waiting court, however long the court has
+    // waited. A court takes minutes, and a render that a page is waiting for takes seconds.
+    private QueuedWork? TakeWork()
+    {
+        if (_queue.Reader.TryRead(out var work)) return work;
+        return _courtQueue.Reader.TryRead(out var court) ? court : null;
+    }
 
     private string PathFor(string id, string output) => Path.Combine(options.Value.CacheDirectory, $"{id}.{output}");
 
@@ -171,12 +180,19 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
 
         try
         {
+            Task<bool>? renders = null, courts = null;
             while (true)
             {
-                // Wait for a job, then take a slot before taking it, so waiting jobs stay in the bounded queue and an idle service holds no slot (the warm-up needs one).
-                if (!await _queue.Reader.WaitToReadAsync(stoppingToken)) break;
+                // Wait for a job, then take a slot before taking it, so waiting jobs stay in their queues and an idle service holds no slot (the warm-up needs one).
+                // Which job is decided once the slot is free (TakeWork), not when one arrived.
+                renders ??= _queue.Reader.WaitToReadAsync(stoppingToken).AsTask();
+                courts ??= _courtQueue.Reader.WaitToReadAsync(stoppingToken).AsTask();
+                var waited = await Task.WhenAny(renders, courts);
+                if (!await waited) break;
+                if (waited == renders) renders = null;
+                else courts = null;
                 await slots.WaitAsync(stoppingToken);
-                if (!_queue.Reader.TryRead(out var item)) { slots.Release(); continue; }
+                if (TakeWork() is not { } item) { slots.Release(); continue; }
                 running.RemoveAll(t => t.IsCompleted);
                 running.Add(Task.Run(async () =>
                 {

@@ -20,6 +20,8 @@ public class CourtTests
         public int Cancelled;
         public bool Fail;
         public string? Refuse;
+        public string? FailWith;
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Order = new();
         public Task? Gate;
         public string? LastPath;
         public CourtCounts Counts = new(215, 111, 17, 35);
@@ -52,6 +54,7 @@ public class CourtTests
         public async Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken)
         {
             await Work(cancellationToken);
+            Order.Enqueue("spartan");
             await File.WriteAllTextAsync(outputPath, "spartan", cancellationToken);
         }
 
@@ -60,7 +63,9 @@ public class CourtTests
             Courts.Add((court, await File.ReadAllBytesAsync(court.Map, cancellationToken)));
             LastPath = outputPath;
             await Work(cancellationToken);
+            Order.Enqueue($"court {court.Radius}");
             if (Refuse is not null) throw new CourtRefusedException(Refuse);
+            if (FailWith is not null) throw new CourtFailedException(FailWith);
             if (Fail) throw new InvalidOperationException("blender broke");
             await File.WriteAllTextAsync(outputPath, $"court {court.Radius} {court.Draco}", cancellationToken);
             return Counts;
@@ -96,7 +101,12 @@ public class CourtTests
     {
         _client?.Dispose();
         _factory?.Dispose();
-        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        _factory = Factory();
+        _client = _factory.CreateClient();
+    }
+
+    private WebApplicationFactory<Program> Factory() =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Render:CacheDirectory", _cache);
             b.UseSetting("Render:WorkDirectory", _work);
@@ -107,8 +117,6 @@ public class CourtTests
             foreach (var (k, v) in _settings) b.UseSetting(k, v);
             b.ConfigureServices(s => s.Replace(ServiceDescriptor.Singleton<IBlenderRunner>(_runner)));
         });
-        _client = _factory.CreateClient();
-    }
 
     [TearDown]
     public void TearDown()
@@ -117,6 +125,8 @@ public class CourtTests
         _factory.Dispose();
         if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
     }
+
+    private static object Whole(byte[]? map = null) => new { map = Convert.ToBase64String(map ?? MapBytes) };
 
     private static object Body(byte[]? map = null, double radius = 30, bool draco = false) =>
         new { map = Convert.ToBase64String(map ?? MapBytes), radius, draco };
@@ -513,8 +523,43 @@ public class CourtTests
             Assert.That(spartanWhileTheCourtRuns, Is.EqualTo("queued"));
             Assert.That(File.Exists(Path.Combine(_cache, spartanId + ".png")), Is.True);
             Assert.That(_runner.Calls, Is.EqualTo(3));
-            Assert.That(_runner.MostAtOnce, Is.EqualTo(1), "one queue and one slot for renders and courts");
+            Assert.That(_runner.MostAtOnce, Is.EqualTo(1), "one slot for renders and courts");
         }
+    }
+
+    [Test]
+    public async Task WhenTheSlotFrees_AWaitingRenderIsTakenBeforeAWaitingCourt_HoweverLongTheCourtWaited()
+    {
+        var gate = new TaskCompletionSource();
+        _runner.Gate = gate.Task;
+        var first = await Post();
+        await WhenIn(first, "running");
+        var waiting = await Post(Body(radius: 20));
+        var spartan = await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", armor = new Dictionary<string, string>(), output = "png", size = "small" });
+        var spartanId = (await spartan.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+
+        gate.SetResult();
+        await WhenIn(waiting, "done");
+        for (var i = 0; i < 200 && !File.Exists(Path.Combine(_cache, spartanId + ".png")); i++) await Task.Delay(20);
+
+        Assert.That(_runner.Order, Is.EqualTo(Court30ThenTheSpartanThenCourt20), "a whole map takes minutes: a profile's render does not wait behind the courts that came before it");
+    }
+
+    private static readonly string[] Court30ThenTheSpartanThenCourt20 = ["court 30", "spartan", "court 20"];
+
+    [Test]
+    public async Task TheQueueDepth_CountsTheWaitingCourtsToo()
+    {
+        var gate = new TaskCompletionSource();
+        _runner.Gate = gate.Task;
+        await WhenIn(await Post(), "running");
+        await Post(Body(radius: 20));
+        await Post(Body(radius: 10));
+
+        var depth = _factory.Services.GetRequiredService<RenderService>().QueueDepth;
+        gate.SetResult();
+
+        Assert.That(depth, Is.EqualTo(2));
     }
 
     [Test]
@@ -564,6 +609,34 @@ public class CourtTests
     }
 
     [Test]
+    public async Task AnExportThatFailedForAReasonThatIsNotTheMaps_IsToldToTheCaller_CountedAsAFailure_AndTriedAgainWhenAskedAgain()
+    {
+        var outcomes = new List<string>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (i, l) => { if (i.Meter.Name == RenderTelemetry.Name && i.Name == "spartan_render.jobs") l.EnableMeasurementEvents(i); };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) => { lock (outcomes) outcomes.Add(tags.ToArray().Single(x => x.Key == "outcome").Value!.ToString()!); });
+        listener.Start();
+        _runner.FailWith = CourtFailedException.TookTooLong(1800, wholeMap: false);
+        var id = await Post();
+        var failed = await WhenIn(id, "failed");
+
+        _runner.FailWith = null;
+        var again = await Post();
+        var done = await WhenIn(id, "done");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(failed.GetProperty("error").GetString(), Is.EqualTo("The court took longer than 1800 seconds to export: ask again, or for a smaller radius."));
+            Assert.That(again, Is.EqualTo(id));
+            Assert.That(CountsOf(done).Item2, Is.EqualTo(111), "a hung Blender on a good map is not held against the map for a day");
+            Assert.That(_runner.Calls, Is.EqualTo(2));
+            lock (outcomes) Assert.That(outcomes, Is.EqualTo(FailedThenDone), "a timeout is a failure the alert counts, not a refusal");
+        }
+    }
+
+    private static readonly string[] FailedThenDone = ["failed", "done"];
+
+    [Test]
     public async Task ARefusal_IsForgottenWithItsJob_ADayLater()
     {
         _runner.Refuse = "The map has no objects within the radius.";
@@ -589,11 +662,11 @@ public class CourtTests
             lock (outcomes) outcomes.Add((t.Single(x => x.Key == "outcome").Value!.ToString()!, t.SingleOrDefault(x => x.Key == "kind").Value?.ToString() ?? ""));
         });
         listener.Start();
-        _runner.Refuse = "None of the models of the map's objects are in the data folder.";
+        _runner.Refuse = "None of the map's objects within the radius has anything to show.";
 
         var failed = await WhenIn(await Post(), "failed");
 
-        Assert.That(failed.GetProperty("error").GetString(), Is.EqualTo("None of the models of the map's objects are in the data folder."));
+        Assert.That(failed.GetProperty("error").GetString(), Is.EqualTo("None of the map's objects within the radius has anything to show."));
         lock (outcomes) Assert.That(outcomes, Is.EqualTo(new[] { ("refused", "court") }));
     }
 
@@ -846,6 +919,162 @@ public class CourtTests
     }
 
     [Test]
+    public async Task ACourtWhoseFileIsFetched_IsInUse_AndKeptByTheSweep()
+    {
+        var id = await Post();
+        await WhenIn(id, "done");
+        Age(id, ".glb");
+        Age(id, ".json");
+
+        var fetched = await _client.GetAsync($"/courts/{id}/file");
+        _factory.Services.GetRequiredService<RenderService>().Sweep(DateTimeOffset.UtcNow);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(fetched.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(CourtFiles(), Is.EquivalentTo(new[] { id + ".glb", id + ".json" }), "a viewer that only ever fetches the file keeps it");
+        }
+    }
+
+    [Test]
+    public async Task FetchingACourtsFile_MarksItAtMostOnceADay()
+    {
+        var id = await Post();
+        await WhenIn(id, "done");
+        var glb = Path.Combine(_cache, "courts", id + ".glb");
+        var hoursAgo = DateTime.UtcNow.AddHours(-5);
+        File.SetLastWriteTimeUtc(glb, hoursAgo);
+
+        await _client.GetAsync($"/courts/{id}/file");
+
+        Assert.That(File.GetLastWriteTimeUtc(glb), Is.EqualTo(hoursAgo).Within(TimeSpan.FromSeconds(1)), "marked within the day: serving it writes nothing");
+    }
+
+    [Test]
+    public async Task ARadiusThatLeavesNoneOfTheMapOut_IsTheWholeMapsCourt_OneIdOneExportAndOneFile()
+    {
+        // What the script says of a radius that took every object: how far out the furthest is placed
+        _runner.Counts = _runner.Counts with { Extent = 310 };
+        var asked = await Post(Body(radius: 1000));
+        var done = await WhenIn(asked, "done");
+        var whole = done.GetProperty("id").GetString()!;
+
+        var withoutARadius = await _client.PostAsJsonAsync("/courts", Whole());
+        var answer = await withoutARadius.Content.ReadFromJsonAsync<JsonElement>();
+        var byTheRadiusAgain = await Post(Body(radius: 1000));
+        var byALargerPart = await Post(Body(radius: 400));
+        await Task.Delay(100);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(whole, Is.Not.EqualTo(asked), "the court is known by the whole map's id once it is done");
+            Assert.That((answer.GetProperty("id").GetString(), answer.GetProperty("state").GetString()), Is.EqualTo((whole, "done")), "the site that leaves the radius out gets the same court");
+            Assert.That(CountsOf(answer).Item2, Is.EqualTo(111));
+            Assert.That(byTheRadiusAgain, Is.EqualTo(whole));
+            Assert.That(byALargerPart, Is.EqualTo(whole), "any radius that reaches as far as the map does");
+            Assert.That(_runner.Calls, Is.EqualTo(1), "one export");
+            Assert.That(CourtFiles().Where(f => f.EndsWith(".glb", StringComparison.Ordinal)), Is.EqualTo(new[] { whole + ".glb" }), "one file");
+            Assert.That(await (await _client.GetAsync($"/courts/{asked}/file")).Content.ReadAsStringAsync(), Is.EqualTo(await (await _client.GetAsync($"/courts/{whole}/file")).Content.ReadAsStringAsync()),
+                "the id the radius was first answered with still serves it");
+            Assert.That(await Post(Body(radius: 300)), Is.Not.EqualTo(whole), "a radius the map reaches beyond is a part of it: another court");
+        }
+    }
+
+    [Test]
+    public async Task TheWholeMapAskedForFirst_AnswersForEveryRadiusThatReachesAsFar_AfterARestartToo()
+    {
+        _runner.Counts = _runner.Counts with { Extent = 310 };
+        var whole = await Post(Whole());
+        await WhenIn(whole, "done");
+        Start();
+
+        var byRadius = await Post(Body(radius: 1000));
+        var asked = await _client.GetFromJsonAsync<JsonElement>($"/courts/{byRadius}");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(byRadius, Is.EqualTo(whole));
+            Assert.That(asked.GetProperty("state").GetString(), Is.EqualTo("done"));
+            Assert.That(_runner.Calls, Is.EqualTo(1));
+            Assert.That(_runner.Courts.Single().Job.Radius, Is.Null);
+            Assert.That(await Post(Body(radius: 1000, draco: true)), Is.Not.EqualTo(whole), "compressed is another file");
+        }
+    }
+
+    [Test]
+    public async Task ARadiusThatLeftSomeOfTheMapOut_IsItsOwnCourt()
+    {
+        var part = await Post(Body(radius: 1000));
+        await WhenIn(part, "done");
+
+        var whole = await Post(Whole());
+        await WhenIn(whole, "done");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(whole, Is.Not.EqualTo(part), "the script did not say the radius took every object");
+            Assert.That(_runner.Calls, Is.EqualTo(2));
+            Assert.That((await _client.GetFromJsonAsync<JsonElement>($"/courts/{part}")).GetProperty("id").GetString(), Is.EqualTo(part));
+        }
+    }
+
+    [Test]
+    public async Task ACourtNamedByARadius_IsKeptByTheSweepWhileItIsFetched_AndForgottenWithItsFile()
+    {
+        _runner.Counts = _runner.Counts with { Extent = 310 };
+        var asked = await Post(Body(radius: 1000));
+        var whole = (await WhenIn(asked, "done")).GetProperty("id").GetString()!;
+        foreach (var file in new[] { whole + ".glb", whole + ".json", asked + ".whole" }) File.SetLastWriteTimeUtc(Path.Combine(_cache, "courts", file), DateTime.UtcNow.AddDays(-40));
+        var service = _factory.Services.GetRequiredService<RenderService>();
+
+        await _client.GetAsync($"/courts/{asked}/file");
+        service.Sweep(DateTimeOffset.UtcNow);
+        var kept = CourtFiles();
+        File.Delete(Path.Combine(_cache, "courts", whole + ".glb"));
+        service.Sweep(DateTimeOffset.UtcNow.AddDays(2));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(kept, Is.EquivalentTo(new[] { whole + ".glb", whole + ".json", asked + ".whole" }));
+            Assert.That((await _client.GetAsync($"/courts/{asked}")).StatusCode, Is.EqualTo(HttpStatusCode.NotFound), "without the whole map's file the name answers for nothing");
+            Assert.That((await _client.GetAsync($"/courts/{asked}/file")).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        }
+    }
+
+    [Test]
+    public async Task ADamagedNameFile_NamesNoCourt()
+    {
+        var id = await Post();
+        await WhenIn(id, "done");
+        var other = new string('a', 32);
+        await File.WriteAllTextAsync(Path.Combine(_cache, "courts", other + ".whole"), "../" + id);
+
+        Assert.That((await _client.GetAsync($"/courts/{other}")).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    [Test]
+    public async Task A503SentBeforeTheMapIsRead_ReachesACallerThatSendsAFullSizeMap_OnARealServer()
+    {
+        // Kestrel itself, not the test server: the answer is written while the request's body is still unread
+        File.Delete(Path.Combine(_data, "forge_objects.json"));
+        using var factory = Factory();
+        factory.UseKestrel(0);
+        factory.StartServer();
+        using var client = factory.CreateClient();
+        var body = Encoding.ASCII.GetBytes($$"""{"map":"{{Convert.ToBase64String(new byte[CourtRequest.MaxMapBytes])}}"}""");
+
+        for (var i = 0; i < 5; i++)
+        {
+            using var content = new ByteArrayContent(body);
+            content.Headers.ContentType = new("application/json");
+            using var response = await client.PostAsync("/courts", content);
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable), $"request {i}");
+            Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("forge_objects.json"));
+        }
+    }
+
+    [Test]
     public async Task ACourtsCounts_AreNeverSweptBeforeItsGlb()
     {
         var id = await Post();
@@ -919,6 +1148,27 @@ public class CourtTests
         for (var i = 0; i < 200 && CourtFiles().Length > 0; i++) await Task.Delay(20);
 
         Assert.That(CourtFiles(), Is.Empty, "no id reaches them any more: they go now, not after CacheDays");
+    }
+
+    [Test]
+    public async Task WhatTheCourtScriptKeepsBetweenExports_GoesWithTheCourts_WhenTheScriptChanges()
+    {
+        var scripts = Scripts();
+        Start();
+        await WhenIn(await Post(), "done");
+        // forge.measures_file: the models' measures, in the courts' own folder
+        var measures = Path.Combine(_cache, "courts", "measures.json");
+        await File.WriteAllTextAsync(measures, "{}");
+
+        await File.WriteAllTextAsync(Path.Combine(scripts, "court.py"), "2");
+        Start();
+        for (var i = 0; i < 200 && File.Exists(measures); i++) await Task.Delay(20);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(measures), Is.False, "measures taken by another script are not read by this one");
+            Assert.That((await _client.GetAsync("/courts/measures")).StatusCode, Is.EqualTo(HttpStatusCode.NotFound), "it is no court");
+        }
     }
 
     [Test]
@@ -1127,7 +1377,7 @@ public class CourtRunnerTests
     {
         var output = Path.Combine(_dir, "out.glb");
         var seen = Path.Combine(_dir, "seen.txt");
-        var runner = RunnerFor($"echo \"$1 $2 $3 $4 $5 $6 $ISR_DATA\" > '{seen}'; cat \"$7\" >> '{seen}'; echo glb > \"$8\"; echo ISR_COURT objects 9 placed 5 skipped 2 models 3 instances 7");
+        var runner = RunnerFor($"echo \"$1 $2 $3 $4 $5 $6 $ISR_DATA\" > '{seen}'; cat \"$7\" >> '{seen}'; echo >> '{seen}'; echo \"$ISR_COURT_CACHE\" >> '{seen}'; echo glb > \"$8\"; echo ISR_COURT objects 9 placed 5 skipped 2 models 3 instances 7");
 
         var counts = await runner.RunCourtAsync(Job, output, CancellationToken.None);
 
@@ -1137,6 +1387,7 @@ public class CourtRunnerTests
         {
             Assert.That(counts, Is.EqualTo(new CourtCounts(9, 5, 2, 3)));
             Assert.That(lines[0], Is.EqualTo($"-b --factory-startup --python-use-system-env --python /scripts/court.py -- {Path.Combine(_dir, "data")}"));
+            Assert.That(lines[2], Is.EqualTo(Path.Combine(_dir, "cache", "courts")), "what the script keeps between exports is in the courts' own folder, which goes when the court scripts change");
             Assert.That(job.GetProperty("Map").GetString(), Is.EqualTo(Path.Combine(_dir, "map.mvar")));
             Assert.That((job.GetProperty("Radius").GetDouble(), job.GetProperty("Draco").GetBoolean()), Is.EqualTo((20.5, true)));
             Assert.That((job.GetProperty("MaxObjects").GetInt32(), job.GetProperty("MaxPictures").GetInt32(), job.GetProperty("MaxPixels").GetInt64()), Is.EqualTo((3000, 300, 128_000_000L)));
@@ -1174,17 +1425,45 @@ public class CourtRunnerTests
     }
 
     [Test]
-    public async Task ACourtThatRunsLongerThanACourtMay_IsKilled_AndRefused_SoItIsNotTriedOnEveryAsk()
+    public async Task AFailureTheScriptGivesAReasonFor_IsThrownWithThatReason_AndIsNoRefusal()
+    {
+        var runner = RunnerFor("echo Traceback and paths; echo ISR_COURT_FAILED None of the models of the map\\'s objects are in the data folder.; exit 1");
+
+        var e = await Assert.ThrowsAsync<CourtFailedException>(() => runner.RunCourtAsync(Job, Path.Combine(_dir, "out.glb"), CancellationToken.None));
+
+        Assert.That(e!.Message, Is.EqualTo("None of the models of the map's objects are in the data folder."));
+    }
+
+    [Test]
+    public async Task ARadiusThatTookEveryObject_IsAnsweredWithHowFarTheMapReaches()
+    {
+        var whole = RunnerFor("echo glb > \"$8\"; echo ISR_COURT_WHOLE 310; echo ISR_COURT objects 9 placed 5 skipped 2 models 3 instances 7");
+        var part = RunnerFor("echo glb > \"$8\"; echo ISR_COURT objects 9 placed 5 skipped 2 models 3 instances 7");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await whole.RunCourtAsync(Job, Path.Combine(_dir, "out.glb"), CancellationToken.None), Is.EqualTo(new CourtCounts(9, 5, 2, 3) { Extent = 310 }));
+            Assert.That((await part.RunCourtAsync(Job, Path.Combine(_dir, "part.glb"), CancellationToken.None)).Extent, Is.Null);
+            Assert.That(CourtCounts.ParseExtent("ISR_COURT_WHOLE"), Is.Null);
+            Assert.That(CourtCounts.ParseExtent("ISR_COURT_WHOLE -3"), Is.Null);
+            Assert.That(CourtCounts.ParseExtent(null), Is.Null);
+        }
+    }
+
+    [Test]
+    public async Task ACourtThatRunsLongerThanACourtMay_IsKilled_AndFails_SoItIsTriedAgainWhenAskedAgain()
     {
         var runner = RunnerFor("exec sleep 30", timeoutSeconds: 1);
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
 
-        var e = await Assert.ThrowsAsync<CourtRefusedException>(() => runner.RunCourtAsync(Job, Path.Combine(_dir, "out.glb"), CancellationToken.None));
+        var e = await Assert.ThrowsAsync<CourtFailedException>(() => runner.RunCourtAsync(Job, Path.Combine(_dir, "out.glb"), CancellationToken.None));
+        var whole = await Assert.ThrowsAsync<CourtFailedException>(() => runner.RunCourtAsync(Job with { Radius = null }, Path.Combine(_dir, "out.glb"), CancellationToken.None));
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(e!.Message, Is.EqualTo("The court took longer than 1 seconds to export: ask for a smaller radius."));
-            Assert.That(System.Diagnostics.Stopwatch.GetElapsedTime(started), Is.LessThan(TimeSpan.FromSeconds(20)), "the court's own time, well under a render's");
+            Assert.That(whole!.Message, Is.EqualTo("The court took longer than 1 seconds to export: ask again, or for a part of the map (a radius)."), "a whole map is not told of a radius it did not send");
+            Assert.That(e!.Message, Is.EqualTo("The court took longer than 1 seconds to export: ask again, or for a smaller radius."));
+            Assert.That(System.Diagnostics.Stopwatch.GetElapsedTime(started), Is.LessThan(TimeSpan.FromSeconds(25)), "the court's own time, well under a render's");
         }
     }
 

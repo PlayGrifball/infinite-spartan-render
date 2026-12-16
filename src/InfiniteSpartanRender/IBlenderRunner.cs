@@ -21,7 +21,8 @@ public interface IBlenderRunner
     Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
         => throw new NotSupportedException("This runner exports no animations.");
     // Writes the court of the job's map file to outputPath (a GLB) and answers what it placed; throws
-    // CourtRefusedException when the map or the data can never give one. A runner that exports no courts throws.
+    // CourtRefusedException when the map can never give one, and CourtFailedException when the export failed for a
+    // reason the caller is told (the data folder, the time it took). A runner that exports no courts throws.
     Task<CourtCounts> RunCourtAsync(CourtJob court, string outputPath, CancellationToken cancellationToken)
         => throw new NotSupportedException("This runner exports no courts.");
 }
@@ -53,8 +54,8 @@ public sealed class RenderOptions
     public int TimeoutSeconds { get; set; } = 1800;
     // Court exports (POST /courts). One export is kept within what a whole Forge map needs: the largest radius asked
     // for by number (engine units), the map's objects to place, the pictures baked for them and those pictures' pixels
-    // together (in millions), and the time one export may take. A court beyond any of them fails with the reason, and
-    // is not exported again when asked again.
+    // together (in millions), and the time one export may take. A court beyond any of them fails with the reason; one
+    // the map itself is too much for is not exported again when asked again, one that ran out of time is.
     public double CourtMaxRadius { get; set; } = CourtRequest.DefaultMaxRadius;
     public int CourtMaxObjects { get; set; } = 10000;
     public int CourtMaxPictures { get; set; } = 1000;
@@ -96,30 +97,44 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         {
             throw new CourtRefusedException(reason);
         }
-        catch (TimeoutException)
+        catch (InvalidOperationException) when (said.Failed is { } reason)
         {
-            // The same map and radius would take as long again: a refusal, so it is not exported on every ask
-            throw new CourtRefusedException(CourtRefusedException.TookTooLong(seconds));
+            throw new CourtFailedException(reason);
         }
-        return said.Counts ?? throw new InvalidOperationException("Blender wrote a court without saying what it placed");
+        catch (TimeoutException e)
+        {
+            // A hung Blender or a loaded machine, as far as anyone knows: a failure, which may be asked again
+            throw new CourtFailedException(CourtFailedException.TookTooLong(seconds, court.Radius is null), e);
+        }
+        var counts = said.Counts ?? throw new InvalidOperationException("Blender wrote a court without saying what it placed");
+        return counts with { Extent = said.Extent };
     }
 
-    // What court.py says besides its phases: why it refused, or what it placed (written by Blender's output threads).
+    // What court.py says besides its phases: why it refused or failed, that it took the whole map, or what it placed
+    // (written by Blender's output threads).
     private sealed class CourtLines
     {
         private readonly Lock _lock = new();
         private CourtCounts? _counts;
         private string? _refused;
+        private string? _failed;
+        private double? _extent;
 
         public CourtCounts? Counts { get { lock (_lock) return _counts; } }
 
         public string? Refused { get { lock (_lock) return _refused; } }
+
+        public string? Failed { get { lock (_lock) return _failed; } }
+
+        public double? Extent { get { lock (_lock) return _extent; } }
 
         public void Read(string line)
         {
             lock (_lock)
             {
                 if (line.StartsWith(CourtRefusedException.Prefix, StringComparison.Ordinal)) _refused = line[CourtRefusedException.Prefix.Length..].Trim();
+                else if (line.StartsWith(CourtFailedException.Prefix, StringComparison.Ordinal)) _failed = line[CourtFailedException.Prefix.Length..].Trim();
+                else if (CourtCounts.ParseExtent(line) is { } extent) _extent = extent;
                 else if (CourtCounts.Parse(line) is { } counts) _counts = counts;
             }
         }
@@ -155,6 +170,8 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             start.Environment["ISR_BODIES"] = o.BodiesPath;
             start.Environment["ISR_IMPORT_CACHE"] = Path.Combine(o.CacheDirectory, "imports");
             start.Environment["ISR_BAKE_CACHE"] = Path.Combine(o.CacheDirectory, "bakes");
+            // The courts' own folder: what court.py keeps between exports goes with the courts when their scripts change
+            start.Environment["ISR_COURT_CACHE"] = Path.Combine(o.CacheDirectory, CacheGeneration.CourtsFolder);
             start.Environment["ISR_DATA_VERSION"] = data.Version;
 
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Blender did not start");

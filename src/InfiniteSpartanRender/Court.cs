@@ -55,6 +55,17 @@ public sealed record CourtJob(string Map, double? Radius, bool Draco, int MaxObj
 // different models were read for them.
 public sealed record CourtCounts(int Objects, int Placed, int Skipped, int Models)
 {
+    // Set when the export left none of the map's objects out: how far from the map's origin (engine units, on the
+    // ground) the furthest of them is placed. Such a court is the whole map's, whatever radius was asked for, and any
+    // radius that reaches as far gives the same file. Kept with the counts; not part of the API's answer.
+    public double? Extent { get; init; }
+
+    // court.py prints "ISR_COURT_WHOLE <extent>" before its summary when a radius took every object of the map.
+    private static readonly Regex WholeLine = new(@"^ISR_COURT_WHOLE (\d{1,9})$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    public static double? ParseExtent(string? line)
+        => line is not null && WholeLine.Match(line) is { Success: true } m ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : null;
+
     // court.py prints "ISR_COURT objects <n> placed <n> skipped <n> models <n> instances <n>" once the GLB is written.
     private static readonly Regex Line = new(@"^ISR_COURT objects (\d{1,9}) placed (\d{1,9}) skipped (\d{1,9}) models (\d{1,9})( instances \d{1,9})?$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
@@ -66,13 +77,23 @@ public sealed record CourtCounts(int Objects, int Placed, int Skipped, int Model
     }
 }
 
-// The map or the data can never give a court (court.py prints "ISR_COURT_REFUSED <reason>"): the reason is ours, a
-// fixed sentence, so unlike Blender's own output it is shown to the caller.
+// The map itself can never give a court (court.py prints "ISR_COURT_REFUSED <reason>": it could not be read, has
+// nothing within the radius, or is more than a court may be): the reason is ours, a fixed sentence, so unlike
+// Blender's own output it is shown to the caller, and the same request is not exported again.
 public sealed class CourtRefusedException(string reason) : Exception(reason)
 {
     public const string Prefix = "ISR_COURT_REFUSED ";
+}
 
-    public static string TookTooLong(int seconds) => $"The court took longer than {seconds.ToString(CultureInfo.InvariantCulture)} seconds to export: ask for a smaller radius.";
+// An export that failed for a reason that is not the map's own (court.py prints "ISR_COURT_FAILED <reason>": the data
+// folder lacks what the map needs, the map's read hung; or the export ran out of time): the reason is ours too and is
+// shown to the caller, but it is a failure of the service, and the same request is tried again when asked again.
+public sealed class CourtFailedException(string reason, Exception? inner = null) : Exception(reason, inner)
+{
+    public const string Prefix = "ISR_COURT_FAILED ";
+
+    public static string TookTooLong(int seconds, bool wholeMap) =>
+        $"The court took longer than {seconds.ToString(CultureInfo.InvariantCulture)} seconds to export: ask again, or for {(wholeMap ? "a part of the map (a radius)" : "a smaller radius")}.";
 }
 
 public sealed record CourtStatus(string Id, JobState State, string? Error, CourtCounts? Counts);
