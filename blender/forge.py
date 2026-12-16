@@ -1181,19 +1181,22 @@ class Materials:
         materials is shown: such a mesh is not worth placing."""
         names = [slot.material.name if slot and slot.material else None for slot in list(mesh.material_slots) or [None]]
         style, material_id = rep.get("style", 0), getattr(item, "material_id", 0)
-        own = OWN.get((getattr(item, "global_id", None), getattr(item, "variant", None)))
+        thing = (getattr(item, "global_id", None), getattr(item, "variant", None))
+        own = OWN.get(thing)
         if own is None and str(rep.get("model")) in self.water:
             return [WATER] * len(names)
-        paints = []
-        for name in names:
-            if own is not None and (name is None or name.split(".")[0] in STAND_INS):
-                paints.append(self.own_paint(own, style, material_id))
-            else:
-                paints.append(NO_MATERIAL if name is None else self.paint_of(name, style, material_id))
-                if name is None or name.split(".")[0] in STAND_INS:
-                    thing = (getattr(item, "global_id", None), getattr(item, "variant", None), str(rep.get("model")))
-                    self.bare[thing] = self.bare.get(thing, 0) + 1
+        paints = [self.slot_paint(name, own, style, material_id, (*thing, str(rep.get("model")))) for name in names]
         return paints if any(paints) else None
+
+    def slot_paint(self, name, own, style, material_id, thing):
+        """The paint of one slot: the object's own material (`own`) where the mesh has none or the game's stand-in,
+        else the mesh's. A slot left without either is counted for the log, by its object, variant and model."""
+        if name is not None and name.split(".")[0] not in STAND_INS:
+            return self.paint_of(name, style, material_id)
+        if own is not None:
+            return self.own_paint(own, style, material_id)
+        self.bare[thing] = self.bare.get(thing, 0) + 1
+        return NO_MATERIAL if name is None else self.paint_of(name, style, material_id)
 
     def unbaked(self, instance, mesh, paint, scale, skinned):
         """The material of a slot that is not baked: its tiled one, with the coordinates that needs, when the mesh

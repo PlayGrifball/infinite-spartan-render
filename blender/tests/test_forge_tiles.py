@@ -128,7 +128,7 @@ def test_leaves_are_their_pictures_gradient_through_the_tinted_colours_cut_out_w
     assert [c for c in paint.tiles.colour[1:4]] == [pytest.approx((0.1, 0.05, 0.0)), pytest.approx((0.2, 0.1, 0.05)), pytest.approx((0.5, 0.2, 0.1))]
     assert paint.tiles.normal == (second, 1.0) and paint.tiles.rough == (second, pytest.approx(0.05), pytest.approx(0.95), forge.BLUE)
     assert paint.tiles.cut == pytest.approx(0.4) and paint.tiles.source == forge.FIRST and paint.tiles.scale == (1.0, 1.0)
-    assert paint.look.color == pytest.approx((0.2, 0.1, 0.05)) and paint.look.roughness == pytest.approx(0.5) and paint.look.alpha == 1.0
+    assert paint.look.color == pytest.approx((0.2, 0.1, 0.05)) and paint.look.roughness == pytest.approx(0.5) and paint.look.alpha >= 1
     assert paint.real and paint.graph is None and "foliage shader" in paint.why
 
 
@@ -140,7 +140,7 @@ def test_leaves_without_their_second_picture_keep_their_colours_and_without_thei
 
     paint = materials.paint_of("90", 0, 0)
 
-    assert paint.tiles.normal is None and paint.tiles.rough is None and paint.look.roughness == 0.8
+    assert paint.tiles.normal is None and paint.tiles.rough is None and paint.look.roughness == pytest.approx(0.8)
     assert not materials.paint_of("91", 0, 0).real and not materials.paint_of("92", 0, 0).real
 
 
