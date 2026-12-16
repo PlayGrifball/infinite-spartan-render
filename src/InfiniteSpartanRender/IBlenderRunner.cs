@@ -11,7 +11,8 @@ public interface IBlenderRunner
 
     // A picture, and more of its set's pictures (name to file: head or body, the same pose's other framing; neutral-body
     // and neutral-head, the unarmed neutral pose's, for an armed picture) as far as they can be drawn: one run spares their
-    // jobs Blender's start, the import and the materials. A runner that cannot draws only the picture asked for.
+    // jobs Blender's start, the import and the materials. A model's more file is lite, its light model. A runner that
+    // cannot draws only the picture asked for.
     Task RunAsync(Loadout loadout, string outputPath, IReadOnlyDictionary<string, string>? morePictures, CancellationToken cancellationToken)
         => RunAsync(loadout, outputPath, cancellationToken);
 
@@ -172,8 +173,8 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
     }
 
     // What a run's output says (written by Blender's output threads, read after it ends): whether the picture asked for
-    // was drawn (its render phase ended; the more pictures' are other_*), which more pictures were (ISR_DRAWN name), and
-    // the last lines, for a failure's message.
+    // was drawn (its render phase ended; the more pictures' are other_*) or the model written (its export phase ended; its
+    // light model's is lite), which more pictures were (ISR_DRAWN name), and the last lines, for a failure's message.
     private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures, string output, Activity? span, Action<string>? said, Action pictureDrawn)
     {
         private readonly Lock _lock = new();
@@ -190,7 +191,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             {
                 RenderTelemetry.PhaseDuration.Record(seconds, new KeyValuePair<string, object?>("phase", phase), new KeyValuePair<string, object?>("output", output));
                 span?.AddEvent(new ActivityEvent($"phase {phase}", tags: new ActivityTagsCollection { ["seconds"] = seconds }));
-                if (phase != "render") return;
+                if (phase is not ("render" or "export")) return;
                 lock (_lock) _drawn = true;
                 pictureDrawn();
                 return;

@@ -30,10 +30,14 @@ var job = await client.SubmitAsync(new SpartanLoadout { Core = "Yoroi", Output =
 job = await client.WaitAsync(job);
 var glb = await client.GetFileAsync(job.Id);
 
-// A whole Spartan in a stance and in the neutral one: five files (body and head in each pose, one rigged GLB)
+// A whole Spartan in a stance and in the neutral one: six files (body and head in each pose, one rigged GLB and
+// its light model, glb-lite)
 var set = await client.SubmitSetAsync(new SpartanSetRequest { Core = "Mark VII", Stance = 39388885 });
 set = await client.WaitAsync(set);
 foreach (var item in set.Items) File.WriteAllBytes($"{item.Name}.{item.Output}", await client.GetFileAsync(item));
+
+// The light model alone, for a viewer that shows several Spartans at once: a few MB, the stance clip only
+var lite = await client.RenderAsync(new SpartanLoadout { Core = "Mark VII", Output = "glb", Size = SpartanLoadout.Lite, Stance = 39388885 });
 
 // The court of a Forge map as a GLB (meters, y up), from the map file's bytes
 var court = await client.WaitAsync(await client.SubmitCourtAsync(new ForgeCourtRequest { Map = mapBytes, Radius = 30 }));

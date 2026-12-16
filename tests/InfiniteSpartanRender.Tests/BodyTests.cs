@@ -107,7 +107,7 @@ public class BodyTests
     }
 
     [Test]
-    public void ASet_GivesItsBodyToAllFiveRenders()
+    public void ASet_GivesItsBodyToAllSixRenders()
     {
         var set = new SpartanSetRequest { Core = "Mark VII", Stance = 1, BodyType = "Large", LeftArm = "Full", RightArm = "Half", LeftLeg = "Full", RightLeg = "Full" };
 

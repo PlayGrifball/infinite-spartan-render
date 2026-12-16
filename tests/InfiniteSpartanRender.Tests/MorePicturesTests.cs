@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace InfiniteSpartanRender.Tests;
 
 // A picture draws the waiting pictures of its set it can in one Blender run: its other framing, and an armed picture the
-// unarmed neutral pose's
+// unarmed neutral pose's. A model's run writes its waiting light model.
 public class MorePicturesTests
 {
     // Draws pictures (catalog builds and other runs just write their file); picture run n waits for Gates[n] when held
@@ -18,6 +18,7 @@ public class MorePicturesTests
         public readonly TaskCompletionSource[] Gates = [.. Enumerable.Range(0, 4).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))];
         public readonly TaskCompletionSource[] Started = [.. Enumerable.Range(0, 4).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))];
         public readonly ConcurrentQueue<(string Core, string Framing, IReadOnlyDictionary<string, string>? More)> Runs = new();
+        public readonly ConcurrentQueue<(string Size, IReadOnlyDictionary<string, string>? More)> Models = new();
         public bool Hold;
         public bool DrawOther = true;
 
@@ -33,13 +34,19 @@ public class MorePicturesTests
                 Started[n].TrySetResult();
                 if (Hold) await Gates[n].Task.WaitAsync(cancellationToken);
             }
-            await File.WriteAllTextAsync(outputPath, loadout.Framing, cancellationToken);
+            if (loadout.Output == "glb") Models.Enqueue((loadout.Size, morePictures));
+            await File.WriteAllTextAsync(outputPath, loadout.Output == "glb" ? $"model {loadout.Size}" : loadout.Framing, cancellationToken);
             if (DrawOther)
                 foreach (var (name, path) in morePictures ?? new Dictionary<string, string>())
                     await File.WriteAllTextAsync(path, $"more {name}", cancellationToken);
         }
     }
 
+    private static readonly string[] SmallOnly = ["small"];
+    private static readonly string[] FullOnly = ["full"];
+    private static readonly string[] LiteOnly = ["lite"];
+    private static readonly string[] SmallThenLite = ["small", "lite"];
+    private static readonly string[] LiteThenSmall = ["lite", "small"];
     private static readonly string[] BodyOnly = ["body"];
     private static readonly string[] HeadOnly = ["head"];
     private static readonly string[] HeadAndNeutral = ["head", "neutral-body", "neutral-head"];
@@ -237,6 +244,82 @@ public class MorePicturesTests
         {
             Assert.That(Drawn(), Is.EqualTo(BlockerBodyThenHead));
             Assert.That(headFile, Is.EqualTo("head"));
+        }
+    }
+
+    private static object Model(string size) =>
+        new { core = "Mark VII", coating = "1", output = "glb", size, stance = 241202609 };
+
+    // Another Spartan's picture holds the slot while the model and its light model are queued behind it, as a set's are
+    private async Task<(string Model, string Lite)> QueueModelsBehindBlocker(object model, object lite)
+    {
+        _runner.Hold = true;
+        var blocker = await Submit(Picture("body", core: "Yoroi"));
+        await _runner.Started[0].Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var ids = (await Submit(model), await Submit(lite));
+        _runner.Gates[0].SetResult();
+        await WaitDone(blocker);
+        await WaitDone(ids.Item1);
+        await WaitDone(ids.Item2);
+        return ids;
+    }
+
+    [Test]
+    public async Task ALightModelWaitingBehindItsModel_IsWrittenInTheModelsRun()
+    {
+        Start();
+        var (model, lite) = await QueueModelsBehindBlocker(Model("small"), Model("lite"));
+        var (modelFile, liteFile) = (await FileOf(model), await FileOf(lite));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_runner.Models.Select(m => m.Size), Is.EqualTo(SmallOnly), "the light model has no run of its own");
+            Assert.That(_runner.Models.Single().More?.Keys, Is.EquivalentTo(LiteOnly));
+            Assert.That(_runner.Models.Single().More!["lite"], Does.EndWith(".partial.glb"), "Blender's exporter needs the real extension");
+            Assert.That(modelFile, Is.EqualTo("model small"));
+            Assert.That(liteFile, Is.EqualTo("more lite"));
+        }
+    }
+
+    [Test]
+    public async Task AFullModel_WritesTheSameLightModel()
+    {
+        Start();
+        var (_, lite) = await QueueModelsBehindBlocker(Model("full"), Model("lite"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_runner.Models.Select(m => m.Size), Is.EqualTo(FullOnly));
+            Assert.That(await FileOf(lite), Is.EqualTo("more lite"));
+        }
+    }
+
+    [Test]
+    public async Task WhenBlenderDoesNotWriteTheLightModel_ItsOwnJobMakesIt()
+    {
+        Start();
+        _runner.DrawOther = false;
+        var (_, lite) = await QueueModelsBehindBlocker(Model("small"), Model("lite"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_runner.Models.Select(m => m.Size), Is.EqualTo(SmallThenLite));
+            Assert.That(_runner.Models.Last().More, Is.Null, "a light model's run writes nothing else");
+            Assert.That(await FileOf(lite), Is.EqualTo("model lite"));
+        }
+    }
+
+    [Test]
+    public async Task ALightModelAskedForAlone_HasItsOwnRun_AndAModelAloneWritesNoLightModel()
+    {
+        Start();
+        await WaitDone(await Submit(Model("lite")));
+        await WaitDone(await Submit(Model("small")));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_runner.Models.Select(m => m.Size), Is.EqualTo(LiteThenSmall));
+            Assert.That(_runner.Models.Select(m => m.More), Is.All.Null);
         }
     }
 

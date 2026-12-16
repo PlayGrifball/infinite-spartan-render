@@ -87,7 +87,7 @@ public class HostingTests
         "get /spartans/{id} GetSpartanJob: The state of a job: queued, running, done or failed",
         "get /spartans/{id}/file GetSpartanFile: The finished PNG or GLB",
         "post /spartan-sets SubmitSpartanSet: Ask for a Spartan in a chosen stance and in the neutral one: a GLB, a body PNG and a headshot PNG of each",
-        "get /spartan-sets/{id} GetSpartanSet: The state of a set and the url of each of its five files",
+        "get /spartan-sets/{id} GetSpartanSet: The state of a set and the url of each of its six files",
         "post /courts SubmitCourt: Ask for the court of a Forge map as a model (glb)",
         "get /courts/{id} GetCourtJob: The state of a court: queued, running, done (with what was placed) or failed",
         "get /courts/{id}/file GetCourtFile: The finished GLB",

@@ -166,6 +166,8 @@ public class ApiTests
     [TestCase("""{"core":"","output":"png","size":"small"}""")]
     [TestCase("""{"core":"Mark VII","output":"obj","size":"small"}""")]
     [TestCase("""{"core":"Mark VII","output":"png","size":"huge"}""")]
+    [TestCase("""{"core":"Mark VII","output":"png","size":"lite"}""", Description = "the light model is a model")]
+    [TestCase("""{"core":"Mark VII","output":"glb","size":"lite","extraPoses":[1]}""", Description = "the light model has the stance clip only")]
     [TestCase("""{"core":"Mark VII","coating":"1; rm -rf /","output":"png","size":"small"}""")]
     [TestCase("""{"core":"Mark VII","coating":"12345678901234","output":"png","size":"small"}""")]
     [TestCase("""{"core":"Mark VII","framing":"legs"}""")]
@@ -192,8 +194,10 @@ public class ApiTests
         throw new TimeoutException("the set never finished");
     }
 
+    private static readonly string[] SetItems = ["glb", "glb-lite", "stance-body", "stance-head", "neutral-body", "neutral-head"];
+
     [Test]
-    public async Task ASet_RendersOneGlbAndFourPngs_InTheStanceAndTheNeutralPose()
+    public async Task ASet_RendersOneGlbItsLightModelAndFourPngs_InTheStanceAndTheNeutralPose()
     {
         var response = await _client.PostAsJsonAsync("/spartan-sets", SetBody());
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
@@ -201,13 +205,24 @@ public class ApiTests
 
         var set = await SetWhenDone(id);
 
-        Assert.That(set.GetProperty("state").GetString(), Is.EqualTo("done"));
         var items = set.GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("name").GetString()!);
-        Assert.That(items.Keys, Is.EquivalentTo(new[] { "glb", "stance-body", "stance-head", "neutral-body", "neutral-head" }));
-        Assert.That(items.Values.Select(i => i.GetProperty("url").GetString()).Distinct().Count(), Is.EqualTo(5));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(set.GetProperty("state").GetString(), Is.EqualTo("done"));
+            Assert.That(items.Keys, Is.EquivalentTo(SetItems));
+            Assert.That(items.Values.Select(i => i.GetProperty("url").GetString()).Distinct().Count(), Is.EqualTo(6));
+        }
         foreach (var item in items.Values)
             Assert.That((await _client.GetAsync(item.GetProperty("url").GetString())).StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(_runner.Calls, Is.EqualTo(5));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(items["glb-lite"].GetProperty("output").GetString(), Is.EqualTo("glb"));
+            var lite = await _client.GetAsync(items["glb-lite"].GetProperty("url").GetString());
+            Assert.That(lite.Content.Headers.ContentType!.MediaType, Is.EqualTo("model/gltf-binary"));
+            Assert.That(await lite.Content.ReadAsStringAsync(), Is.EqualTo("glblite"), "the light model is its own file");
+            Assert.That(await _client.GetStringAsync(items["glb"].GetProperty("url").GetString()), Is.EqualTo("glbsmall"), "the model is as it was");
+        }
+        Assert.That(_runner.Calls, Is.EqualTo(6));
     }
 
     [Test]
@@ -237,8 +252,9 @@ public class ApiTests
         await SetWhenDone(id);
 
         Assert.That(_runner.Loadouts.Count(l => l.Stance is null), Is.EqualTo(2));
-        Assert.That(_runner.Loadouts.Count(l => l.Stance == 5), Is.EqualTo(3));
-        Assert.That(_runner.Loadouts.Count(l => l.Output == "glb"), Is.EqualTo(1));
+        Assert.That(_runner.Loadouts.Count(l => l.Stance == 5), Is.EqualTo(4));
+        Assert.That(_runner.Loadouts.Count(l => l.Output == "glb"), Is.EqualTo(2));
+        Assert.That(_runner.Loadouts.Count(l => l.Size == "lite"), Is.EqualTo(1));
         Assert.That(_runner.Loadouts.Count(l => l.Framing == "head"), Is.EqualTo(2));
     }
 
@@ -252,7 +268,7 @@ public class ApiTests
 
         Assert.That(again.GetProperty("id").GetString(), Is.EqualTo(id));
         Assert.That(again.GetProperty("state").GetString(), Is.EqualTo("done"));
-        Assert.That(_runner.Calls, Is.EqualTo(5));
+        Assert.That(_runner.Calls, Is.EqualTo(6));
     }
 
     [Test]
@@ -268,6 +284,7 @@ public class ApiTests
     [TestCase("""{"core":"Mark VII","stance":"1; rm -rf /"}""")]
     [TestCase("""{"core":"Nope","stance":1}""")]
     [TestCase("""{"core":"Mark VII","stance":1,"size":"huge"}""")]
+    [TestCase("""{"core":"Mark VII","stance":1,"size":"lite"}""", Description = "a set's size is its pictures' and its model's; the light model is always in it")]
     public async Task AnInvalidSet_Gets400_WithoutRendering(string json)
     {
         var response = await _client.PostAsync("/spartan-sets", new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
@@ -616,7 +633,7 @@ public class ApiTests
     }
 
     [Test]
-    public async Task ASetsBody_ReachesAllFiveRenders()
+    public async Task ASetsBody_ReachesAllSixRenders()
     {
         _settings["Render:BodiesPath"] = await BodiesFile();
         Start();
@@ -625,7 +642,7 @@ public class ApiTests
         var id = (await (await _client.PostAsJsonAsync("/spartan-sets", body)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         await SetWhenDone(id);
 
-        Assert.That(_runner.Loadouts.Where(l => l.Output is "png" or "glb").Select(l => (l.BodyType, l.LeftArm)), Has.Exactly(5).EqualTo(("Small", "Full")));
+        Assert.That(_runner.Loadouts.Where(l => l.Output is "png" or "glb").Select(l => (l.BodyType, l.LeftArm)), Has.Exactly(6).EqualTo(("Small", "Full")));
     }
 
     private string Scratch()
@@ -1076,13 +1093,48 @@ public class LoadoutTests
 
         using (Assert.EnterMultipleScope())
         {
-            foreach (var name in new[] { "stance-body", "stance-head", "glb" })
+            foreach (var name in new[] { "stance-body", "stance-head", "glb", "glb-lite" })
                 Assert.That((items[name].Weapon, items[name].WeaponCoating), Is.EqualTo(("VK78 Commando Rifle", "5")), name);
             foreach (var name in new[] { "neutral-body", "neutral-head" })
                 Assert.That((items[name].Weapon, items[name].WeaponCoating), Is.EqualTo(((string?)null, (string?)null)), name);
             Assert.That(set.Validate(OnlyX, null, JustCommando), Is.Null);
             Assert.That((set with { Weapon = "Nope" }).Validate(OnlyX, null, JustCommando), Does.Contain("weapon"));
             Assert.That(set.Id(), Is.Not.EqualTo((set with { WeaponCoating = "6" }).Id()));
+        }
+    }
+
+    [Test]
+    public void ASetsLightModel_IsItsModelInSizeLite_TheSameWhateverTheSetsSizeOrExtraPoses()
+    {
+        var set = new SpartanSetRequest { Core = "x", Stance = 7, Weapon = "VK78 Commando Rifle", Coating = "3", BodyType = "Small", Size = "full" };
+
+        var items = set.Items();
+        var lite = items.Single(i => i.Name == "glb-lite").Loadout;
+        var model = items.Single(i => i.Name == "glb").Loadout;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(items[^1].Name, Is.EqualTo("glb-lite"), "after the model, whose run writes it");
+            Assert.That(lite, Is.EqualTo(model with { Size = "lite" }));
+            Assert.That(lite, Is.EqualTo(model.AsLite()));
+            Assert.That(lite.Id(), Is.Not.EqualTo(model.Id()));
+            Assert.That((set with { Size = "small", ExtraPoses = SwordPose }).Items()[^1].Loadout.Id(), Is.EqualTo(lite.Id()));
+            Assert.That(lite.Validate(OnlyX, null, JustCommando), Is.Null);
+        }
+    }
+
+    [Test]
+    public void SizeLite_IsForAModel_WithoutExtraPoses()
+    {
+        var lite = new Loadout { Core = "x", Output = "glb", Size = "lite" };
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lite.Validate(OnlyX), Is.Null);
+            Assert.That((lite with { Output = "png" }).Validate(OnlyX), Is.EqualTo("size lite needs output glb"));
+            Assert.That((lite with { ExtraPoses = [11] }).Validate(OnlyX), Does.StartWith("extra poses need size small or full"));
+            Assert.That((lite with { Size = "tiny" }).Validate(OnlyX), Is.EqualTo("size must be small, full or lite"));
+            Assert.That((lite with { Size = "full", Framing = "head", ExtraPoses = [11], WeaponCoatings = new() { ["A"] = "1" } }).AsLite(), Is.EqualTo(lite));
         }
     }
 
@@ -1136,7 +1188,7 @@ public class LoadoutTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That((items["glb"].ExtraPoses, items["glb"].WeaponCoatings), Is.EqualTo((set.ExtraPoses, set.WeaponCoatings)));
-            foreach (var name in new[] { "stance-body", "stance-head", "neutral-body", "neutral-head" })
+            foreach (var name in new[] { "stance-body", "stance-head", "neutral-body", "neutral-head", "glb-lite" })
                 Assert.That((items[name].ExtraPoses, items[name].WeaponCoatings), Is.EqualTo(((List<int>?)null, (Dictionary<string, string>?)null)), name);
             Assert.That(set.Validate(OnlyX, null, CommandoAndSword, TwoPoses), Is.Null);
             Assert.That((set with { WeaponCoatings = new() { ["Nope"] = "1" } }).Validate(OnlyX, null, CommandoAndSword, TwoPoses), Does.Contain("weapon coatings"));
@@ -1303,6 +1355,36 @@ public class BlenderRunnerTests
     }
 
     private static Dictionary<string, string> Head(string path) => new() { ["head"] = path };
+
+    [Test]
+    public async Task AModelWrittenBeforeBlenderDiesOnItsLightModel_IsStillDone()
+    {
+        var output = Path.Combine(_dir, "out.glb");
+        var lite = Path.Combine(_dir, "lite.glb");
+        // The model asked for is written (its export phase ends), then Blender dies making the light model
+        var runner = RunnerFor("echo x > \"$8\"; echo \"ISR_PHASE export 1.0\"; echo half > \"${9#lite=}\"; exit 137");
+
+        await runner.RunAsync(Mark7 with { Output = "glb" }, output, new Dictionary<string, string> { ["lite"] = lite }, CancellationToken.None);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(output), Is.True);
+            Assert.That(File.Exists(lite), Is.False, "a half-written light model is dropped: its own job makes it");
+        }
+    }
+
+    [Test]
+    public async Task AModelsLightModel_HasItsOwnTime_AndStaysWhenItIsWritten()
+    {
+        var output = Path.Combine(_dir, "out.glb");
+        var lite = Path.Combine(_dir, "lite.glb");
+        // 1.5 s to the model, 1.5 s more to the light model: past the 2 s limit, within it plus the light model's own 2 s
+        var runner = RunnerFor("sleep 1.5; echo x > \"$8\"; echo \"ISR_PHASE export 1.0\"; sleep 1.5; echo y > \"${9#lite=}\"; echo \"ISR_PHASE lite 1.0\"; echo \"ISR_DRAWN lite\"", timeoutSeconds: 2);
+
+        await runner.RunAsync(Mark7 with { Output = "glb" }, output, new Dictionary<string, string> { ["lite"] = lite }, CancellationToken.None);
+
+        Assert.That(File.Exists(lite), Is.True);
+    }
 
     private BlenderRunner RunnerFor(string script, int timeoutSeconds = 30, string cache = "/cache", string? data = null)
     {
