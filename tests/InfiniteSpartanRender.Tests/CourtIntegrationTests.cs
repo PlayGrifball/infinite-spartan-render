@@ -40,6 +40,7 @@ public class CourtIntegrationTests
             WorkDirectory = Path.Combine(_work, "render"),
             CacheDirectory = Path.Combine(_work, "cache"),
             TimeoutSeconds = 600,
+            CourtTimeoutSeconds = 600,
         });
         return new BlenderRunner(options, new GameData(options));
     }
@@ -91,7 +92,19 @@ public class CourtIntegrationTests
         {
             Assert.That(System.Text.Encoding.ASCII.GetString(bytes, 0, 4), Is.EqualTo("glTF"));
             // The JSON chunk comes first: 12 bytes of header, then the chunk's length and type
-            Assert.That(System.Text.Encoding.UTF8.GetString(bytes, 20, BitConverter.ToInt32(bytes, 12)), Does.Contain("\"materials\"").And.Contain("baseColorFactor").And.Not.Contain("\"images\""));
+            var gltf = System.Text.Json.JsonDocument.Parse(System.Text.Encoding.UTF8.GetString(bytes, 20, BitConverter.ToInt32(bytes, 12))).RootElement;
+            var materials = gltf.GetProperty("materials").EnumerateArray().ToList();
+            var textured = materials.Select((m, i) => (m, i)).Where(x => x.m.TryGetProperty("pbrMetallicRoughness", out var pbr) && pbr.TryGetProperty("baseColorTexture", out _)).Select(x => x.i).ToHashSet();
+            var primitives = gltf.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray()).ToList();
+            // The court's materials are baked into pictures: JPEGs, read through the one set of texture coordinates
+            Assert.That(gltf.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Is.Not.Empty.And.All.EqualTo("image/jpeg"));
+            Assert.That(textured, Is.Not.Empty);
+            Assert.That(primitives.Where(p => p.TryGetProperty("material", out var m) && textured.Contains(m.GetInt32())), Is.Not.Empty.And.All.Matches<System.Text.Json.JsonElement>(
+                p => p.GetProperty("attributes").TryGetProperty("TEXCOORD_0", out _) && !p.GetProperty("attributes").TryGetProperty("TEXCOORD_1", out _)));
+            // Every material that glows by a picture has the factor that lets it show
+            Assert.That(materials.Where(m => m.TryGetProperty("emissiveTexture", out _)), Is.All.Matches<System.Text.Json.JsonElement>(m => m.TryGetProperty("emissiveFactor", out _)));
+            // Nothing a viewer cannot read: no number that is not finite reaches the file
+            Assert.That(gltf.GetRawText(), Does.Not.Contain("NaN").And.Not.Contain("Infinity"));
             Assert.That(counts.Placed, Is.GreaterThan(0));
             Assert.That(counts.Placed + counts.Skipped, Is.LessThanOrEqualTo(counts.Objects));
             Assert.That(counts.Models, Is.GreaterThan(0));

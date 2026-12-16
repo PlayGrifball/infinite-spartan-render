@@ -149,18 +149,26 @@ app.MapGet("/spartan-sets/{id}", (string id, RenderService service) =>
     .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
 
 // The court of a Forge map as a model, for a replay viewer. The map file itself is posted, so the body may be tens of MB.
-app.MapPost("/courts", async (HttpContext context, RenderService service, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json) =>
+app.MapPost("/courts", async (HttpContext context, RenderService service, IOptions<RenderOptions> options, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json) =>
 {
-    var (request, status, problem) = await CourtEndpoint.ReadAsync(context, json.Value.SerializerOptions);
-    if (request is null) return Results.Json(new ErrorResponse(problem ?? ""), statusCode: status);
-    if (!service.HasForgeData)
-        return Results.Json(new ErrorResponse("The data folder has no Forge data (forge_objects.json), so no court can be exported."), statusCode: StatusCodes.Status503ServiceUnavailable);
-    if (service.SubmitCourt(request) is not { } court)
+    IResult Busy(string message)
     {
         context.Response.Headers.RetryAfter = "60";
-        return Results.Json(new ErrorResponse("The render queue is full; try again later."), statusCode: StatusCodes.Status503ServiceUnavailable);
+        return Results.Json(new ErrorResponse(message), statusCode: StatusCodes.Status503ServiceUnavailable);
     }
-    return Results.Accepted($"/courts/{court.Id}", CourtResponse.From(court));
+    // Before the map is read: tens of MB are not taken in for an answer that is already known
+    if (!service.HasForgeData)
+        return Results.Json(new ErrorResponse("The data folder has no Forge data (forge_objects.json), so no court can be exported."), statusCode: StatusCodes.Status503ServiceUnavailable);
+    if (!service.TryStartCourtUpload()) return Busy("Too many maps are being sent at once; try again later.");
+    try
+    {
+        var (request, status, problem) = await CourtEndpoint.ReadAsync(context, json.Value.SerializerOptions, options.Value.CourtMaxRadius);
+        if (request is null) return Results.Json(new ErrorResponse(problem ?? ""), statusCode: status);
+        return service.SubmitCourt(request) is { } court
+            ? Results.Accepted($"/courts/{court.Id}", CourtResponse.From(court))
+            : Busy("The render queue is full; try again later.");
+    }
+    finally { service.EndCourtUpload(); }
 })
     .RequireRateLimiting("submit")
     .WithName("SubmitCourt")

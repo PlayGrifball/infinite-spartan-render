@@ -133,11 +133,19 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
     {
         var cutoff = now.AddDays(-Math.Max(1, options.Value.CacheDays)).UtcDateTime;
         if (Directory.Exists(options.Value.CacheDirectory))
+            // Never the generation markers: without one, the next start takes every file for another generation's
             foreach (var file in Directory.EnumerateFiles(options.Value.CacheDirectory, "*", SearchOption.AllDirectories))
-                if (File.GetLastWriteTimeUtc(file) < cutoff) File.Delete(file);
+                if (Path.GetFileName(file) != CacheGeneration.MarkerName && MadeAt(file) < cutoff) File.Delete(file);
         foreach (var jobs in new[] { _jobs, _courts })
             foreach (var (id, status) in jobs)
-                if (status.State is JobState.Done or JobState.Failed && status.At < now.AddDays(-1)) jobs.TryRemove(id, out _);
+                if (status.State is JobState.Done or JobState.Failed && status.At < now.AddDays(-1) && jobs.TryRemove(id, out _)) _refusedCourts.TryRemove(id, out _);
+    }
+
+    // Before the API listens: nothing is waiting yet, so every map in the work folder is a leftover.
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        DropLeftoverCourtMaps();
+        return base.StartAsync(cancellationToken);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -179,6 +187,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         }
         catch (OperationCanceledException) { }
         await Task.WhenAll(running);
+        DropWaitingCourts();
     }
 
     private Task Run(QueuedWork work, CancellationToken cancellationToken) => work switch
@@ -189,6 +198,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
     };
 
     // Files made with another renderer or other data are never served again: delete them now instead of after CacheDays.
+    // The courts have a generation of their own: their renderer is the court script's, not the Spartans'.
     private void DropOtherGenerations()
     {
         try
@@ -201,6 +211,16 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         {
             // Never fatal: the files it would drop are unreachable anyway, and the 30-day sweep still drops them.
             logger.LogError(e, "Dropping cache files made with another renderer or other game data failed");
+        }
+        try
+        {
+            var dropped = CacheGeneration.ApplyCourts(options.Value.CacheDirectory, CourtGeneration);
+            if (dropped > 0 && logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation("Dropped {Count} courts made with another court renderer or other game data", dropped);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Dropping courts made with another court renderer or other game data failed");
         }
     }
 

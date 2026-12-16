@@ -12,34 +12,41 @@ public sealed record CourtRequest
 {
     public const int MaxMapBytes = 32 * 1024 * 1024;
     public const double DefaultRadius = 30;
-    public const double MaxRadius = 1000;
+    // What RenderOptions.CourtMaxRadius is unless set: a court and what stands around it, not a whole map.
+    public const double DefaultMaxRadius = 100;
 
     // The map file (map.mvar), base64 in JSON.
     public byte[]? Map { get; init; }
-    // Engine units (10 ft each) around the map's origin, measured on the ground.
+    // Engine units (10 ft each) around the map's origin, measured on the ground. Exported in whole units (WholeRadius).
     public double Radius { get; init; } = DefaultRadius;
     // Draco-compressed meshes: a file several times smaller, which a three.js GLTFLoader reads only with a DRACOLoader set.
     public bool Draco { get; init; }
 
-    public string? Validate()
+    // The radius a court is exported at and named by: whole engine units, so 30, 30.001 and 30.002 are one court and
+    // one export, not three.
+    public double WholeRadius => Math.Round(Radius, MidpointRounding.AwayFromZero);
+
+    public string? Validate(double maxRadius = DefaultMaxRadius)
     {
         if (Map is not { Length: > 0 }) return "map is required: the map file (map.mvar) as base64";
-        return Radius is >= 1 and <= MaxRadius ? null : $"radius must be between 1 and {MaxRadius.ToString(CultureInfo.InvariantCulture)} (engine units)";
+        return Radius >= 1 && Radius <= maxRadius ? null : $"radius must be between 1 and {maxRadius.ToString(CultureInfo.InvariantCulture)} (engine units)";
     }
 
-    // The same map, radius and compression always map to the same id. `renderer` names the court script, the Ekur and
+    // The same map, radius (in whole units) and compression always map to the same id. `renderer` names the court script, the Ekur and
     // the game data that make the file, so a change to any of them never serves a file made before it.
     public string Id(string renderer = "")
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(Encoding.UTF8.GetBytes($"court\n{renderer}\n{Radius.ToString("R", CultureInfo.InvariantCulture)}\n{Draco}\n"));
+        hash.AppendData(Encoding.UTF8.GetBytes($"court\n{renderer}\n{WholeRadius.ToString("R", CultureInfo.InvariantCulture)}\n{Draco}\n"));
         hash.AppendData(Map ?? []);
         return Convert.ToHexString(hash.GetHashAndReset())[..32].ToLowerInvariant();
     }
 }
 
-// The job file court.py reads: where the map file is, the radius and whether to compress the meshes.
-public sealed record CourtJob(string Map, double Radius, bool Draco);
+// The job file court.py reads: where the map file is, the radius and whether to compress the meshes, and how much the
+// court may be before the script refuses it (0: no limit): the map's objects within the radius, the pictures to bake
+// and their pixels together.
+public sealed record CourtJob(string Map, double Radius, bool Draco, int MaxObjects = 0, int MaxPictures = 0, long MaxPixels = 0);
 
 // What became of the map's objects within the radius: Placed are in the GLB, Skipped are the ones whose model file the
 // data folder lacks, and the rest have nothing to show (Forge's own markers, such as spawns). Models is how many
@@ -62,6 +69,8 @@ public sealed record CourtCounts(int Objects, int Placed, int Skipped, int Model
 public sealed class CourtRefusedException(string reason) : Exception(reason)
 {
     public const string Prefix = "ISR_COURT_REFUSED ";
+
+    public static string TookTooLong(int seconds) => $"The court took longer than {seconds.ToString(CultureInfo.InvariantCulture)} seconds to export: ask for a smaller radius.";
 }
 
 public sealed record CourtStatus(string Id, JobState State, string? Error, CourtCounts? Counts);
@@ -82,7 +91,7 @@ public static class CourtEndpoint
 
     // Reads the posted request, or says why not (the status and the message). The body is read here, not bound by the
     // framework: a map is larger than the server's default body limit, and a body that is not ours gets our message.
-    public static async Task<(CourtRequest? Request, int Status, string? Problem)> ReadAsync(HttpContext context, JsonSerializerOptions json)
+    public static async Task<(CourtRequest? Request, int Status, string? Problem)> ReadAsync(HttpContext context, JsonSerializerOptions json, double maxRadius = CourtRequest.DefaultMaxRadius)
     {
         if (context.Request.ContentLength > MaxBodyBytes) return (null, StatusCodes.Status413PayloadTooLarge, TooLarge);
         if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = MaxBodyBytes;
@@ -101,6 +110,6 @@ public static class CourtEndpoint
         }
         if (request is null) return (null, StatusCodes.Status400BadRequest, "map is required: the map file (map.mvar) as base64");
         if (request.Map is { Length: > CourtRequest.MaxMapBytes }) return (null, StatusCodes.Status413PayloadTooLarge, TooLarge);
-        return request.Validate() is { } problem ? (null, StatusCodes.Status400BadRequest, problem) : (request, StatusCodes.Status200OK, null);
+        return request.Validate(maxRadius) is { } problem ? (null, StatusCodes.Status400BadRequest, problem) : (request, StatusCodes.Status200OK, null);
     }
 }

@@ -45,6 +45,20 @@ public sealed class RenderOptions
     public int SubmitsPerMinute { get; set; } = 60;
     public int CacheDays { get; set; } = 30;
     public int TimeoutSeconds { get; set; } = 1800;
+    // Court exports (POST /courts). A court is the part of a map around its origin, so one export is kept within what
+    // a court needs: the largest radius (engine units), the map's objects within it, the pictures baked for them and
+    // those pictures' pixels together (in millions), and the time one export may take. A court beyond any of them
+    // fails with the reason, and is not exported again when asked again.
+    public double CourtMaxRadius { get; set; } = CourtRequest.DefaultMaxRadius;
+    public int CourtMaxObjects { get; set; } = 3000;
+    public int CourtMaxPictures { get; set; } = 300;
+    public int CourtMaxMegapixels { get; set; } = 128;
+    public int CourtTimeoutSeconds { get; set; } = 600;
+    // Courts waiting for a slot (the one being exported is not counted): a court takes a minute or more, so only a
+    // few may stand in the renders' way. And the maps being read from their requests at once: each is held in
+    // memory, up to three times its size, until it is written to the work folder.
+    public int CourtMaxQueued { get; set; } = 2;
+    public int CourtMaxUploads { get; set; } = 2;
     // Import every core in the background at startup and daily, so no request waits for a first import.
     public bool WarmImports { get; set; } = true;
     public string[] Cores { get; set; } = ["Mark VII", "Mark V [B]", "Yoroi", "Eaglestrike", "Rakshasa", "Chimera", "Mirage IIC", "HAZMAT", "Mark IV"];
@@ -62,18 +76,24 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         => RunAsync(loadout, outputPath, null, cancellationToken);
 
     public Task RunAsync(Loadout loadout, string outputPath, IReadOnlyDictionary<string, string>? morePictures, CancellationToken cancellationToken)
-        => RunBlenderAsync(options.Value.ScriptPath, "loadout.json", JsonSerializer.Serialize(loadout), outputPath, morePictures, loadout.Output, null, cancellationToken);
+        => RunBlenderAsync(options.Value.ScriptPath, "loadout.json", JsonSerializer.Serialize(loadout), outputPath, morePictures, loadout.Output, null, options.Value.TimeoutSeconds, cancellationToken);
 
     public async Task<CourtCounts> RunCourtAsync(CourtJob court, string outputPath, CancellationToken cancellationToken)
     {
         var said = new CourtLines();
+        var seconds = Math.Max(1, options.Value.CourtTimeoutSeconds);
         try
         {
-            await RunBlenderAsync(options.Value.CourtScriptPath, "court.json", JsonSerializer.Serialize(court), outputPath, null, "court", said.Read, cancellationToken);
+            await RunBlenderAsync(options.Value.CourtScriptPath, "court.json", JsonSerializer.Serialize(court), outputPath, null, "court", said.Read, seconds, cancellationToken);
         }
         catch (InvalidOperationException) when (said.Refused is { } reason)
         {
             throw new CourtRefusedException(reason);
+        }
+        catch (TimeoutException)
+        {
+            // The same map and radius would take as long again: a refusal, so it is not exported on every ask
+            throw new CourtRefusedException(CourtRefusedException.TookTooLong(seconds));
         }
         return said.Counts ?? throw new InvalidOperationException("Blender wrote a court without saying what it placed");
     }
@@ -102,7 +122,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
     // One Blender run of a script: the job (a loadout, or a court) is written to a file in a work folder of its own, and
     // the script writes outputPath. `output` labels its phases; `said` is given every line that is not a phase.
     private async Task RunBlenderAsync(string scriptPath, string jobFile, string job, string outputPath, IReadOnlyDictionary<string, string>? morePictures,
-        string output, Action<string>? said, CancellationToken cancellationToken)
+        string output, Action<string>? said, int timeoutSeconds, CancellationToken cancellationToken)
     {
         var o = options.Value;
         var work = Path.Combine(o.WorkDirectory, Guid.NewGuid().ToString("N"));
@@ -133,8 +153,8 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             var span = Activity.Current;
             // The run gets one picture's time; the more pictures theirs once the picture asked for is drawn
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
-            var run = new RunState(morePictures, output, span, said, () => ExtendFor(timeout, o.TimeoutSeconds * (morePictures?.Count ?? 0)));
+            timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+            var run = new RunState(morePictures, output, span, said, () => ExtendFor(timeout, timeoutSeconds * (morePictures?.Count ?? 0)));
             process.OutputDataReceived += (_, e) => run.Read(e.Data);
             process.ErrorDataReceived += (_, e) => run.Read(e.Data);
             process.BeginOutputReadLine();
@@ -150,7 +170,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
                 if (cancellationToken.IsCancellationRequested) throw;
                 // Blender hung on a more picture, after the picture asked for: that picture stands
                 if (run.Stands(outputPath)) return;
-                throw new TimeoutException($"Blender did not finish in time ({o.TimeoutSeconds} seconds a picture)");
+                throw new TimeoutException($"Blender did not finish in time ({timeoutSeconds} seconds a picture)");
             }
 
             if (process.ExitCode == 0 && File.Exists(outputPath)) return;
