@@ -1,6 +1,7 @@
 # Infinite Spartan Render
 
-A small web API that renders a Halo Infinite Spartan, or exports it as a 3D model, from a loadout. It runs
+A small web API that renders a Halo Infinite Spartan, or exports it as a 3D model, from a loadout, and exports the court of a
+Forge map as a 3D model. It runs
 [Ekur](https://github.com/TheHaloArchive/ekur) inside headless Blender 5.0.1 (Cycles, CPU) and caches every result.
 
 The game data (models, materials, bitmaps) is not in this repository or image: mount an Ekur data folder read-only at
@@ -123,9 +124,105 @@ which is how a set makes it, and asked for alone it reuses the model's baked tex
 
 A PNG has a transparent background (RGBA); the scene is still lit by the grey world.
 
+## Courts
+
+The court of a Halo Infinite Forge map as a GLB, for a replay viewer (three.js). The caller posts the map file itself
+(`map.mvar`, as the game's UGC storage serves it); the service downloads nothing.
+
+```
+POST /courts
+{
+  "map": "<the map file, base64>",   // at most 32 MB decoded; more gets 413
+  "radius": 30,                      // optional: how far around the map's origin to export, in engine units (10 ft each), 1 to 1000; left out = 30
+  "draco": false                     // optional: Draco-compressed meshes (see below)
+}
+-> 202 { "id": "...", "state": "queued" }
+
+GET /courts/{id}        -> { "id", "state": queued|running|done|failed, "error", "objects", "placed", "skipped", "models" }
+GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done)
+```
+
+A court is a job like a render: the same queue and the one slot (a court and a Spartan never run at once), the same
+limits (`MaxQueued`, `SubmitsPerMinute`, 503 and 429), the same optional `X-Api-Key`, and the same cache and sweep
+(`<cache>/courts/`). The id is a hash of the map's bytes, the radius, `draco`, the court scripts (`blender/court.py`,
+`blender/forge.py`, `blender/rig.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
+script or data folder exports it again. An export of a court takes about a minute (see below).
+
+`blender/court.py` reads the map with Ekur, and for every object within `radius` of the map's origin (measured on the
+ground) picks the model Ekur's own Forge map import picks, imports each model once and places the objects as nodes
+that share its mesh. One choice is not Ekur's: an object with several models (a rock's Small, Medium and Large, a block's
+or a floor's sizes) whose variant names none of them but names runtime geometry shows the model that is as big as that
+geometry, measured; Ekur takes the second model, which made small rocks medium ones and a court's floor a patch in its
+middle. Blockers (invisible walls: the meshes Ekur knows as blockers, and every object of Forge's Blockers category) are
+left out. Once `done`, the counts say what became of the map's
+`objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model
+file, and the rest have nothing to show (Forge's own markers, such as spawn points); `models` is how many different
+models were read for them. A court with some models missing is still made and cached, so look at `skipped`; a court
+with nothing in it is not: the job fails, and `error` says why when the map or the data can never give one (the map
+could not be read, nothing within the radius, none of its models in the data folder). Without `forge_objects.json`
+in the data folder `POST /courts` answers 503.
+
+**The GLB's space** is the replay viewer's: meters, y up, the map's origin at the origin (a court sits at its map's
+origin on the ground, at whatever height the map was built), with x the film's x and z the film's y negated. A film
+position is in feet, and an engine unit is 10 ft: film x = −10 · engine y, film y = 10 · engine x, film z = 10 · engine z.
+So an engine point (x, y, z) is at (−3.048 y, 3.048 z, −3.048 x) in the file. In Blender that is one root object,
+`court`, a quarter turn about z and a scale of 3.048 (`forge.ROOT`), above the glTF exporter's own z-up to y-up turn;
+every placed object is a child of it, with the map's own position, rotation and scale.
+
+**The GLB's materials** are the game's own look wherever the data folder describes it, and a plain grey where it does
+not; nothing is given a made-up colour. Ekur builds a shader graph for a layered material (most Forge objects: up to
+seven swatch layers spread by mask pictures), a layered level material and one of a single colour picture.
+`court.py` has Ekur build that graph in the style the object names, repainted by the map's own material for the object
+(its swatches, palette colours, roughness, forced metal, grime and scratches), and bakes its colours into a picture
+(Cycles, one sample, no light): one for each mesh in each set of materials objects show it in, shared by all of
+them. A picture is a JPEG of 64 to 1024 px a side (32 texels a meter of the largest object that shows it), read
+through `TEXCOORD_0`, a fresh unwrap of the mesh (the game's own coordinates tile and overlap); a mesh with no baked
+material has no texture coordinates. A material that gives off light also has its emission baked
+(`emissiveTexture`), at the layer's own colour at most: the game's emissive amounts go far above 1, which a picture
+could only show as white. Roughness and metal are one factor each for a material, those of the layer that shows on
+most of it; there are no normal, roughness or metal pictures, and no vertex colours. A self-illuminated material is a
+flat colour that glows with it. Decals are left out (one that shares a mesh with other materials is a material of
+alpha 0 and `alphaMode: MASK`, which draws nothing). Materials are named `court-<base colour>-r<roughness>-m<metallic>`,
+then `-e<emissive>`, `-a<alpha>` and, for a baked one, `-t<number of its picture set>`. Metals need something to
+reflect, so a viewer should set an environment map as well as lights.
+
+What is **not** the game's look is a neutral grey (`court-808080-r80-m00`), see-through (`-a25`, `alphaMode: BLEND`)
+when the data says the material blends, and the export's log lists every material of the court with the surface it
+covers: `ISR_COURT_MATERIAL real|fallback <m2> <material> <why>`, largest first, then
+`ISR_COURT_SURFACE real <m2> fallback <m2>`. The fallbacks are:
+
+- materials whose shader Ekur's dump does not describe (`shader_type` Unknown, no textures listed): glass, light
+  bridges, ice, banners, some light casings and foliage;
+- the game's own stand-in for a material it could not load (`shaders\missingruntime`), which is what the default
+  materials of some models are in the data, the alpine rocks' among them (their real materials are of the first
+  kind);
+- Forge's water objects, which have no material in the data at all, and meshes without a material;
+- a material whose file, style or colour picture the data folder lacks.
+
+Two things about a map's own materials are read from the data and not proven against the game: a palette colour
+replaces a swatch's three gradient colours in proportion to the layer's colour intensity, and a colour index beyond
+the palette (254, 255) keeps the swatch's own colours (the firs and grass of maps are stored that way, so that much
+holds).
+
+A court of 169 placed objects (radius 40) is 14.6 MB, 1.9 MB of it 34 pictures, and takes 80 s to export: 40 s
+reading the models, 33 s baking; at radius 30 (110 objects) 7.1 MB and 55 s. With `"draco": true` the meshes are
+Draco-compressed (`KHR_draco_mesh_compression`), several times smaller; a three.js `GLTFLoader` reads such a file only
+after `setDRACOLoader(new DRACOLoader())` with the decoder's path set, so it is off unless asked for.
+
+The data folder needs, for courts: `forge_objects.json` (which model each Forge object shows) and, in `models/` and
+`runtime_geo/`, the `.ekur` model files of the objects of the maps to export. A folder trimmed to the Spartans has
+none of these. For the materials it also needs `forge_materials.json` (Forge's swatches and palette), `globals.json`,
+and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/`;
+what is missing of these makes a material neutral grey, not the export fail.
+
+CI has no Forge data, so there the script runs in real Blender only as far as Ekur's map reader (a data folder without
+Forge data and a file that is no map are both refused); `forge.py`, which holds every decision that needs no Blender,
+is unit-tested. A whole export is an integration test that runs where the data folder has Forge data and
+`ISR_COURT_MAP` names a map file.
+
 ## Settings (`Render:` section / `Render__X` environment)
 
-`BlenderPath`, `ScriptPath`, `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
+`BlenderPath`, `ScriptPath`, `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
 render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMinute` (60 per address; more gets 429),
 `CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
 `BodiesPath` (`/app/blender/bodies.json`).
@@ -139,6 +236,8 @@ results are still in the cache). A render that cannot load all its materials fai
   materials may need baking first.
 - No listing of the pieces and coatings a core has, and no gamertag input.
 - Only the default pose and camera.
+- Courts: materials the data does not describe (rocks, glass, light bridges, water) are neutral grey; no decals, normal
+  maps or cut-outs. Nothing of the map beyond the radius: no scenery, sky or lighting.
 
 Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
@@ -146,7 +245,7 @@ Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
 - **Swagger**: `/swagger` (OpenAPI 3.2 at `/swagger/v1/swagger.json`).
 - **Health**: `/health/live` runs no checks; `/health/ready` checks that Blender, the mounted data (`Render:DataDirectory`) and a writable cache are there.
-- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and `output`; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span.
+- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span, each court export one `court` span.
 - **Client address**: behind a proxy, set `ForwardedHeaders:KnownIPNetworks` (or `KnownProxies`, `ForwardedForHeaderName`) so the submit rate limit counts real clients.
 - **Helm chart**: `charts/infinite-spartan-render` (one replica, Recreate, read-only root, the game data PVC mounted read-only at `/data`, a cache PVC, NetworkPolicy, Traefik IngressRoute, PrometheusRule). CI lints, unit-tests and schema-checks it.
 

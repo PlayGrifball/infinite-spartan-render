@@ -11,14 +11,18 @@ public sealed record JobStatus(string Id, JobState State, string? Error, DateTim
 
 // A job waiting for a slot, with the request that asked for it: its span is the render span's parent, and Caller is the
 // name of the API key the request carried (null: none), so the render shows in the caller's trace and metrics.
-public sealed record QueuedJob(string Id, Loadout Loadout, ActivityContext Parent, string? Caller);
+// What waits in the queue for a slot: a render (QueuedJob) or a court export (QueuedCourt). One queue for both, so a
+// court and a Spartan never run at once.
+public abstract record QueuedWork(string Id, ActivityContext Parent, string? Caller);
 
-public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions> options, CatalogService catalog, GameData data, ILogger<RenderService> logger) : BackgroundService
+public sealed record QueuedJob(string Id, Loadout Loadout, ActivityContext Parent, string? Caller) : QueuedWork(Id, Parent, Caller);
+
+public sealed partial class RenderService(IBlenderRunner runner, IOptions<RenderOptions> options, CatalogService catalog, GameData data, ILogger<RenderService> logger) : BackgroundService
 {
     // What clients see of a failure; Blender's own output goes to the log only.
     public const string FailureMessage = "The render failed; ask again, and report it if it keeps failing.";
 
-    private readonly Channel<QueuedJob> _queue = Channel.CreateBounded<QueuedJob>(
+    private readonly Channel<QueuedWork> _queue = Channel.CreateBounded<QueuedWork>(
         new BoundedChannelOptions(Math.Max(1, options.Value.MaxQueued)) { FullMode = BoundedChannelFullMode.Wait });
     private readonly ConcurrentDictionary<string, JobStatus> _jobs = new();
 
@@ -131,8 +135,9 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         if (Directory.Exists(options.Value.CacheDirectory))
             foreach (var file in Directory.EnumerateFiles(options.Value.CacheDirectory, "*", SearchOption.AllDirectories))
                 if (File.GetLastWriteTimeUtc(file) < cutoff) File.Delete(file);
-        foreach (var (id, status) in _jobs)
-            if (status.State is JobState.Done or JobState.Failed && status.At < now.AddDays(-1)) _jobs.TryRemove(id, out _);
+        foreach (var jobs in new[] { _jobs, _courts })
+            foreach (var (id, status) in jobs)
+                if (status.State is JobState.Done or JobState.Failed && status.At < now.AddDays(-1)) jobs.TryRemove(id, out _);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -167,7 +172,7 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
                 running.RemoveAll(t => t.IsCompleted);
                 running.Add(Task.Run(async () =>
                 {
-                    try { await RunJob(item, stoppingToken); }
+                    try { await Run(item, stoppingToken); }
                     finally { slots.Release(); }
                 }, CancellationToken.None));
             }
@@ -175,6 +180,13 @@ public sealed class RenderService(IBlenderRunner runner, IOptions<RenderOptions>
         catch (OperationCanceledException) { }
         await Task.WhenAll(running);
     }
+
+    private Task Run(QueuedWork work, CancellationToken cancellationToken) => work switch
+    {
+        QueuedJob job => RunJob(job, cancellationToken),
+        QueuedCourt court => RunCourt(court, cancellationToken),
+        _ => Task.CompletedTask,
+    };
 
     // Files made with another renderer or other data are never served again: delete them now instead of after CacheDays.
     private void DropOtherGenerations()
