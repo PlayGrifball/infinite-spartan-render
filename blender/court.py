@@ -485,7 +485,7 @@ try:
     hour = settings.get_by_id(46)
     sky = environment.with_map(environment.read_environment(DATA, kept.value), hour.value if hour else None)
     if sky:
-        Path(out).write_bytes(environment.add_scene_extras(Path(out).read_bytes(), {"environment": sky}))
+        Path(out).write_bytes(environment.add_scene_extras(Path(out).read_bytes(), {"environment": sky}))  # NOSONAR: the export's own output path, given by the service
 except Exception as e:  # the environment is a nicety: a court without it is still a court
     print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)
 print("Environment: " + ("sun " + str(sky["sun"]["direction"]) if sky and "sun" in sky else "none"), flush=True)

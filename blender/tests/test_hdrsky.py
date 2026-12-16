@@ -79,7 +79,7 @@ def test_describe_gives_colours_and_a_sun_for_a_cube_with_a_sky_and_a_ground():
     assert png.startswith(b"\x89PNG")
     assert described["sky"]["zenith"] == pytest.approx([0.2, 0.3, 0.8], abs=0.01)
     assert described["sun"]["intensity"] > 50
-    assert max(described["sun"]["color"]) == 1.0
+    assert max(described["sun"]["color"]) == pytest.approx(1.0)
     assert set(described) == {"sky", "sun", "ambient"}
     json.dumps(described)
 
@@ -103,7 +103,7 @@ def test_the_environment_kept_for_a_level_is_read_with_its_picture_and_none_is_n
 def test_the_maps_time_of_day_is_added_only_when_it_is_an_hour():
     base = {"sun": {}}
 
-    assert environment.with_map(base, 13.5)["timeOfDay"] == 13.5
+    assert environment.with_map(base, 13.5)["timeOfDay"] == pytest.approx(13.5)
     assert "timeOfDay" not in environment.with_map(base, None)
     assert "timeOfDay" not in environment.with_map(base, 99)
     assert "timeOfDay" not in environment.with_map(base, True)

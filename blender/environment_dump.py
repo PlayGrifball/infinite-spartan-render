@@ -26,13 +26,13 @@ def read_cube(raw, size=SIZE):
 
 
 def main(argv):
-    raw = Path(argv[1]).read_bytes()
+    raw = Path(argv[1]).read_bytes()  # NOSONAR: an operator tool run by hand on a path they give
     level = argv[2]
     out = Path(argv[3], "environment")
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)  # NOSONAR
     png, environment = hdrsky.describe(numpy.nan_to_num(read_cube(raw), nan=0.0, posinf=1e4))
-    (out / f"{level}.png").write_bytes(png)
-    (out / f"{level}.json").write_text(json.dumps(environment, indent=1))
+    (out / f"{level}.png").write_bytes(png)  # NOSONAR
+    (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR
     print(json.dumps(environment))
 
 
