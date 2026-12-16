@@ -18,11 +18,12 @@ ROOT = ((0.0, -ENGINE_UNIT_METERS, 0.0), (ENGINE_UNIT_METERS, 0.0, 0.0), (0.0, 0
 IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
 def read_job(text):
-    """The job file the service writes: the map file, the radius (engine units) and whether to compress the meshes."""
+    """The job file the service writes: the map file, the radius (engine units; none is the whole map, a radius
+    without end) and whether to compress the meshes."""
     job = json.loads(text)
-    radius = float(job.get("Radius") or 0)
-    if not job.get("Map") or not math.isfinite(radius) or radius <= 0:
-        raise ValueError("a court job needs a Map file and a Radius above 0")
+    radius = math.inf if job.get("Radius") is None else float(job["Radius"])
+    if not job.get("Map") or math.isnan(radius) or radius <= 0:
+        raise ValueError("a court job needs a Map file and, when it has a Radius, one above 0")
     return str(job["Map"]), radius, bool(job.get("Draco"))
 
 
@@ -178,7 +179,7 @@ def bake_plan(skins):
     for skin in skins:
         passes = 2 if any(paint.graph.glow for paint in skin.paints.values()) else 1
         pictures += passes
-        pixels += passes * picture_size(skin.area) ** 2
+        pixels += passes * picture_size(skin.area, nearest(skin.instances)) ** 2
     return pictures, pixels
 
 
@@ -532,13 +533,26 @@ TEXELS_A_METER = 32
 SMALLEST_PICTURE, LARGEST_PICTURE = 64, 1024
 
 
-def picture_size(area):
-    """The side of the picture a surface of that many m2 is baked into: a power of two, and never above the largest,
-    so a court's pictures stay a few MB however large its objects are."""
+# Within this many meters of the map's origin (the court and what stands at it) a picture has all its texels; further
+# out as many fewer as it is further: at twice as far half along a meter, which is what a viewer at the court sees of it.
+CLOSE_METERS = 150.0
+
+
+def picture_size(area, distance=0.0):
+    """The side of the picture a surface of that many m2 is baked into, for the nearest object that shows it
+    `distance` meters from the map's origin on the ground: a power of two, and never above the largest, so a
+    court's pictures stay a few MB however large its objects are."""
+    texels = TEXELS_A_METER * min(1.0, CLOSE_METERS / distance) if distance > 0 else TEXELS_A_METER
     size = SMALLEST_PICTURE
-    while size < LARGEST_PICTURE and size < math.sqrt(max(area, 0.0)) * TEXELS_A_METER:
+    while size < LARGEST_PICTURE and size < math.sqrt(max(area, 0.0)) * texels:
         size *= 2
     return size
+
+
+def nearest(instances):
+    """How far from the map's origin the nearest of the objects is (meters, on the ground; an object that does not
+    say is at the origin)."""
+    return min((float(instance.get("distance", 0.0)) for instance in instances), default=0.0)
 
 
 def picture_glow(layer):
@@ -717,7 +731,7 @@ class Materials:
         objects that wear it. How many pictures were baked."""
         for number, skin in enumerate(self.skins.values()):
             graphs = {slot: paint.graph for slot, paint in skin.paints.items()}
-            pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area), any(graph.glow for graph in graphs.values()))
+            pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area, nearest(skin.instances)), any(graph.glow for graph in graphs.values()))
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.paint(instance, slot, self.material(paint.look, pictures, number))
@@ -875,6 +889,9 @@ class Court:
             instance.rotation_mode = "QUATERNION"
             instance.rotation_quaternion = quat
             instance.scale = item.scale
+            # How far from the court it stands, for the size of its pictures (Materials.bake)
+            instance["distance"] = ENGINE_UNIT_METERS * ground_distance(
+                self.blender.moved(item.position, corner, item.scale, quat) for corner in corners(self.blender.box(mesh)))
             if paints:
                 self.materials.dress(instance, mesh, paints, item.scale)
             self.blender.court.objects.link(instance)

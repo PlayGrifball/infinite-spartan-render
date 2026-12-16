@@ -39,8 +39,8 @@ foreach (var item in set.Items) File.WriteAllBytes($"{item.Name}.{item.Output}",
 // The light model alone, for a viewer that shows several Spartans at once: a few MB, the stance clip only
 var lite = await client.RenderAsync(new SpartanLoadout { Core = "Mark VII", Output = "glb", Size = SpartanLoadout.Lite, Stance = 39388885 });
 
-// The court of a Forge map as a GLB (meters, y up), from the map file's bytes
-var court = await client.WaitAsync(await client.SubmitCourtAsync(new ForgeCourtRequest { Map = mapBytes, Radius = 30 }));
+// A Forge map as a GLB (meters, y up, the court at the origin), from the map file's bytes; Radius = 30 for only that far around the court
+var court = await client.WaitAsync(await client.SubmitCourtAsync(new ForgeCourtRequest { Map = mapBytes }));
 if (court.IsDone) File.WriteAllBytes("court.glb", await client.GetCourtFileAsync(court.Id));   // court.Skipped: objects whose model the API's data lacks
 ```
 
@@ -50,4 +50,5 @@ over 32 MB), 429 (rate limit) or 503 (queue full, too many courts waiting or map
 sets and courts are held in the API's memory, so after an API restart `GetJobAsync`, `GetSetAsync` and `GetCourtAsync` return null
 and `WaitAsync` throws: submit again. A failed court's `Error` says why when the map or the radius can never give one (the map
 cannot be read, nothing within the radius, more objects or pictures than a court may have, or too long an export): the API
-remembers that, and the same request again comes back failed at once. A court's radius is 1 to 100 and exported in whole units.
+remembers that, and the same request again comes back failed at once. Without a radius the whole map is exported, which
+takes several minutes and is kilometres wide (the court is at the origin); a radius is 1 to 1000, in whole units.

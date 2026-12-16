@@ -223,14 +223,14 @@ public class ClientTests
     }
 
     [Test]
-    public async Task ACourtsRadius_IsThirtyUnlessSet()
+    public async Task ACourt_IsTheWholeMapUnlessARadiusIsSet()
     {
         var stub = new Stub((_, _) => Reply(HttpStatusCode.Accepted, """{"id":"c1","state":"queued"}"""));
 
         await ClientFor(stub).SubmitCourtAsync(new ForgeCourtRequest { Map = [1] });
 
         var sent = JsonElement.Parse(stub.Requests.Single().Body!);
-        Assert.That((sent.GetProperty("radius").GetDouble(), sent.GetProperty("draco").GetBoolean()), Is.EqualTo((30.0, false)));
+        Assert.That((sent.GetProperty("radius").ValueKind, sent.GetProperty("draco").GetBoolean()), Is.EqualTo((JsonValueKind.Null, false)));
     }
 
     [Test]

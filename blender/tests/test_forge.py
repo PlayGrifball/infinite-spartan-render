@@ -17,8 +17,14 @@ def test_the_job_file_names_the_map_the_radius_and_whether_to_compress():
     assert forge.read_job(json.dumps({"Map": "m", "Radius": 20.5, "Draco": True})) == ("m", 20.5, True)
 
 
-@pytest.mark.parametrize("job", [{"Radius": 30}, {"Map": "", "Radius": 30}, {"Map": "m"}, {"Map": "m", "Radius": 0}, {"Map": "m", "Radius": -1}])
-def test_a_job_without_a_map_or_a_radius_above_zero_is_refused(job):
+def test_a_job_without_a_radius_is_the_whole_map():
+    assert forge.read_job(json.dumps({"Map": "m"})) == ("m", math.inf, False)
+    assert forge.read_job(json.dumps({"Map": "m", "Radius": None, "Draco": True})) == ("m", math.inf, True)
+    assert forge.near((1e5, -1e5, 0.0), math.inf)
+
+
+@pytest.mark.parametrize("job", [{"Radius": 30}, {"Map": "", "Radius": 30}, {"Map": "m", "Radius": 0}, {"Map": "m", "Radius": -1}])
+def test_a_job_without_a_map_or_with_a_radius_not_above_zero_is_refused(job):
     with pytest.raises(ValueError):
         forge.read_job(json.dumps(job))
 

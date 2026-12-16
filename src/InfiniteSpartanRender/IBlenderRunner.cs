@@ -45,15 +45,15 @@ public sealed class RenderOptions
     public int SubmitsPerMinute { get; set; } = 60;
     public int CacheDays { get; set; } = 30;
     public int TimeoutSeconds { get; set; } = 1800;
-    // Court exports (POST /courts). A court is the part of a map around its origin, so one export is kept within what
-    // a court needs: the largest radius (engine units), the map's objects within it, the pictures baked for them and
-    // those pictures' pixels together (in millions), and the time one export may take. A court beyond any of them
-    // fails with the reason, and is not exported again when asked again.
+    // Court exports (POST /courts). One export is kept within what a whole Forge map needs: the largest radius asked
+    // for by number (engine units), the map's objects to place, the pictures baked for them and those pictures' pixels
+    // together (in millions), and the time one export may take. A court beyond any of them fails with the reason, and
+    // is not exported again when asked again.
     public double CourtMaxRadius { get; set; } = CourtRequest.DefaultMaxRadius;
-    public int CourtMaxObjects { get; set; } = 3000;
-    public int CourtMaxPictures { get; set; } = 300;
-    public int CourtMaxMegapixels { get; set; } = 128;
-    public int CourtTimeoutSeconds { get; set; } = 600;
+    public int CourtMaxObjects { get; set; } = 10000;
+    public int CourtMaxPictures { get; set; } = 1000;
+    public int CourtMaxMegapixels { get; set; } = 512;
+    public int CourtTimeoutSeconds { get; set; } = 1800;
     // Courts waiting for a slot (the one being exported is not counted): a court takes a minute or more, so only a
     // few may stand in the renders' way. And the maps being read from their requests at once: each is held in
     // memory, up to three times its size, until it is written to the work folder.

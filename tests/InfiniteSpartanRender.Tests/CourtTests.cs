@@ -178,8 +178,9 @@ public class CourtTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(map, Is.EqualTo(MapBytes));
-            Assert.That((job.Radius, job.Draco), Is.EqualTo((21d, true)), "the radius in whole units");
-            Assert.That((job.MaxObjects, job.MaxPictures, job.MaxPixels), Is.EqualTo((3000, 300, 128_000_000L)), "what a court may be, for the script to refuse more");
+            Assert.That(job.Radius, Is.EqualTo(21), "the radius in whole units");
+            Assert.That(job.Draco, Is.True);
+            Assert.That((job.MaxObjects, job.MaxPictures, job.MaxPixels), Is.EqualTo((10000, 1000, 512_000_000L)), "what a court may be, for the script to refuse more");
             Assert.That(job.Map, Does.StartWith(_work));
             Assert.That(File.Exists(job.Map), Is.False, "the map is kept only until its run ends");
             Assert.That(_runner.LastPath, Does.EndWith(".glb"), "Blender's exporter appends the extension when it is missing");
@@ -187,15 +188,19 @@ public class CourtTests
     }
 
     [Test]
-    public async Task RadiusLeftOut_IsThirty()
+    public async Task RadiusLeftOutOrNull_IsTheWholeMap_OneCourtOfItsOwn()
     {
         var id = await Post(new { map = Convert.ToBase64String(MapBytes) });
         await WhenIn(id, "done");
 
+        var again = await _client.PostAsync("/courts", Json($$"""{"map":"{{Convert.ToBase64String(MapBytes)}}","radius":null}"""));
+
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(_runner.Courts.Single().Job.Radius, Is.EqualTo(30));
-            Assert.That(await Post(Body(radius: 30)), Is.EqualTo(id));
+            Assert.That(_runner.Courts.Single().Job.Radius, Is.Null, "no radius for the script: every object of the map");
+            Assert.That((await again.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString(), Is.EqualTo(id));
+            Assert.That(_runner.Calls, Is.EqualTo(1));
+            Assert.That(await Post(Body(radius: 30)), Is.Not.EqualTo(id), "a part of the map is another court");
         }
     }
 
@@ -308,8 +313,7 @@ public class CourtTests
     [TestCase("""{"map":"YQ==","radius":0}""")]
     [TestCase("""{"map":"YQ==","radius":0.5}""")]
     [TestCase("""{"map":"YQ==","radius":-30}""")]
-    [TestCase("""{"map":"YQ==","radius":100.5}""")]
-    [TestCase("""{"map":"YQ==","radius":1000}""")]
+    [TestCase("""{"map":"YQ==","radius":1000.5}""")]
     [TestCase("""{"map":"YQ==","radius":"wide"}""")]
     [TestCase("""{"map":"YQ==","draco":"yes"}""")]
     [TestCase("null")]
@@ -329,7 +333,7 @@ public class CourtTests
     }
 
     [TestCase(1)]
-    [TestCase(100)]
+    [TestCase(1000)]
     public async Task TheSmallestAndTheLargestRadius_AreAccepted(double radius)
     {
         Assert.That((await _client.PostAsJsonAsync("/courts", Body(radius: radius))).StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
@@ -346,7 +350,7 @@ public class CourtTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(over.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
-            Assert.That((await over.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString(), Is.EqualTo("radius must be between 1 and 40 (engine units)"));
+            Assert.That((await over.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString(), Is.EqualTo("radius must be between 1 and 40 (engine units), or left out for the whole map"));
             Assert.That((await _client.PostAsJsonAsync("/courts", Body(radius: 40))).StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
         }
     }
@@ -983,20 +987,23 @@ public class CourtRequestTests
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(Court(radius: 20.5).Id(), Is.EqualTo(invariant));
-                Assert.That(Court(radius: 2000).Validate(), Is.EqualTo("radius must be between 1 and 100 (engine units)"));
-                Assert.That(Court(radius: 2000).Validate(1500.5), Is.EqualTo("radius must be between 1 and 1500.5 (engine units)"));
+                Assert.That(Court(radius: 2000).Validate(), Is.EqualTo("radius must be between 1 and 1000 (engine units), or left out for the whole map"));
+                Assert.That(Court(radius: 2000).Validate(1500.5), Does.StartWith("radius must be between 1 and 1500.5 (engine units)"));
             }
         }
         finally { System.Globalization.CultureInfo.CurrentCulture = before; }
     }
 
     [Test]
-    public void AMapAndARadiusInRange_AreValid_AndTheRadiusDefaultsToThirty()
+    public void AMapAndARadiusInRange_AreValid_AndNoRadiusIsTheWholeMap()
     {
+        var whole = new CourtRequest { Map = Encoding.UTF8.GetBytes("a forge map") };
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Court().Validate(), Is.Null);
-            Assert.That(new CourtRequest { Map = [1] }.Radius, Is.EqualTo(30));
+            Assert.That((whole.Radius, whole.WholeRadius(), whole.Validate()), Is.EqualTo(((double?)null, (double?)null, (string?)null)));
+            Assert.That(whole.Id("r"), Is.EqualTo(new CourtRequest { Map = Encoding.UTF8.GetBytes("a forge map") }.Id("r")), "the whole map has one id");
+            Assert.That(new[] { Court(radius: 1).Id("r"), Court(radius: 30).Id("r"), Court(radius: 1000).Id("r") }, Has.None.EqualTo(whole.Id("r")));
             Assert.That(new CourtRequest().Validate(), Does.Contain("map is required"));
             Assert.That(Court(radius: double.NaN).Validate(), Does.Contain("radius"));
         }
@@ -1103,6 +1110,17 @@ public class CourtRunnerTests
     }
 
     private CourtJob Job => new(Path.Combine(_dir, "map.mvar"), 20.5, true, 3000, 300, 128_000_000);
+
+    [Test]
+    public async Task TheWholeMap_IsAJobWithoutARadius()
+    {
+        var seen = Path.Combine(_dir, "seen.txt");
+        var runner = RunnerFor($"cat \"$7\" > '{seen}'; echo glb > \"$8\"; echo ISR_COURT objects 9 placed 5 skipped 2 models 3 instances 7");
+
+        await runner.RunCourtAsync(Job with { Radius = null }, Path.Combine(_dir, "out.glb"), CancellationToken.None);
+
+        Assert.That(JsonElement.Parse(await File.ReadAllTextAsync(seen)).GetProperty("Radius").ValueKind, Is.EqualTo(JsonValueKind.Null));
+    }
 
     [Test]
     public async Task BlenderRunsTheCourtScript_WithTheJobFileAndTheOutput_AndTheDataFolder()

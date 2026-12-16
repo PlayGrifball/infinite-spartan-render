@@ -30,14 +30,31 @@ def test_a_court_of_more_objects_pictures_or_pixels_than_it_may_have_is_refused_
         "The court's baked pictures come to 315 megapixels, more than the 128 a court may have: ask for a smaller radius."
 
 
-def skin(area, glow=False, slots=1):
-    return SimpleNamespace(area=area, paints={slot: forge.Paint(forge.NEUTRAL, "baked", True, forge.Graph(str(slot), 0, 0, glow and slot == 0)) for slot in range(slots)})
+def skin(area, glow=False, slots=1, distance=0.0):
+    return SimpleNamespace(area=area, instances=[{"distance": distance}], paints={slot: forge.Paint(forge.NEUTRAL, "baked", True, forge.Graph(str(slot), 0, 0, glow and slot == 0)) for slot in range(slots)})
 
 
 def test_what_a_bake_takes_is_known_before_it_a_picture_a_skin_and_another_for_one_that_may_glow():
     assert forge.bake_plan([]) == (0, 0)
     assert forge.bake_plan([skin(4.0)]) == (1, 64 * 64)
     assert forge.bake_plan([skin(4.0), skin(1e9, slots=3), skin(100.0, glow=True, slots=2)]) == (4, 64 * 64 + 1024 * 1024 + 2 * 512 * 512)
+
+
+@pytest.mark.parametrize("distance, size", [(0.0, 512), (150.0, 512), (180.0, 512), (300.0, 256), (1200.0, 64), (1e6, 64)])
+def test_a_picture_far_from_the_court_has_as_many_fewer_texels_as_it_is_further(distance, size):
+    assert forge.picture_size(100.0, distance) == size
+    assert forge.picture_size(1e9, 300.0) == 1024, "a surface large enough still gets the largest picture"
+
+
+def test_a_skin_is_as_far_as_the_nearest_object_that_wears_it_and_objects_say_how_far_they_stand(tmp_path):
+    court, _, _ = court_for(tmp_path, {"m": [Thing("slab", size=(10.0, 10.0, 1.0), location=(-5.0, -5.0, 0.0))]}, {"1": {"representations": [rep("m")]}})
+
+    court.add([item(1, (0.0, 3.0, 50.0)), item(1, (105.0, 0.0, 0.0)), item(1, (0.0, -105.0, 0.0), scale=(2.0, 2.0, 2.0))], 1000)
+
+    placed = court.blender.court.objects.items
+    assert [p["distance"] for p in placed] == pytest.approx([0.0, 100 * 3.048, 95 * 3.048]), "to the nearest of what it shows, on the ground; over the origin is 0"
+    assert forge.nearest(placed[1:]) == pytest.approx(95 * 3.048) and forge.nearest(placed) == 0 and forge.nearest([]) == 0
+    assert forge.bake_plan([skin(100.0, distance=300.0)]) == (1, 256 * 256)
 
 
 def test_a_court_as_large_as_the_largest_radius_can_make_it_is_refused_before_it_is_baked():

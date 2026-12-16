@@ -157,17 +157,17 @@ public sealed record SpartanCatalogPose(string Name, int Stance, string? Weapon)
 public sealed record SpartanCatalog(IReadOnlyList<SpartanCatalogCore> Cores, IReadOnlyList<string> Coatings, IReadOnlyList<string> Visors, IReadOnlyList<string> PendingCores,
     IReadOnlyList<SpartanCatalogWeapon>? Weapons = null, IReadOnlyList<SpartanCatalogPose>? Poses = null);
 
-/// <summary>What to export: a Forge map file and how far around its court (the map's origin) to go.</summary>
+/// <summary>What to export: a Forge map file, whole, or as far around its court (the map's origin) as <see cref="Radius"/> says.</summary>
 public sealed record ForgeCourtRequest
 {
     /// <summary>The map file (<c>map.mvar</c>), at most 32 MB; sent as base64.</summary>
     public required byte[] Map { get; init; }
 
     /// <summary>
-    /// Engine units (10 ft each) around the map's origin, measured on the ground; 1 to 100 unless the API is set otherwise.
-    /// The API exports in whole units: 30 and 30.2 are the same court.
+    /// Null (the default): the whole map. Else engine units (10 ft each) around the map's origin, measured on the ground,
+    /// 1 to 1000 unless the API is set otherwise; the API exports in whole units, so 30 and 30.2 are the same court.
     /// </summary>
-    public double Radius { get; init; } = 30;
+    public double? Radius { get; init; }
 
     /// <summary>Draco-compressed meshes: a file several times smaller, which a three.js <c>GLTFLoader</c> reads only with a <c>DRACOLoader</c> set.</summary>
     public bool Draco { get; init; }
