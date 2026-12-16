@@ -209,9 +209,12 @@ left out:
 - **Snow and ice** (snow clumps, ice sheets): the first of their shader's layers, the one under the others, made
   the same way as a rock's; the layers over it (much the same colours), the snow the shader lays on faces that look
   up, and the tint of the object's own colour picture are left out.
-- **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal, and the alpha
-  its shader writes: its alpha picture as it is (0.83 for Glass Transparent 80%, which is a dark, mostly solid pane;
-  the 10% one is the clearest).
+- **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal. How
+  see-through it is is **not settled**: its alpha picture holds the number in the object's name (0.83 for Glass
+  Transparent 80%, 0.13 for 10%), the shader writes that picture to alpha as it is and the material's blend mode is
+  `AlphaBlend`, which read as an ordinary blend makes the 80% pane 83% solid and near black. The pane is shown as
+  its name has it instead, as transparent as the picture says (17% solid), and the log says so, until the game's
+  blend is known.
 - **Light bridges**: the game adds a bridge's light to what is behind it and hides nothing (its shaders write no
   alpha), which glTF cannot do, so both of its meshes are a see-through glow. The panel is its `Color_Emissive`, as
   its colour and its glow, as solid as the least density its shader gives the light (`Density_Add`); the patterns

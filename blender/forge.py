@@ -697,16 +697,19 @@ class Materials:
         return Paint(look, f"{at.what}: colours, roughness and bumps", tiles=tiles)
 
     def glass_look(self, probed, at):
-        """Forge's glass: one colour (its control picture's mean along its gradient), roughness and metal, and as
-        solid as its alpha picture, which is the alpha its shader writes."""
+        """Forge's glass: one colour (its control picture's mean along its gradient), roughness and metal. How
+        see-through it is is not settled: its alpha picture holds the number in the object's name (0.83 for Glass
+        Transparent 80%, 0.13 for 10%) and the shader writes it to alpha as it is, which an ordinary blend would make
+        83% solid; the pane is shown as the name has it, as transparent as the picture says, until the game's blend
+        is known."""
         colours = [probed.at(offset, 3) for offset in (at.bottom, at.mid, at.top)]
         mean, solid = self.mean(probed.textures.get(at.control)), self.mean(probed.textures.get(at.alpha))
         black, white, metallic = probed.one(at.black), probed.one(at.white), probed.one(at.metallic)
         if None in colours or None in (mean, solid, black, white, metallic):
             return None
         look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2),
-                    round(_clamp(metallic), 2), alpha=round(_clamp(solid[0]), 2))
-        return Paint(look, "its glass shader's colour, roughness, metal and alpha picture")
+                    round(_clamp(metallic), 2), alpha=round(_clamp(1 - solid[0]), 2))
+        return Paint(look, "its glass shader's colour, roughness and metal; its alpha picture read as transparency (not settled)")
 
     def bridge_look(self, probed, at):
         """A light bridge's panel: hard light of one colour, which is all it shows, as dense as its shader makes it
