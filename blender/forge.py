@@ -107,3 +107,90 @@ class Tally:
         if self.placed == 0:
             return "None of the map's objects within the radius has a mesh."
         return None
+
+
+def export_options(path, draco):
+    """What the glTF exporter is asked for: the selected objects as one GLB of geometry only. No materials, so no
+    texture coordinates or vertex colours either (a materials step turns them on). Draco makes the file several times
+    smaller, but a three.js GLTFLoader reads it only with a DRACOLoader set."""
+    return {
+        "filepath": path, "export_format": "GLB", "use_selection": True, "export_apply": False, "export_animations": False,
+        "export_materials": "NONE", "export_texcoords": False, "export_vertex_color": "NONE", "export_skins": False,
+        "export_morph": False, "export_draco_mesh_compression_enable": bool(draco),
+    }
+
+
+class Court:
+    """Puts a map's objects into Blender. `blender` is what court.py gives it of Blender and Ekur:
+    import_model(path) (a model's mesh objects), new_object(name, mesh), the masters and court collections, the
+    blockers (material names) and incorrect (object ids) lists of Ekur's constants, quaternion(rows), and
+    moved(position, location, scale, quaternion): a position plus a mesh's own offset, scaled and turned."""
+
+    def __init__(self, data, definitions, blender):
+        self.data = data
+        self.definitions = definitions
+        self.blender = blender
+        self.imported = {}
+        self.tally = Tally()
+
+    def sources(self, model):
+        """The model's meshes, imported once into the masters collection (which is not exported: the court's objects
+        share its meshes); None when the data folder lacks its file."""
+        if model not in self.imported:
+            path = model_file(self.data, model)
+            meshes = None if path is None else list(self.blender.import_model(str(path)))
+            for mesh in meshes or []:
+                for collection in list(mesh.users_collection):
+                    collection.objects.unlink(mesh)
+                self.blender.masters.objects.link(mesh)
+            # A materials step goes here: Ekur's import_materials on each mesh, with the representation's style as the
+            # coating, before the meshes are shared. Until then the GLB is geometry only (export_options).
+            self.imported[model] = meshes
+        return self.imported[model]
+
+    def blocker(self, mesh):
+        return any(slot.material and slot.material.name in self.blender.blockers for slot in mesh.material_slots)
+
+    def place(self, item, rep, meshes):
+        """One object of the map: an instance of each of its meshes, where the map puts it. How many were placed."""
+        quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
+        count = 0
+        for mesh in parts(meshes, item.variant):
+            if mesh.data is None or self.blocker(mesh):
+                continue
+            instance = self.blender.new_object(str(rep["name"]), mesh.data)  # the mesh is shared: one copy a model in the file
+            instance.location = self.blender.moved(item.position, mesh.location, item.scale, quat)
+            instance.rotation_mode = "QUATERNION"
+            instance.rotation_quaternion = quat
+            instance.scale = item.scale
+            self.blender.court.objects.link(instance)
+            count += 1
+        return count
+
+    def add(self, objects, radius):
+        """Every object of the map within the radius; the tally says what became of them."""
+        for item in objects:
+            if not near(item.position, radius):
+                continue
+            self.tally.objects += 1
+            rep = representation(self.definitions.get(str(item.global_id)), item.variant, item.global_id in self.blender.incorrect)
+            if rep is None:
+                continue
+            model = str(rep["model"])
+            meshes = self.sources(model)
+            if meshes is None:
+                self.tally.skipped += 1
+                self.tally.missing.add(model)
+                continue
+            self.tally.models.add(model)
+            count = self.place(item, rep, meshes)
+            self.tally.instances += count
+            self.tally.placed += 1 if count else 0
+        return self.tally
+
+    def root_all(self, root):
+        """Everything placed becomes a child of the root, which carries the court into the viewer's space (ROOT)."""
+        self.blender.court.objects.link(root)
+        for placed in list(self.blender.court.objects):
+            if placed is not root:
+                placed.parent = root

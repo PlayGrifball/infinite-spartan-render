@@ -1,5 +1,7 @@
 import json
 import math
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -147,3 +149,167 @@ def test_a_court_with_nothing_of_the_map_in_it_is_refused():
     assert "within the radius" in tally().problem()
     assert "data folder" in tally(objects=10, skipped=10).problem()
     assert "mesh" in tally(objects=10, models=("a",)).problem()
+
+
+class Links:
+    def __init__(self):
+        self.items = []
+
+    def link(self, item):
+        self.items.append(item)
+
+    def unlink(self, item):
+        self.items.remove(item)
+
+    def __iter__(self):
+        return iter(list(self.items))
+
+
+class Collection:
+    def __init__(self):
+        self.objects = Links()
+
+
+class Thing(dict):
+    """A Blender object as the court needs it: custom properties (the dict), a mesh, a place and material slots."""
+
+    def __init__(self, name, data="mesh", location=(0.0, 0.0, 0.0), materials=(), **props):
+        super().__init__(props)
+        self.name, self.data, self.location = name, data, location
+        self.material_slots = [SimpleNamespace(material=SimpleNamespace(name=m) if m else None) for m in materials]
+        self.users_collection = []
+        self.parent = None
+
+    def __eq__(self, other):
+        return self is other
+
+    __hash__ = object.__hash__
+
+
+def item(global_id, position=(0.0, 0.0, 0.0), variant=0, scale=(1.0, 1.0, 1.0)):
+    return SimpleNamespace(global_id=global_id, position=position, variant=variant, scale=scale,
+                           rotation_forward=(1.0, 0.0, 0.0), rotation_up=(0.0, 0.0, 1.0))
+
+
+def court_for(tmp_path, models, definitions, incorrect=()):
+    """A court over a data folder holding `models` (name to the meshes its import gives), and what was imported."""
+    (tmp_path / "models").mkdir(exist_ok=True)
+    for name in models:
+        (tmp_path / "models" / f"{name}.ekur").write_bytes(b"m")
+    imports = []
+    scene = Collection()
+
+    def import_model(path):
+        imports.append(path)
+        meshes = models[Path(path).stem]
+        for mesh in meshes:
+            scene.objects.link(mesh)
+            mesh.users_collection = [scene]
+        return meshes
+
+    blender = SimpleNamespace(
+        import_model=import_model, new_object=lambda name, data: Thing(name, data), masters=Collection(), court=Collection(),
+        blockers=["-878406789"], incorrect=list(incorrect), quaternion=lambda rows: ("quat", rows),
+        moved=lambda position, location, scale, quat: tuple(p + o * s for p, o, s in zip(position, location, scale)))
+    return forge.Court(tmp_path, definitions, blender), imports, scene
+
+
+def test_the_exporter_writes_one_glb_of_the_selected_geometry_without_materials_and_compresses_only_when_asked():
+    options = forge.export_options("out.glb", False)
+
+    assert (options["filepath"], options["export_format"], options["use_selection"]) == ("out.glb", "GLB", True)
+    assert (options["export_materials"], options["export_texcoords"], options["export_vertex_color"]) == ("NONE", False, "NONE")
+    assert options["export_draco_mesh_compression_enable"] is False
+    assert forge.export_options("out.glb", True)["export_draco_mesh_compression_enable"] is True
+
+
+def test_a_model_is_imported_once_and_its_meshes_are_shared_by_every_object_that_shows_it(tmp_path):
+    wall = Thing("wall", data="wall mesh")
+    court, imports, scene = court_for(tmp_path, {"fo_wall": [wall]}, {"1": {"representations": [rep("fo_wall")]}})
+
+    tally = court.add([item(1, (1.0, 2.0, 3.0)), item(1, (-4.0, 0.0, 3.0), scale=(2.0, 2.0, 2.0))], 30)
+
+    placed = court.blender.court.objects.items
+    assert len(imports) == 1
+    assert [p.data for p in placed] == ["wall mesh", "wall mesh"]
+    assert [p.location for p in placed] == [(1.0, 2.0, 3.0), (-4.0, 0.0, 3.0)]
+    assert placed[1].scale == (2.0, 2.0, 2.0) and placed[0].rotation_mode == "QUATERNION"
+    assert placed[0].rotation_quaternion == ("quat", forge.IDENTITY)
+    assert court.blender.masters.objects.items == [wall] and scene.objects.items == [], "the imported model is kept out of the export"
+    assert (tally.objects, tally.placed, tally.skipped, tally.instances, tally.models) == (2, 2, 0, 2, {"fo_wall"})
+
+
+def test_a_mesh_keeps_its_own_offset_in_the_model_scaled_with_the_object(tmp_path):
+    court, _, _ = court_for(tmp_path, {"m": [Thing("a", location=(1.0, 0.0, 0.5))]}, {"1": {"representations": [rep("m")]}})
+
+    court.add([item(1, (10.0, 0.0, 0.0), scale=(2.0, 1.0, 4.0))], 30)
+
+    assert court.blender.court.objects.items[0].location == (12.0, 0.0, 2.0)
+
+
+def test_objects_beyond_the_radius_are_left_out_and_not_counted(tmp_path):
+    court, _, _ = court_for(tmp_path, {"m": [Thing("a")]}, {"1": {"representations": [rep("m")]}})
+
+    tally = court.add([item(1, (31.0, 0.0, 0.0)), item(1, (0.0, 29.0, 500.0))], 30)
+
+    assert (tally.objects, tally.placed) == (1, 1)
+
+
+def test_an_object_whose_model_file_is_missing_is_skipped_and_named_and_the_rest_are_placed(tmp_path):
+    definitions = {"1": {"representations": [rep("here")]}, "2": {"representations": [rep("gone")]}}
+    court, _, _ = court_for(tmp_path, {"here": [Thing("a")]}, definitions)
+
+    tally = court.add([item(1), item(2), item(2)], 30)
+
+    assert (tally.objects, tally.placed, tally.skipped) == (3, 1, 2)
+    assert (tally.models, tally.missing) == ({"here"}, {"gone"})
+    assert tally.problem() is None
+
+
+def test_an_object_forge_has_no_model_for_is_counted_but_neither_placed_nor_skipped(tmp_path):
+    court, _, _ = court_for(tmp_path, {}, {})
+
+    tally = court.add([item(404)], 30)
+
+    assert (tally.objects, tally.placed, tally.skipped) == (1, 0, 0)
+
+
+def test_blockers_and_objects_without_a_mesh_are_not_placed(tmp_path):
+    meshes = [Thing("blocker", materials=[None, "-878406789"]), Thing("empty", data=None), Thing("seen", materials=["paint"])]
+    court, _, _ = court_for(tmp_path, {"m": meshes, "b": [Thing("only blocker", materials=["-878406789"])]},
+                            {"1": {"representations": [rep("m")]}, "2": {"representations": [rep("b")]}})
+
+    tally = court.add([item(1), item(2)], 30)
+
+    assert [p.name for p in court.blender.court.objects.items] == ["m"]
+    assert (tally.placed, tally.instances, tally.models) == (1, 1, {"m", "b"})
+
+
+def test_an_object_shows_only_the_meshes_of_its_variant(tmp_path):
+    meshes = [Thing("red", data="red", permutation_name=5), Thing("blue", data="blue", permutation_name=6)]
+    court, _, _ = court_for(tmp_path, {"m": meshes}, {"1": {"representations": [rep("m")]}})
+
+    court.add([item(1, variant=6)], 30)
+
+    assert [p.data for p in court.blender.court.objects.items] == ["blue"]
+
+
+def test_ekurs_incorrect_objects_show_their_first_model(tmp_path):
+    definitions = {"7": {"representations": [rep("first", 1), rep("second", 2)]}}
+    court, _, _ = court_for(tmp_path, {"first": [Thing("a")], "second": [Thing("b")]}, definitions, incorrect=[7])
+
+    tally = court.add([item(7, variant=99)], 30)
+
+    assert tally.models == {"first"}
+
+
+def test_everything_placed_hangs_under_the_root(tmp_path):
+    court, _, _ = court_for(tmp_path, {"m": [Thing("a")]}, {"1": {"representations": [rep("m")]}})
+    court.add([item(1), item(1)], 30)
+    root = Thing("court", data=None)
+
+    court.root_all(root)
+
+    placed = court.blender.court.objects.items
+    assert root in placed and root.parent is None
+    assert [p.parent for p in placed if p is not root] == [root, root]
