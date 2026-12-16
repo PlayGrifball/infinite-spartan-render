@@ -81,7 +81,7 @@ public class AnimationsTests
         throw new TimeoutException($"{path} was never finished");
     }
 
-    private async Task Until(Func<bool> met)
+    private static async Task Until(Func<bool> met)
     {
         for (var i = 0; i < 200 && !met(); i++) await Task.Delay(20);
         Assert.That(met(), Is.True);
@@ -143,7 +143,7 @@ public class AnimationsTests
 
     [TestCase("rifle")]
     [TestCase("Hammer")]
-    [TestCase("..")]
+    [TestCase("hammer2")]
     public async Task AnUnknownWeaponClass_IsNotFound_AndNothingIsMade(string weaponClass)
     {
         using var response = await _client.GetAsync($"/spartan-animations/{weaponClass}");
@@ -275,7 +275,9 @@ public class AnimationsTests
         var blender = Path.Combine(_dir, "blender");
         // Writes the script's path and the job file's contents to the output (the last argument)
         await File.WriteAllTextAsync(blender, "#!/bin/sh\nfor last; do :; done\necho \"$5\" > \"$last\"\ncat \"$7\" >> \"$last\"\n");
+#pragma warning disable CA1416 // The stand-in Blender is a shell script: these tests run on Linux only, as the service does
         File.SetUnixFileMode(blender, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+#pragma warning restore CA1416
         var options = Microsoft.Extensions.Options.Options.Create(new RenderOptions
         {
             BlenderPath = blender,

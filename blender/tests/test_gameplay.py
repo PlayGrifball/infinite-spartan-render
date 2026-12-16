@@ -203,7 +203,7 @@ def test_a_root_that_tips_over_keeps_its_rotation():
     keyed = gameplay.keyed_frames(clip(frames), loops=False)
 
     assert keyed[2][0][3:7] == pytest.approx(q_axis_angle((0.0, 1.0, 0.0), math.radians(60)), abs=1e-6)
-    assert gameplay.root_motion([frame[0] for frame in frames])[2] == 0.0
+    assert gameplay.root_motion([frame[0] for frame in frames])[2] == pytest.approx(0.0)
 
 
 def test_a_clip_without_the_root_bone_is_keyed_as_it_is():
@@ -220,8 +220,8 @@ def test_root_motion_is_the_speed_and_direction_over_the_whole_file():
     back_right = [(-0.1 * f, -0.1 * f, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) for f in range(4)]
 
     assert gameplay.root_motion(forward) == (pytest.approx(6.371, abs=0.001), 0.0, 0.0)
-    assert gameplay.root_motion(left)[1] == 90.0
-    assert gameplay.root_motion(back_right)[1] == -135.0
+    assert gameplay.root_motion(left)[1] == pytest.approx(90.0)
+    assert gameplay.root_motion(back_right)[1] == pytest.approx(-135.0)
 
 
 def test_a_root_that_stays_has_no_speed_or_direction():

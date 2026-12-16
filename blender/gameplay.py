@@ -252,6 +252,23 @@ def step_for(positions, rotations, count):
     return 1
 
 
+def posed(clip, frames, rests):
+    """Each bone's positions and rotations over the frames, by bone, for the tracks a clip has."""
+    replaces = clip.rest is not None
+    positions, rotations = {}, {}
+    for i in moved_bones(clip):
+        bone = clip.names[i]
+        if bone not in rests:
+            continue
+        at = [frame[i][0:3] for frame in frames]
+        turned = continuous([frame[i][3:7] for frame in frames])
+        if replaces or not all(same(p, rests[bone][0:3]) for p in at):
+            positions[bone] = at
+        if replaces or not all(same_turn(q, q_unit(rests[bone][3:7])) for q in turned):
+            rotations[bone] = turned
+    return positions, rotations
+
+
 class Animation:
     """A clip ready for the file: the frame of each key, and each track's values (one for a track that never changes)
     by (bone, "translation" or "rotation"), in the game's axes."""
@@ -265,19 +282,7 @@ def animation(name, layer, loops, clip, skeleton):
     what it leaves alone is plain to see: those bones go on playing the base clip. A base clip poses every bone, and
     leaves out the tracks that never leave the skeleton's rest pose, which a bone without a track keeps."""
     frames = keyed_frames(clip, loops)
-    replaces = clip.rest is not None
-    rests = dict(zip(skeleton.names, skeleton.rest))
-    positions, rotations = {}, {}
-    for i in moved_bones(clip):
-        bone = clip.names[i]
-        if bone not in rests:
-            continue
-        at = [frame[i][0:3] for frame in frames]
-        turned = continuous([frame[i][3:7] for frame in frames])
-        if replaces or not all(same(p, rests[bone][0:3]) for p in at):
-            positions[bone] = at
-        if replaces or not all(same_turn(q, q_unit(rests[bone][3:7])) for q in turned):
-            rotations[bone] = turned
+    positions, rotations = posed(clip, frames, dict(zip(skeleton.names, skeleton.rest)))
     step = step_for(list(positions.values()), list(rotations.values()), len(frames))
     keys = kept(len(frames), step)
     tracks = {}
@@ -428,8 +433,9 @@ def build(data, weapon_class, crouch=False, read=lambda path: Path(path).read_by
 
 def main(argv, data=None):
     started = time.monotonic()
+    # NOSONAR below: both paths are the service's own, the job file it wrote and the output path it chose
     job_path, out = argv[argv.index("--") + 1:][:2]
-    job = json.loads(Path(job_path).read_text())
+    job = json.loads(Path(job_path).read_text())  # NOSONAR
     weapon_class = job.get("WeaponClass")
     if weapon_class not in WEAPON_CLASSES:
         sys.exit(f"No such weapon class: {weapon_class}")
@@ -438,8 +444,8 @@ def main(argv, data=None):
     except NoClips as e:
         sys.exit(str(e))
     part = Path(f"{out}.{os.getpid()}.part")
-    part.write_bytes(built)
-    os.replace(part, out)
+    part.write_bytes(built)  # NOSONAR
+    os.replace(part, out)  # NOSONAR
     print("ISR_MISSING_CLIPS", json.dumps(missing), flush=True)
     print(f"ISR_PHASE export {time.monotonic() - started:.2f}", flush=True)
 

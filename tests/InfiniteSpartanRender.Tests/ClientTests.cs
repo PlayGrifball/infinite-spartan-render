@@ -208,8 +208,11 @@ public class ClientTests
 
         var file = await ClientFor(stub).GetSpartanAnimationsAsync("hammer");
 
-        Assert.That(file, Is.EqualTo(new byte[] { 7, 8 }));
-        Assert.That(stub.Requests.Select(r => (r.Method, r.Path)), Is.EqualTo(Enumerable.Repeat((HttpMethod.Get, "/spartan-animations/hammer"), 3)));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(file, Is.EqualTo(new byte[] { 7, 8 }));
+            Assert.That(stub.Requests.Select(r => (r.Method, r.Path)), Is.EqualTo(Enumerable.Repeat((HttpMethod.Get, "/spartan-animations/hammer"), 3)));
+        }
     }
 
     [Test]
@@ -229,8 +232,11 @@ public class ClientTests
 
         var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).GetSpartanAnimationsAsync("hammer", wait: TimeSpan.FromSeconds(1))))!;
 
-        Assert.That((e.StatusCode, e.RetryAfter), Is.EqualTo((HttpStatusCode.ServiceUnavailable, (TimeSpan?)TimeSpan.FromSeconds(60))));
-        Assert.That(stub.Requests, Has.Count.EqualTo(1));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((e.StatusCode, e.RetryAfter), Is.EqualTo((HttpStatusCode.ServiceUnavailable, (TimeSpan?)TimeSpan.FromSeconds(60))));
+            Assert.That(stub.Requests, Has.Count.EqualTo(1));
+        }
     }
 
     [TestCase(HttpStatusCode.NotFound, "No such weapon class; there are: hammer, sword, ball.")]
@@ -242,8 +248,11 @@ public class ClientTests
 
         var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).GetSpartanAnimationsAsync("rifle")))!;
 
-        Assert.That((e.StatusCode, e.Message), Is.EqualTo((code, message)));
-        Assert.That(stub.Requests, Has.Count.EqualTo(1));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((e.StatusCode, e.Message), Is.EqualTo((code, message)));
+            Assert.That(stub.Requests, Has.Count.EqualTo(1));
+        }
     }
 
     [Test]
