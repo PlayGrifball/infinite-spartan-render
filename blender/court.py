@@ -87,6 +87,8 @@ def image_mean(path):
 
 
 BAKE_UV = "bake"
+# The Principled inputs a bake's pictures feed.
+COLOUR, EMISSION = "Base Color", "Emission Color"
 
 
 def new_material(name, look, pictures=None):
@@ -96,12 +98,12 @@ def new_material(name, look, pictures=None):
     material.use_nodes = True
     tree = material.node_tree
     shader = tree.nodes["Principled BSDF"]
-    shader.inputs["Base Color"].default_value = (*look.color, 1.0)
+    shader.inputs[COLOUR].default_value = (*look.color, 1.0)
     shader.inputs["Roughness"].default_value = look.roughness
     shader.inputs["Metallic"].default_value = look.metallic
     shader.inputs["Alpha"].default_value = look.alpha
     if any(look.emissive):
-        shader.inputs["Emission Color"].default_value = (*look.emissive, 1.0)
+        shader.inputs[EMISSION].default_value = (*look.emissive, 1.0)
         shader.inputs["Emission Strength"].default_value = 1.0
     if look.alpha < 1:
         material.surface_render_method = "BLENDED"
@@ -112,7 +114,7 @@ def new_material(name, look, pictures=None):
         coordinates.uv_map = BAKE_UV
         tree.links.new(coordinates.outputs["UV"], picture.inputs["Vector"])
         tree.links.new(picture.outputs["Color"], shader.inputs[key])
-        if key == "Emission Color":
+        if key == EMISSION:
             shader.inputs["Emission Strength"].default_value = 1.0
     return material
 
@@ -229,12 +231,12 @@ def bake(mesh, slots, side, glow):
         slot.material = graph_material(slots[index]) if index in slots else blank
     select_only(mesh)
     pictures = {}
-    rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({"Base Color": bake_pass(mesh, "DIFFUSE", "sRGB", side)}))
+    rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({COLOUR: bake_pass(mesh, "DIFFUSE", "sRGB", side)}))
     if glow:
         emission = []
         rig.bake_alone(bpy.data.objects, mesh, lambda: emission.append(bake_pass(mesh, "EMIT", "sRGB", side)))
         if lit(emission[0]):
-            pictures["Emission Color"] = emission[0]
+            pictures[EMISSION] = emission[0]
         else:
             bpy.data.images.remove(emission[0])
     return pictures

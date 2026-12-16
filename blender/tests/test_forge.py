@@ -657,7 +657,7 @@ def test_a_layered_material_is_baked_from_its_graph_with_the_roughness_and_metal
     assert paint.graph == forge.Graph("5", 0, 0, False) and paint.real
     assert paint.look == forge.Look((1.0, 1.0, 1.0), roughness=0.4, metallic=1.0), "white under the picture; mask 0's red covers most"
     assert materials.paint_of("5", 7, 0).graph == forge.Graph("5", 7, 0, False), "in the style the object names"
-    assert materials.paint_of("5", 7, 0).look.roughness == 1.0
+    assert materials.paint_of("5", 7, 0).look.roughness == pytest.approx(1.0)
 
 
 def test_a_layered_material_whose_style_the_data_lacks_is_neutral_and_not_real(tmp_path):
@@ -680,10 +680,10 @@ def test_a_maps_own_material_repaints_the_layers_blender_puts_in_the_graph(tmp_p
     assert materials.paint_of("5", 0, 0).graph == forge.Graph("5", 0, 0, False), "an object with no material of the map's"
     assert materials.paint_of("5", 0, 12345) is materials.paint_of("5", 0, 0), "nor one the map does not hold"
     repainted = materials.repaint(900, 0, layer((0.5, 0.5, 0.5)))
-    assert repainted["mid_color"] == (0.0, 0.0, 1.0) and repainted["emissive_amount"] == 1.0, "glows with its colour at most"
+    assert repainted["mid_color"] == (0.0, 0.0, 1.0) and repainted["emissive_amount"] == pytest.approx(1.0), "glows with its colour at most"
     assert materials.repaint(900, 1, layer((0.5, 0.5, 0.5)))["mid_color"] == [0.5, 0.5, 0.5], "no swatch chosen"
     assert materials.repaint(900, 5, None) is None and materials.repaint(0, 0, None) is None
-    assert materials.repaint(0, 0, layer((0.5, 0.5, 0.5), emissive_amount=13.0))["emissive_amount"] == 1.0
+    assert materials.repaint(0, 0, layer((0.5, 0.5, 0.5), emissive_amount=13.0))["emissive_amount"] == pytest.approx(1.0)
     style = {"grime_swatch": layer((0.9, 0.9, 0.9)), "grime_amount": 1.0, "scratch_amount": 1.0, "regions": {}}
     assert materials.restyle(0, style) is style
     assert materials.restyle(900, style) == {"grime_swatch": layer((0.1, 0.1, 0.1)), "grime_amount": 0.5, "scratch_amount": 0.25, "regions": {}}

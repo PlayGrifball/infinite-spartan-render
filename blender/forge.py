@@ -445,8 +445,8 @@ class Materials:
     def repaint(self, custom, index, layer):
         """A layer of a material's style (its `index` counts from the base) as the map's own material `custom` (an id,
         0 for none) shows it: what Blender puts in Ekur's graph in its place."""
-        choices = self.custom[custom].layers if custom in self.custom else []
-        return picture_glow(forge_layer(layer, choices[index], self.swatches, self.palette) if index < len(choices) else layer)
+        choice = next(iter(self.custom[custom].layers[index:index + 1]), None) if custom in self.custom else None
+        return picture_glow(layer if choice is None else forge_layer(layer, choice, self.swatches, self.palette))
 
     def restyle(self, custom, style):
         """A style as the map's own material `custom` changes its grime and scratches."""
