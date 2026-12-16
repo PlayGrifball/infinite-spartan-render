@@ -184,7 +184,7 @@ A court is a job like a render: the same queue and the one slot (a court and a S
 limits (`MaxQueued`, `SubmitsPerMinute`, 503 and 429), the same optional `X-Api-Key`, and the same cache and sweep
 (`<cache>/courts/`). The id is a hash of the map's bytes, the radius, `draco`, the court scripts (`blender/court.py`,
 `blender/forge.py`, `blender/rig.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
-script or data folder exports it again. An export of a court takes about a minute (see below).
+script or data folder exports it again. An export of a court takes a minute or two (see below).
 
 `blender/court.py` reads the map with Ekur, and for every object within `radius` of the map's origin (measured on the
 ground) picks the model Ekur's own Forge map import picks, imports each model once and places the objects as nodes
@@ -218,23 +218,69 @@ through `TEXCOORD_0`, a fresh unwrap of the mesh (the game's own coordinates til
 material has no texture coordinates. A material that gives off light also has its emission baked
 (`emissiveTexture`), at the layer's own colour at most: the game's emissive amounts go far above 1, which a picture
 could only show as white. Roughness and metal are one factor each for a material, those of the layer that shows on
-most of it; there are no normal, roughness or metal pictures, and no vertex colours. A self-illuminated material is a
+most of it; a baked material has no normal, roughness or metal pictures, and there are no vertex colours. A
+self-illuminated material is a
 flat colour that glows with it. Decals are left out (one that shares a mesh with other materials is a material of
 alpha 0 and `alphaMode: MASK`, which draws nothing). Materials are named `court-<base colour>-r<roughness>-m<metallic>`,
 then `-e<emissive>`, `-a<alpha>` and, for a baked one, `-t<number of its picture set>`. Metals need something to
 reflect, so a viewer should set an environment map as well as lights.
+
+**Water, rocks, snow, ice, glass and hard light** have shaders Ekur's dump does not describe (`shader_type` Unknown, no textures
+listed). Their look is read from the dumper's research mode instead, when the data folder has its output
+(`<data>/probe`, see below): for every material of a shader it writes the constant buffer the pixel shader reads and
+its textures by the byte offset of their index in that buffer, and `forge.py` knows, for seven shaders, at which
+offsets the fields it needs are (the fields of the shader's own `$Globals` buffer, named in its bytecode). Nothing of
+these looks is a number of ours; where the game's shader does more than a glTF material can, the list says what is
+left out:
+
+- **Forge water** (the Water Plane objects): the base colour is the shader's `fog_color_btm`, the colour of deep
+  water, which is what the game shows where nothing lies under the plane; `water_roughness`; and the first of its two
+  wave normal pictures (`waterLayer1_normal_texture`) at `water_normalIntensity`, repeated over the plane. The
+  shader's reflection of the sky, refraction, foam, caustics, second wave layer and the waves' motion are left out.
+  The shader reads the picture at the world position times its transform (0.15), so it repeats every 20 m.
+- **Rocks**: a rock's shader blends three layers by a mask picture and their heights; its mask shows the third all
+  over, so that layer is the rock: its control picture's gradient channel run through the layer's bottom, middle and
+  top colours (`baseColorTexture`), its roughness channel between `roughness_black` and `roughness_white`
+  (`metallicRoughnessTexture`) and its normal picture (`normalTexture`), repeated over the mesh's own texture
+  coordinates as often as the layer's `uv_scale` says. The other two layers, the rock's own large normal picture and
+  the blend with the terrain under it are left out.
+- **Snow and ice** (snow clumps, ice sheets): the first of their shader's layers, the one under the others, made
+  the same way as a rock's; the layers over it (much the same colours), the snow the shader lays on faces that look
+  up, and the tint of the object's own colour picture are left out.
+- **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal. How
+  see-through it is is **not settled**: its alpha picture holds the number in the object's name (0.83 for Glass
+  Transparent 80%, 0.13 for 10%), the shader writes that picture to alpha as it is and the material's blend mode is
+  `AlphaBlend`, which read as an ordinary blend makes the 80% pane 83% solid and near black. The pane is shown as
+  its name has it instead, as transparent as the picture says (17% solid), and the log says so, until the game's
+  blend is known.
+- **Light bridges**: the game adds a bridge's light to what is behind it and hides nothing (its shaders write no
+  alpha), which glTF cannot do, so both of its meshes are a see-through glow. The panel is its `Color_Emissive`, as
+  its colour and its glow, as solid as the least density its shader gives the light (`Density_Add`); the patterns
+  that move over it are left out. The beam inside it is its tint, as solid as its soft-edged alpha picture times its mask
+  make it on the whole.
+
+These repeated pictures are small (512 px a side, made once for a material and shared by every object that shows it),
+read through `TEXCOORD_0`: the mesh's own coordinates scaled as the shader scales them, or for a flat water plane its
+own x and y, so such a plane has a mesh of its own. A material that repeats pictures is named `…-p<number>`. A mesh
+has one set of texture coordinates in the file, so a tiled material beside a baked one on the same mesh is its flat
+look.
+
+A rock's model carries the game's stand-in for a missing material (`shaders\missingruntime`) and a water plane's
+geometry no material at all: the game takes their material from the palette the object's variant names, which the
+dump does not carry. `forge.OWN` lists those materials for the two water planes and every rock in its default
+variant, read from the game's tags.
+
+The map's ball (Forge's Generic Ball) is left out: a viewer draws the ball where the film has it.
 
 What is **not** the game's look is a neutral grey (`court-808080-r80-m00`), see-through (`-a25`, `alphaMode: BLEND`)
 when the data says the material blends, and the export's log lists every material of the court with the surface it
 covers: `ISR_COURT_MATERIAL real|fallback <m2> <material> <why>`, largest first, then
 `ISR_COURT_SURFACE real <m2> fallback <m2>`. The fallbacks are:
 
-- materials whose shader Ekur's dump does not describe (`shader_type` Unknown, no textures listed): glass, light
-  bridges, ice, banners, some light casings and foliage;
-- the game's own stand-in for a material it could not load (`shaders\missingruntime`), which is what the default
-  materials of some models are in the data, the alpine rocks' among them (their real materials are of the first
-  kind);
-- Forge's water objects, which have no material in the data at all, and meshes without a material;
+- materials whose shader neither Ekur's dump nor `forge.py` describes: banners, some light casings and foliage,
+  and every one of the above when the data folder has no `probe` folder;
+- a rock in another variant than the default, and any other model whose material is the game's stand-in;
+- meshes without a material;
 - a material whose file, style or colour picture the data folder lacks.
 
 Two things about a map's own materials are read from the data and not proven against the game: a palette colour
@@ -242,16 +288,20 @@ replaces a swatch's three gradient colours in proportion to the layer's colour i
 the palette (254, 255) keeps the swatch's own colours (the firs and grass of maps are stored that way, so that much
 holds).
 
-A court of 169 placed objects (radius 40) is 14.6 MB, 1.9 MB of it 34 pictures, and takes 80 s to export: 40 s
-reading the models, 33 s baking; at radius 30 (110 objects) 7.1 MB and 55 s. With `"draco": true` the meshes are
+A court of 168 placed objects (radius 40) is 15.3 MB, 2.1 MB of it 37 pictures, and takes about 105 s to export: 60 s
+reading the models and making the repeated pictures (the game's own are up to 4096 px a side), 37 s baking; at
+radius 30 (109 objects) 7.7 MB and 64 s. With `"draco": true` the meshes are
 Draco-compressed (`KHR_draco_mesh_compression`), several times smaller; a three.js `GLTFLoader` reads such a file only
 after `setDRACOLoader(new DRACOLoader())` with the decoder's path set, so it is off unless asked for.
 
 The data folder needs, for courts: `forge_objects.json` (which model each Forge object shows) and, in `models/` and
 `runtime_geo/`, the `.ekur` model files of the objects of the maps to export. A folder trimmed to the Spartans has
 none of these. For the materials it also needs `forge_materials.json` (Forge's swatches and palette), `globals.json`,
-and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/`;
-what is missing of these makes a material neutral grey, not the export fail.
+and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/`; and for water, rocks, glass and
+light bridges the output of the dumper's research mode in `probe/` (`materials/` and `bitmaps/`), which a run of the
+dumper with `--probe-shader` for each of -1926097993, -1266602220, 2066876511, 2123813020, 1266253794, 1814234000 and
+1924643363, `--probe-depth 0` and the data folder as its `--save-path` writes.
+What is missing of these makes a material neutral grey, not the export fail.
 
 CI has no Forge data, so there the script runs in real Blender only as far as Ekur's map reader (a data folder without
 Forge data and a file that is no map are both refused); `forge.py`, which holds every decision that needs no Blender,

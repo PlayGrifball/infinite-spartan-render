@@ -602,11 +602,18 @@ class Paints:
     def __init__(self, means=None, surface=None):
         self.means = means or {}
         self.surface = surface or {}
-        self.read, self.made, self.painted, self.baked = [], [], [], []
+        self.read, self.made, self.painted, self.baked, self.tiled = [], [], [], [], []
 
     def image_mean(self, path):
         self.read.append(Path(path).name)
         return self.means.get(Path(path).name)
+
+    def new_tiled(self, name, look, tiles):
+        self.made.append(name)
+        return SimpleNamespace(name=name, look=look, tiles=tiles)
+
+    def tile(self, instance, tiles, scale):
+        self.tiled.append((instance, tiles, scale))
 
     def new_material(self, name, look, pictures=None):
         self.made.append(name)
@@ -875,3 +882,261 @@ def test_a_mesh_of_decals_only_is_not_placed(tmp_path):
 
     assert [p.data for p in court.blender.court.objects.items] == ["body"]
     assert (tally.placed, tally.instances) == (1, 1)
+
+
+def test_the_models_of_the_objects_of_a_name_are_found_in_any_category():
+    categories = [{"name": "Gameplay", "objects": [{"name": "Ball", "representations": [{"model": "b"}, {"model": 7}]}, {"name": "Flag", "representations": [{"model": "f"}]}],
+                   "sub_categories": [{"name": "Deep", "objects": [{"name": "Ball", "representations": [{"model": "c"}]}, {"name": "Ball"}]}]}]
+
+    assert forge.named_models(categories, "Ball") == {"b", "7", "c"}
+    assert forge.named_models(categories, "Hoop") == set() and forge.named_models(None, "Ball") == set()
+    assert forge.BALL == "Generic Ball"
+
+
+def probe(data, name, shader, fields, textures=None, rows=45):
+    """A material as the dumper's research mode writes it: `fields` {byte offset: floats} in a buffer of zeros,
+    `textures` {byte offset: bitmap}, each bitmap with a picture among the probe's own."""
+    constants = [0.0] * (rows * 4)
+    for offset, values in fields.items():
+        constants[offset // 4:offset // 4 + len(values)] = values
+    for folder in ("materials", "bitmaps"):
+        (data / "probe" / folder).mkdir(parents=True, exist_ok=True)
+    for bitmap in (textures or {}).values():
+        (data / "probe" / "bitmaps" / f"{bitmap}_0.png").write_bytes(b"p")
+    found = {"shader": shader, "post_process": [{"constants": [constants[i:i + 4] for i in range(0, len(constants), 4)],
+                                                 "textures": [{"bitmap": bitmap, "parameter_index": offset} for offset, bitmap in (textures or {}).items()]}]}
+    (data / "probe" / "materials" / f"{name}.json").write_text(json.dumps(found))
+    return data
+
+
+def test_a_probed_material_is_its_constants_by_byte_offset_and_its_textures_by_theirs():
+    probed = forge.read_probed({"shader": 5, "post_process": [{"constants": [[1, 2, 3, 4], [5, 6, 7, 8]], "textures": [{"bitmap": 30, "parameter_index": 40}]}]})
+
+    assert probed == forge.Probed(5, (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0), {40: 30})
+    assert probed.at(4, 3) == (2.0, 3.0, 4.0) and probed.at(16) == (5.0,) and probed.one(28) == pytest.approx(8.0)
+    assert probed.at(24, 3) is None and probed.one(32) is None, "the buffer ends before them"
+
+
+@pytest.mark.parametrize("found", [None, {}, {"post_process": []}, {"post_process": [{"constants": []}]}])
+def test_a_material_the_probe_holds_no_constants_of_is_not_read(found):
+    assert forge.read_probed(found) is None
+
+
+def test_a_gradient_runs_from_its_bottom_colour_through_the_middle_one_to_the_top_one():
+    bottom, mid, top = (0.0, 0.0, 0.0), (0.2, 0.4, 0.6), (1.0, 1.0, 1.0)
+
+    assert forge.gradient(bottom, mid, top, 0.0) == pytest.approx(bottom)
+    assert forge.gradient(bottom, mid, top, 0.5) == pytest.approx(mid)
+    assert forge.gradient(bottom, mid, top, 1.0) == pytest.approx(top)
+    assert forge.gradient(bottom, mid, top, 0.25) == pytest.approx((0.1, 0.2, 0.3))
+    assert forge.gradient(bottom, mid, top, 0.75) == pytest.approx((0.6, 0.7, 0.8))
+
+
+def test_a_colour_picture_stores_its_gradient_srgb_encoded_level_by_level():
+    table = forge.gradient_picture((0.0, 0.0, 0.0), (0.5, 0.5, 0.5), (1.0, 1.0, 1.0))
+
+    assert len(table) == forge.STEPS == 256
+    assert table[0] == pytest.approx((0.0, 0.0, 0.0)) and table[255] == pytest.approx((1.0, 1.0, 1.0))
+    assert all(forge.linear(stored) == pytest.approx(level / 255, abs=1e-6) for level, (stored, _, _) in enumerate(table)), "what is stored reads back as the gradient"
+    assert forge.encoded(0.002) == pytest.approx(0.002 * 12.92) and forge.encoded(2.0) == pytest.approx(1.0)
+
+
+def test_a_normal_texel_gets_its_z_back_its_y_turned_over_and_the_materials_strength():
+    assert forge.normal_texel(0.5, 0.5, 1.0) == pytest.approx((0.5, 0.5, 1.0)), "flat"
+    x, y, z = forge.normal_texel(0.8, 0.5, 1.0)
+    assert (x, y) == pytest.approx((0.8, 0.5)) and (z * 2 - 1) == pytest.approx(math.sqrt(1 - 0.6 ** 2))
+    assert forge.normal_texel(0.5, 0.8, 1.0)[1] == pytest.approx(0.2), "the game's y points down the picture"
+    assert forge.normal_texel(0.8, 0.5, 0.5)[0] == pytest.approx(0.65), "half as steep"
+    assert forge.normal_texel(1.0, 1.0, 2.0)[2] == pytest.approx(0.5), "a slope beyond a unit vector has no z left"
+
+
+def test_tiled_coordinates_repeat_as_often_as_the_game_does_and_blenders_run_up_the_picture():
+    assert forge.repeats((3.0, 2.0), (0.0, 0.0)) == ((3.0, 2.0), (0.0, -1.0))
+    times, plus = forge.repeats((2.0, 2.0), (0.5, 0.25))
+    game = (0.3 * 2.0 + 0.5, 0.6 * 2.0 + 0.25)  # where the game reads the picture for its coordinates (0.3, 0.6)
+    ours = (0.3 * times[0] + plus[0], (1 - 0.6) * times[1] + plus[1])  # Blender holds the same place as (0.3, 1 - 0.6)
+    assert ours == pytest.approx((game[0], 1 - game[1]))
+    assert forge.flat_repeats((0.15, 0.25), (100.0, 10.0, 1.0)) == (15.0, 2.5)
+
+
+WAVES = {forge.WATER_AT.deep: [0.2, 0.3, 0.25, 0.0], forge.WATER_AT.roughness: [0.04], forge.WATER_AT.transform: [0.15, 0.15, 0.0, 0.0], forge.WATER_AT.strength: [0.5]}
+
+
+def test_water_is_its_shaders_deep_colour_and_roughness_with_its_waves_repeated_over_the_plane(tmp_path):
+    data = probe(data_with(tmp_path), "77", forge.WATER_SHADER, WAVES, {forge.WATER_AT.normal: 40})
+    materials = forge.Materials(data, None, None, Paints())
+
+    paint = materials.paint_of("77", 0, 0)
+
+    assert paint.look == forge.Look((0.2, 0.3, 0.25), 0.04) and paint.real and "water shader" in paint.why
+    assert paint.tiles == forge.Tiles(normal=(str(data / "probe" / "bitmaps" / "40_0.png"), 0.5), source=forge.FLAT, scale=(0.15, 0.15))
+
+
+def test_water_without_its_wave_picture_is_its_colour_alone_and_without_its_colour_is_not_read(tmp_path):
+    data = probe(data_with(tmp_path, {"78": UNKNOWN}), "77", forge.WATER_SHADER, WAVES)
+    probe(data, "78", forge.WATER_SHADER, {}, rows=4)
+    materials = forge.Materials(data, None, None, Paints())
+
+    assert materials.paint_of("77", 0, 0).tiles is None and materials.paint_of("77", 0, 0).real
+    assert materials.paint_of("78", 0, 0) == forge.Paint(forge.NEUTRAL, "its shader is not in the data (Unknown, Opaque)", False)
+
+
+STONE = {forge.ROCK_AT.bottom: [0.0, 0.0, 0.0], forge.ROCK_AT.mid: [0.2, 0.2, 0.2, 0.0], forge.ROCK_AT.top: [0.4, 0.4, 0.4, 0.0],
+         forge.ROCK_AT.black: [0.2], forge.ROCK_AT.white: [1.0], forge.ROCK_AT.strength: [1.0], forge.ROCK_AT.scale: [3.0, 3.0], forge.ROCK_AT.offset: [0.0, 0.5]}
+
+
+def test_a_rock_repeats_its_top_layers_colours_roughness_and_bumps(tmp_path):
+    data = probe(data_with(tmp_path, {"80": UNKNOWN}), "80", forge.ROCK_SHADER, STONE, {forge.ROCK_AT.control: 50, forge.ROCK_AT.normal: 51})
+    materials = forge.Materials(data, None, None, Paints({"50_0.png": (0.5, 1.0, 0.3, 0.25)}))
+
+    paint = materials.paint_of("80", 0, 0)
+
+    control, bumps = str(data / "probe" / "bitmaps" / "50_0.png"), str(data / "probe" / "bitmaps" / "51_0.png")
+    assert paint.tiles == forge.Tiles((control, (0.0, 0.0, 0.0), (0.2, 0.2, 0.2), (0.4, 0.4, 0.4)), (bumps, 1.0), (control, 0.2, 1.0), forge.FIRST, (3.0, 3.0), (0.0, 0.5))
+    assert paint.look.color == pytest.approx((0.1, 0.1, 0.1)) and paint.look.roughness == pytest.approx(0.6), "what the pictures come to on the whole"
+    assert paint.real and paint.graph is None
+
+
+def test_a_rock_reads_the_second_coordinates_when_its_layer_says_so_and_needs_its_control_picture(tmp_path):
+    data = probe(data_with(tmp_path), "80", forge.ROCK_SHADER, {**STONE, forge.ROCK_AT.second: [1e-45], forge.ROCK_AT.transform: [2.0, 0.5, 0.25, 0.0]}, {forge.ROCK_AT.control: 50})
+    probe(data, "81", forge.ROCK_SHADER, STONE)
+    materials = forge.Materials(data, None, None, Paints({"50_0.png": (0.5, 1.0, 0.3, 0.25)}))
+
+    assert materials.paint_of("80", 0, 0).tiles.source == forge.SECOND and materials.paint_of("80", 0, 0).tiles.normal is None
+    assert materials.paint_of("81", 0, 0) == forge.Paint(forge.NEUTRAL, "not in the data", False)
+
+
+def test_glass_is_one_colour_as_transparent_as_its_alpha_picture_says_and_says_that_is_not_settled(tmp_path):
+    fields = {forge.GLASS_AT.bottom: [0.0, 0.0, 0.0], forge.GLASS_AT.mid: [0.04, 0.06, 0.05, 0.0], forge.GLASS_AT.top: [1.0, 1.0, 1.0, 0.0],
+              forge.GLASS_AT.black: [0.2], forge.GLASS_AT.white: [0.6], forge.GLASS_AT.metallic: [1.0]}
+    data = probe(data_with(tmp_path), "90", forge.GLASS_SHADER, fields, {forge.GLASS_AT.control: 60, forge.GLASS_AT.alpha: 61})
+    probe(data, "91", forge.GLASS_SHADER, fields, {forge.GLASS_AT.control: 60})
+    materials = forge.Materials(data, None, None, Paints({"60_0.png": (0.25, 1.0, 0.2, 0.5), "61_0.png": (0.8, 0.8, 0.8, 1.0)}))
+
+    paint = materials.paint_of("90", 0, 0)
+
+    assert paint.look == forge.Look((0.04, 0.06, 0.05), 0.3, 1.0, alpha=0.2) and paint.real and paint.tiles is None
+    assert "not settled" in paint.why
+    assert not materials.paint_of("91", 0, 0).real, "without its alpha picture it is not read"
+
+
+def test_a_light_bridge_is_hard_light_of_its_own_colour_at_its_least_density(tmp_path):
+    fields = {forge.BRIDGE_AT.glow: [0.0, 0.4, 0.8], forge.BRIDGE_AT.strength: [1.0], forge.BRIDGE_AT.least: [0.15], forge.BRIDGE_AT.opacity: [1.0]}
+    data = probe(data_with(tmp_path), "95", forge.BRIDGE_SHADER, fields)
+    probe(data, "96", forge.BRIDGE_SHADER, fields, rows=8)
+    materials = forge.Materials(data, None, None, Paints())
+
+    assert materials.paint_of("95", 0, 0).look == forge.Look((0.0, 0.4, 0.8), emissive=(0.0, 0.4, 0.8), alpha=0.15)
+    assert not materials.paint_of("96", 0, 0).real, "a buffer that ends before its fields is not read"
+
+
+def test_a_light_beam_glows_with_its_tint_as_solid_as_its_alpha_picture_and_mask_make_it(tmp_path):
+    fields = {forge.BEAM_AT.tint: [0.1, 0.3, 2.0], forge.BEAM_AT.strength: [1.0], forge.BEAM_AT.bias: [-0.2]}
+    data = probe(data_with(tmp_path), "97", forge.BEAM_SHADER, fields, {forge.BEAM_AT.alpha: 70, forge.BEAM_AT.mask: 71})
+    probe(data, "98", forge.BEAM_SHADER, fields, {forge.BEAM_AT.alpha: 70})
+    materials = forge.Materials(data, None, None, Paints({"70_0.png": (0.7, 0.7, 0.7, 1.0), "71_0.png": (0.5, 0.5, 0.5, 1.0)}))
+
+    assert materials.paint_of("97", 0, 0).look == forge.Look((0.1, 0.3, 1.0), emissive=(0.1, 0.3, 1.0), alpha=0.21)
+    assert not materials.paint_of("98", 0, 0).real
+
+
+def test_a_shader_that_is_not_one_read_here_stays_neutral(tmp_path):
+    data = probe(data_with(tmp_path, {"99": UNKNOWN}), "99", 12345, WAVES)
+
+    assert forge.Materials(data, None, None, Paints()).paint_of("99", 0, 0) == forge.Paint(forge.NEUTRAL, "its shader is not in the data (Unknown, Opaque)", False)
+
+
+def test_a_picture_is_the_probes_own_before_the_dumps(tmp_path):
+    data = probe(data_with(tmp_path, bitmaps=["40_0.png", "41_0.png"]), "77", forge.WATER_SHADER, WAVES, {forge.WATER_AT.normal: 40})
+    materials = forge.Materials(data, None, None, Paints())
+
+    assert materials.picture(40) == data / "probe" / "bitmaps" / "40_0.png" and materials.picture(41) == data / "bitmaps" / "41_0.png"
+    assert materials.picture(42) is None and materials.picture(None) is None
+
+
+def test_a_slot_without_a_material_or_with_the_stand_in_shows_the_objects_own_material(tmp_path, monkeypatch):
+    monkeypatch.setitem(forge.OWN, (1, 0), "77")
+    data = probe(data_with(tmp_path, {"5": UNKNOWN}), "77", forge.WATER_SHADER, WAVES)
+    materials = forge.Materials(data, WATER, None, Paints())
+
+    plane = materials.paints_of(Thing("plane"), {"model": "sea"}, item(1))
+    rock = materials.paints_of(Thing("rock", materials=[forge.STAND_INS[0] + ".001", "5"]), {"model": "rock"}, item(1))
+
+    assert [(paint.name, paint.real) for paint in plane] == [("77", True)]
+    assert [(paint.name, paint.real) for paint in rock] == [("77", True), (None, False)], "a material of its own stays"
+    assert materials.paints_of(Thing("plane"), {"model": "sea"}, item(2)) == [forge.WATER], "another object has no material of its own"
+
+
+def tiled(tmp_path, monkeypatch, meshes):
+    """Object 1 (model m, the meshes), whose own material is a rock's, placed twice: the Blender side and the materials."""
+    monkeypatch.setitem(forge.OWN, (1, 0), "80")
+    data = probe(data_with(tmp_path, {"5": layered(), "6": UNKNOWN}, stylelists=STYLELISTS, styles=STYLES), "80", forge.ROCK_SHADER, STONE,
+                 {forge.ROCK_AT.control: 50, forge.ROCK_AT.normal: 51})
+    probe(data, "6", forge.WATER_SHADER, WAVES, {forge.WATER_AT.normal: 40})
+    paints = Paints({"50_0.png": (0.5, 1.0, 0.3, 0.25)})
+    materials = forge.Materials(data, None, None, paints)
+    court, _, _ = court_for(tmp_path, {"m": meshes}, {"1": {"representations": [rep("m")]}}, materials=materials)
+    court.add([item(1), item(1, scale=(2.0, 2.0, 2.0))], 30)
+    return paints, materials, court.blender.court.objects.items
+
+
+def test_a_tiled_slot_gets_its_coordinates_and_one_material_for_everything_that_repeats_the_same_pictures(tmp_path, monkeypatch):
+    paints, materials, placed = tiled(tmp_path, monkeypatch, [Thing("rock", materials=[forge.STAND_INS[0]])])
+
+    tiles = materials.paint_of("80", 0, 0).tiles
+    assert paints.tiled == [(placed[0], tiles, (1.0, 1.0, 1.0)), (placed[1], tiles, (2.0, 2.0, 2.0))]
+    assert [(placed.index(instance), slot, material.name, material.tiles) for instance, slot, material in paints.painted] == \
+        [(0, 0, "court-1a1a1a-r60-m00-p0", tiles), (1, 0, "court-1a1a1a-r60-m00-p0", tiles)]
+    assert paints.made == ["court-1a1a1a-r60-m00-p0"]
+    assert materials.report()[0] == "ISR_COURT_MATERIAL real 3 80 its rock shader's top layer: colours, roughness and bumps"
+
+
+def test_a_mesh_with_a_baked_slot_or_pictures_that_repeat_another_way_shows_a_tiled_slot_flat(tmp_path, monkeypatch):
+    paints, _, _ = tiled(tmp_path, monkeypatch, [Thing("wall", materials=[forge.STAND_INS[0], "5"]), Thing("shore", materials=[forge.STAND_INS[0], "6"])])
+
+    assert [instance.name for instance, _, _ in paints.tiled] == ["m", "m"], "the shore's rock, on both objects; never the wall's"
+    names = [(slot, material.name) for _, slot, material in paints.painted]
+    assert names[:3] == [(0, "court-1a1a1a-r60-m00"), (0, "court-1a1a1a-r60-m00-p0"), (1, "court-334c40-r04-m00")], \
+        "beside a baked slot the rock is its flat look; the water beside a rock repeats another way, so it is flat too"
+
+
+def test_a_rocks_pictures_repeat_by_its_layers_scale_and_its_pictures_transform_together(tmp_path):
+    data = probe(data_with(tmp_path), "80", forge.ROCK_SHADER, {**STONE, forge.ROCK_AT.transform: [2.0, 0.5, 0.25, 0.0]}, {forge.ROCK_AT.control: 50})
+
+    tiles = forge.Materials(data, None, None, Paints({"50_0.png": (0.5, 1.0, 0.3, 0.25)})).paint_of("80", 0, 0).tiles
+
+    assert (tiles.scale, tiles.offset) == ((6.0, 1.5), (0.25, 0.5))
+
+
+@pytest.mark.parametrize("shader, at", [(forge.SNOW_SHADER, forge.SNOW_AT), (forge.ICE_SHADER, forge.ICE_AT)])
+def test_snow_and_ice_repeat_their_first_layer_over_the_meshs_first_coordinates(tmp_path, shader, at):
+    fields = {at.bottom: [0.5, 0.6, 0.7], at.mid: [0.6, 0.7, 0.8], at.top: [0.8, 0.9, 1.0], at.black: [0.6], at.white: [0.4], at.strength: [1.0]}
+    data = probe(data_with(tmp_path), "85", shader, fields, {at.control: 52, at.normal: 53})
+
+    paint = forge.Materials(data, None, None, Paints({"52_0.png": (0.5, 1.0, 0.3, 1.0)})).paint_of("85", 0, 0)
+
+    assert paint.real and paint.why == f"{at.what}: colours, roughness and bumps" and "first layer" in at.what
+    assert (paint.tiles.source, paint.tiles.scale, paint.tiles.offset) == (forge.FIRST, (1.0, 1.0), (0.0, 0.0)), "a buffer without a transform repeats once"
+    assert paint.look == forge.Look((0.8, 0.9, 1.0), 0.5)
+
+
+def test_a_tiled_materials_pictures_are_made_from_the_games_channels():
+    numpy = pytest.importorskip("numpy")
+    source = numpy.array([[[0.0, 0.5, 0.3, 0.0], [1.0, 0.5, 0.3, 1.0]]], dtype=numpy.float32)  # one row of two texels
+
+    colour = forge.tile_texels(forge.COLOUR_TILE, ("p", (0.0, 0.0, 0.0), (0.5, 0.5, 0.5), (1.0, 1.0, 1.0)), source, numpy)
+    normal = forge.tile_texels(forge.NORMAL_TILE, ("p", 1.0), source, numpy)
+    rough = forge.tile_texels(forge.ROUGH_TILE, ("p", 0.2, 0.8, 1.0), source, numpy)
+
+    assert colour.shape == normal.shape == rough.shape == (1, 2, 3)
+    assert colour[0] == pytest.approx(numpy.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]])), "the gradient channel (alpha) picks the colour"
+    assert normal[0, 1].tolist() == pytest.approx([1.0, 0.5, 0.5]) and normal[0, 0].tolist() == pytest.approx([0.0, 0.5, 0.5])
+    assert rough[0] == pytest.approx(numpy.array([[1.0, 0.2, 1.0], [1.0, 0.8, 1.0]])), "roughness in green between its black and white, metal in blue"
+
+
+def test_tiled_coordinates_are_the_meshs_own_repeated_or_a_flat_surfaces_x_and_y_by_its_size():
+    numpy = pytest.importorskip("numpy")
+    own, flat = numpy.array([[0.0, 1.0], [0.5, 0.5]]), numpy.array([[-1.0, 1.0], [1.0, -1.0]])
+
+    assert forge.tile_coordinates(forge.Tiles(scale=(3.0, 3.0)), (9.0, 9.0, 9.0), own, flat) == pytest.approx(numpy.array([[0.0, 1.0], [1.5, -0.5]]))
+    assert forge.tile_coordinates(forge.Tiles(source=forge.FLAT, scale=(0.5, 0.25)), (10.0, 20.0, 1.0), own, flat) == pytest.approx(numpy.array([[-5.0, 5.0], [5.0, -5.0]]))
