@@ -89,6 +89,25 @@ public class ClientTests
     }
 
     [Test]
+    public async Task ARenderAPersonAskedFor_IsSentWithItsPriority_AndOneNobodyWaitsForWithout()
+    {
+        var stub = new Stub((_, _) => Reply(HttpStatusCode.Accepted, """{"id":"abc","state":"queued","output":"png","items":[]}"""));
+        var client = ClientFor(stub);
+
+        await client.SubmitAsync(new SpartanLoadout { Core = "Mark VII", Priority = SpartanPriority.Asked });
+        await client.SubmitSetAsync(new SpartanSetRequest { Core = "Mark VII", Stance = 1, Priority = SpartanPriority.Asked });
+        await client.SubmitAsync(new SpartanLoadout { Core = "Mark VII" });
+
+        var sent = stub.Requests.Select(r => JsonDocument.Parse(r.Body!).RootElement.GetProperty("priority")).ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(sent.Take(2).Select(p => p.GetString()), Is.All.EqualTo("asked"));
+            Assert.That(sent[2].ValueKind, Is.EqualTo(JsonValueKind.Null), "left out is a background render");
+            Assert.That(SpartanPriority.Background, Is.EqualTo("background"));
+        }
+    }
+
+    [Test]
     public async Task ABadLoadout_ThrowsWithTheApisMessage()
     {
         var stub = new Stub((_, _) => Reply(HttpStatusCode.BadRequest, """{"error":"core must be one of: Mark VII"}"""));

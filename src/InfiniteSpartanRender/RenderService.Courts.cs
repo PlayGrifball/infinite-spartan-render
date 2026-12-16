@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
-using System.Threading.Channels;
 
 namespace InfiniteSpartanRender;
 
@@ -9,17 +8,12 @@ namespace InfiniteSpartanRender;
 // the id of the same map's whole court when this one was asked for by a radius.
 public sealed record QueuedCourt(string Id, CourtJob Court, ActivityContext Parent, string? Caller, string? WholeId = null) : QueuedWork(Id, Parent, Caller);
 
-// Court exports (POST /courts): the same slots, cache and sweep as the renders, and a queue of their own behind the
-// renders'.
+// Court exports (POST /courts): the same slots, queue, cache and sweep as the renders.
 public sealed partial class RenderService
 {
     public const string CourtFailureMessage = "The court export failed; ask again, and report it if it keeps failing.";
 
     private readonly ConcurrentDictionary<string, JobStatus> _courts = new();
-
-    // The courts waiting for a slot, apart from the renders: a whole map takes minutes and a render seconds, so when
-    // a slot frees a waiting render is taken before a waiting court (TakeWork). Bounded by CourtMaxQueued.
-    private readonly Channel<QueuedCourt> _courtQueue = Channel.CreateUnbounded<QueuedCourt>();
 
     // The failed courts whose map can never give one (the script refused them: the map could not be read, has
     // nothing within the radius, or is more than a court may be): asked for again, they are answered as they failed,
@@ -90,7 +84,7 @@ public sealed partial class RenderService
     // At shutdown: the courts still waiting never run, so their maps go and their jobs are forgotten.
     private void DropWaitingCourts()
     {
-        while (_courtQueue.Reader.TryRead(out var court))
+        foreach (var court in _work.TakeCourts())
         {
             Interlocked.Decrement(ref _courtsWaiting);
             _courts.TryRemove(court.Id, out _);
@@ -226,7 +220,7 @@ public sealed partial class RenderService
         var o = options.Value;
         var map = CourtMapPath(id);
         var job = new CourtJob(map, request.WholeRadius(), request.Draco, o.CourtMaxObjects, o.CourtMaxPictures, o.CourtMaxMegapixels * 1_000_000L);
-        if (WriteCourtMap(id, map, request.Map ?? []) && _courtQueue.Writer.TryWrite(new QueuedCourt(id, job, Activity.Current?.Context ?? default, caller, wholeId)))
+        if (WriteCourtMap(id, map, request.Map ?? []) && _work.TryAdd(new QueuedCourt(id, job, Activity.Current?.Context ?? default, caller, wholeId), WorkClass.Court))
             return new CourtStatus(id, JobState.Queued, null, null);
         Interlocked.Decrement(ref _courtsWaiting);
         _courts.TryRemove(id, out _);
