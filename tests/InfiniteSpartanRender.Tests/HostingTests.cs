@@ -91,6 +91,7 @@ public class HostingTests
         "post /courts SubmitCourt: Ask for the court of a Forge map as a model (glb)",
         "get /courts/{id} GetCourtJob: The state of a court: queued, running, done (with what was placed) or failed",
         "get /courts/{id}/file GetCourtFile: The finished GLB",
+        "get /spartan-animations/{weaponClass} GetSpartanAnimations: The game's own Spartan clips for a weapon class (hammer, sword, ball) as an animation-only GLB",
     ];
 
     // Each schema's properties: T[] a list, {T} a dictionary, ? may be null
@@ -181,6 +182,25 @@ public class HostingTests
             Assert.That(content.GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(),
                 Is.EqualTo("#/components/schemas/" + schema));
             Assert.That(post.GetProperty("responses").EnumerateObject().Select(r => r.Name), Is.EquivalentTo(SubmitAnswers));
+        }
+    }
+
+    private static readonly string[] AnimationsAnswers = ["200", "404", "500", "503"];
+    private static readonly string[] AnimationsParameters = ["path weaponClass required", "query crouch optional"];
+
+    [Test]
+    public async Task TheOpenApiDocument_DescribesTheAnimationsRoute_ItsParametersAndAnswers()
+    {
+        var get = (await OpenApiDocument()).GetProperty("paths").GetProperty("/spartan-animations/{weaponClass}").GetProperty("get");
+        var parameters = get.GetProperty("parameters").EnumerateArray().Select(p =>
+            $"{p.GetProperty("in").GetString()} {p.GetProperty("name").GetString()} {(p.TryGetProperty("required", out var r) && r.GetBoolean() ? "required" : "optional")}");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(parameters, Is.EquivalentTo(AnimationsParameters));
+            Assert.That(get.GetProperty("responses").EnumerateObject().Select(r => r.Name), Is.EquivalentTo(AnimationsAnswers));
+            Assert.That(get.GetProperty("responses").GetProperty("503").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(),
+                Is.EqualTo("#/components/schemas/InfiniteSpartanRender.ErrorResponse"));
         }
     }
 

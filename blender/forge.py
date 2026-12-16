@@ -1,9 +1,11 @@
 """What a court export decides without Blender: which Forge objects are near the court, which model stands for each,
 how each is turned, the space the GLB is in, and how each material is shown: baked from the graph Ekur builds for it,
+made from the constants and pictures of a shader Ekur does not describe,
 or a flat stand-in when the data does not describe it. court.py does the Blender part."""
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 # An engine unit is 10 ft; the GLB is in meters.
@@ -331,6 +333,8 @@ NEUTRAL = Look((0.5, 0.5, 0.5))
 SEE_THROUGH = Look((0.5, 0.5, 0.5), alpha=0.25)
 # Forge's water objects have no material in the data at all.
 WATER_CATEGORY = "Water"
+# The ball of a ball game lies on the map as an object: the viewer draws the ball itself, where the film has it.
+BALL = "Generic Ball"
 # Forge's blockers stop players, vehicles or one team, and the game draws none of them.
 BLOCKER_CATEGORY = "Blockers"
 # Decals lie on another surface and show a picture: as a flat colour they would hide what is under them.
@@ -345,6 +349,15 @@ def _hex(color):
 
 def _clamp(value, low=0.0, high=1.0):
     return min(high, max(low, float(value)))
+
+
+def _colour(values):
+    return tuple(_clamp(value) for value in values)
+
+
+def _field(probed, offset, default):
+    """Two floats of a probed material's buffer, or the default where its shader has no such field."""
+    return default if offset is None else probed.at(offset, 2) or default
 
 
 def _mix(a, b, t):
@@ -383,6 +396,16 @@ def category_models(categories, name, inside=False):
         if here:
             found |= {str(rep["model"]) for entry in category.get("objects") or [] for rep in entry.get("representations") or []}
         found |= category_models(category.get("sub_categories"), name, here)
+    return found
+
+
+def named_models(categories, name):
+    """The models of the objects Forge lists under that name, in any category."""
+    found = set()
+    for category in categories or []:
+        found |= {str(rep["model"]) for entry in category.get("objects") or [] if entry.get("name") == name
+                  for rep in entry.get("representations") or []}
+        found |= named_models(category.get("sub_categories"), name)
     return found
 
 
@@ -508,13 +531,17 @@ class Graph(NamedTuple):
 
 
 class Paint(NamedTuple):
-    """How one material of an object is shown. `look` is the flat part, and all of it without a `graph`; with one the
-    colour is the picture baked from the graph, and the look gives the roughness and metal. `real` says whether that
-    is the game's own look, and `why` what it was made from, or what the data lacks."""
+    """How one material of an object is shown. `look` is the flat part, and all of it without a `graph` or `tiles`;
+    with a graph the colour is the picture baked from it, and the look gives the roughness and metal; with tiles (a
+    Tiles) the look is what the pictures repeated over the surface come to, for where they cannot be shown. `real`
+    says whether that is the game's own look, and `why` what it was made from, or what the data lacks. `name` is the
+    material it was decided from when that is not the mesh's own (an object's own material: OWN)."""
     look: Look
     why: str
     real: bool = True
     graph: Graph = None
+    tiles: tuple = None
+    name: str = None
 
 
 class Skin:
@@ -572,6 +599,156 @@ def restyle(style, custom, swatches):
                 grime_amount=custom.grime_amount, scratch_amount=custom.scratch_amount)
 
 
+# Shaders Ekur's dump does not describe (water, rock, glass, hard light). The dumper's research mode (--probe-shader)
+# writes, for every material of a shader, the constant buffer its pixel shader reads (rows of four floats) and its
+# textures by the byte offset of their index in that buffer, into <data>/probe. The offsets below are the fields of
+# each shader's own buffer ($Globals in its bytecode), under the names the shader gives them.
+PROBE = "probe"
+WATER_SHADER, ROCK_SHADER, GLASS_SHADER, BRIDGE_SHADER, BEAM_SHADER = -1926097993, -1266602220, 1266253794, 1814234000, 1924643363
+SNOW_SHADER, ICE_SHADER = 2066876511, 2123813020
+# fog_color_btm, water_roughness, waterLayer1_normal_texture (its index and its transform), water_normalIntensity
+WATER_AT = SimpleNamespace(deep=560, roughness=332, normal=40, transform=48, strength=96)
+# The third of a rock's three layers, which its mask shows all over: layer3_bottom_color, _mid_color, _top_color,
+# _control_map and _normal_map (their indices), the control map's transform, _uv_scale, _uv_offset, _use_uv2,
+# _roughness_black, _roughness_white, _normal_intensity
+ROCK_AT = SimpleNamespace(bottom=368, mid=352, top=336, control=380, normal=72, transform=400, scale=200, offset=192, second=220,
+                          black=320, white=316, strength=208, what="its rock shader's top layer")
+# The first layer of snow and of ice, the one under the others: the same fields of layer1 (it has no scale, offset or
+# second coordinates of its own)
+SNOW_AT = SimpleNamespace(bottom=128, mid=112, top=100, control=64, normal=32, transform=80, scale=None, offset=None, second=None,
+                          black=148, white=144, strength=140, what="its snow shader's first layer")
+ICE_AT = SimpleNamespace(bottom=96, mid=80, top=64, control=32, normal=0, transform=48, scale=None, offset=None, second=None,
+                         black=116, white=112, strength=108, what="its ice shader's first layer")
+# layer1_bottom_color, _mid_color, _top_color, _control_map, _roughness_black, _roughness_white, _metallic; alpha_map
+GLASS_AT = SimpleNamespace(bottom=112, mid=96, top=80, control=160, black=64, white=60, metallic=76, alpha=192)
+# Color_Emissive, Emissive_Mult, Density_Add, Global_Opacity
+BRIDGE_AT = SimpleNamespace(glow=48, strength=60, least=112, opacity=456)
+# diffuse_texture1_tint, alpha_map, alpha_multiplier, mask_texture, mask_texture_bias
+BEAM_AT = SimpleNamespace(tint=48, alpha=148, strength=188, mask=116, bias=144)
+SHADERS = {WATER_SHADER: ("water_look", WATER_AT), ROCK_SHADER: ("layer_look", ROCK_AT), SNOW_SHADER: ("layer_look", SNOW_AT),
+           ICE_SHADER: ("layer_look", ICE_AT), GLASS_SHADER: ("glass_look", GLASS_AT), BRIDGE_SHADER: ("bridge_look", BRIDGE_AT),
+           BEAM_SHADER: ("beam_look", BEAM_AT)}
+# The channels of a control picture ("rohg"): roughness, occlusion, height and where along its gradient the colour is.
+ROUGH_CHANNEL, GRADIENT_CHANNEL = 0, 3
+# The coordinates a tiled picture is read through: the mesh's first or second set, or the surface's own x and y.
+FIRST, SECOND, FLAT = "UV0", "UV1", "flat"
+
+
+class Probed(NamedTuple):
+    """A material as the dumper's research mode wrote it: its shader, its constant buffer as floats and its textures
+    {byte offset of the texture's index in the buffer: bitmap}."""
+    shader: int
+    constants: tuple
+    textures: dict
+
+    def at(self, offset, count=1):
+        """`count` floats at a byte offset of the buffer; None when the buffer ends before them."""
+        values = self.constants[offset // 4:offset // 4 + count]
+        return tuple(values) if len(values) == count else None
+
+    def one(self, offset):
+        value = self.at(offset)
+        return None if value is None else value[0]
+
+
+def read_probed(found):
+    """A probed material from its file's JSON; None when there is none or it holds no constants."""
+    stage = next(iter((found or {}).get("post_process") or []), None)
+    if not stage or not stage.get("constants"):
+        return None
+    constants = tuple(float(value) for row in stage["constants"] for value in row)
+    return Probed(found.get("shader"), constants, {int(t["parameter_index"]): t["bitmap"] for t in stage.get("textures") or []})
+
+
+def _positive(value):
+    """The value, or 0 below 0: written so that it also takes an array of them."""
+    return (abs(value) + value) / 2
+
+
+def gradient(bottom, mid, top, where):
+    """A layer's colour at a place along its gradient (0 the bottom colour, a half the middle one, 1 the top one)."""
+    low, high = _positive(1 - 2 * where), _positive(2 * where - 1)
+    return tuple(b * low + m * (1 - low - high) + t * high for b, m, t in zip(bottom, mid, top))
+
+
+def encoded(value):
+    """A linear value as the sRGB one a colour picture stores."""
+    c = _clamp(value)
+    return c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+
+
+STEPS = 256
+
+
+def gradient_picture(bottom, mid, top):
+    """What a gradient channel's 256 levels look like, as stored colours: the table a colour picture is made with."""
+    return [tuple(encoded(c) for c in gradient(bottom, mid, top, level / (STEPS - 1))) for level in range(STEPS)]
+
+
+def normal_texel(red, green, strength):
+    """A texel of a glTF normal picture from the game's two-channel one (x in red, y in green, z left out): the
+    slope scaled by the material's strength, y turned over (the game's points down the picture, glTF's up it) and z
+    put back. Takes numbers or arrays of them."""
+    x, y = (red * 2 - 1) * strength, (1 - green * 2) * strength
+    z = _positive(1 - x * x - y * y) ** 0.5
+    return (x + 1) / 2, (y + 1) / 2, (z + 1) / 2
+
+
+COLOUR_TILE, NORMAL_TILE, ROUGH_TILE = "colour", "normal", "rough"
+
+
+def tile_texels(kind, spec, source, numpy):
+    """One of a tiled material's pictures as rows of red, green and blue texels, from the rows of stored channels of
+    the game's picture it is made from (`source`, a numpy array; numpy is court.py's). `spec` is the Tiles' entry:
+    for the colours a control picture's gradient channel through the layer's three colours, sRGB-encoded; for the
+    normals the game's two channels made three; for the roughness (with the material's metal added to the entry) what
+    glTF reads: roughness in green, metal in blue."""
+    if kind == COLOUR_TILE:
+        levels = numpy.rint(source[..., GRADIENT_CHANNEL] * (STEPS - 1)).astype(numpy.int32)
+        return numpy.array(gradient_picture(*spec[1:4]), dtype=numpy.float32)[levels]
+    if kind == NORMAL_TILE:
+        return numpy.stack(normal_texel(source[..., 0], source[..., 1], spec[1]), axis=-1)
+    black, white, metallic = spec[1:4]
+    rough = numpy.clip(black + (white - black) * source[..., ROUGH_CHANNEL], 0.0, 1.0)
+    return numpy.stack([numpy.ones_like(rough), rough, numpy.full_like(rough, metallic)], axis=-1)
+
+
+def tile_coordinates(tiles, size, own, flat):
+    """The coordinates a mesh's tiled pictures are read through, corner by corner (numpy arrays): its `own` ones as
+    the game repeats the pictures over them, or for a flat surface its corners' x and y (`flat`) on an object `size`
+    times its mesh."""
+    if tiles.source == FLAT:
+        return flat * flat_repeats(tiles.scale, size)
+    times, plus = repeats(tiles.scale, tiles.offset)
+    return own * times + plus
+
+
+def repeats(scale, offset):
+    """What a mesh's texture coordinates are multiplied by, and what is added to them, for a picture the game repeats
+    `scale` times over them from `offset` on: Blender's run up a picture where the game's run down it."""
+    return (scale[0], scale[1]), (offset[0], 1 - scale[1] - offset[1])
+
+
+def flat_repeats(scale, size):
+    """How often a flat surface's pictures repeat along one unit of its mesh: `scale` times along an engine unit, and
+    the object is `size` times its mesh."""
+    return scale[0] * size[0], scale[1] * size[1]
+
+
+class Tiles(NamedTuple):
+    """The pictures a material repeats over a surface, each made from one of the game's own: `colour` (a control
+    picture's file, and the bottom, middle and top colours its gradient channel runs through), `normal` (a normal
+    picture's file and its strength) and `rough` (a control picture's file, and the roughness its black and white
+    stand for). `source` is what they are read through (FIRST, SECOND or FLAT), `scale` how often they repeat along
+    it (for FLAT: along an engine unit) and `offset` where they start."""
+    colour: tuple = None
+    normal: tuple = None
+    rough: tuple = None
+    source: str = FIRST
+    scale: tuple = (1.0, 1.0)
+    offset: tuple = (0.0, 0.0)
+
+
 class Materials:
     """Decides how each material of a court looks. `blender` is what court.py gives it: image_mean(path) (the mean
     red, green, blue and alpha of a picture as stored, or None), new_material(name, look, pictures) (pictures: what a
@@ -595,11 +772,18 @@ class Materials:
         self.means = {}
         self.skins = {}
         self.surface = {}
+        self.tiled = {}
+        self.frames = {}
+
+    def picture(self, bitmap):
+        """A bitmap's picture: the one the dumper's research mode wrote for a shader the dump does not describe, else
+        the dump's own; None when the data folder has neither."""
+        return None if bitmap is None else bitmap_file(Path(self.data, PROBE), bitmap) or bitmap_file(self.data, bitmap)
 
     def mean(self, bitmap):
         """The mean of a bitmap's picture, read once; None when the data folder lacks it."""
         if bitmap not in self.means:
-            path = None if bitmap is None else bitmap_file(self.data, bitmap)
+            path = self.picture(bitmap)
             self.means[bitmap] = None if path is None else self.blender.image_mean(str(path))
         return self.means[bitmap]
 
@@ -655,11 +839,85 @@ class Materials:
         color = tuple(_clamp(c) for c in info.get("color") or (1.0, 1.0, 1.0))
         return Paint(Look(color, emissive=tuple(c * _clamp(info.get("intensity", 1.0)) for c in color)), "its own light colour")
 
+    def water_look(self, probed, at):
+        """Forge's water: the colour of its depths (what it shows where nothing lies under it), its roughness, and
+        its first layer of waves repeated over the plane."""
+        deep, roughness = probed.at(at.deep, 3), probed.one(at.roughness)
+        if deep is None or roughness is None:
+            return None
+        waves, scale, strength = self.picture(probed.textures.get(at.normal)), probed.at(at.transform, 2), probed.one(at.strength)
+        tiles = Tiles(normal=(str(waves), strength), source=FLAT, scale=scale) if waves and strength and scale and all(scale) else None
+        return Paint(Look(_colour(deep), round(_clamp(roughness), 2)), "its water shader's deep colour, roughness and waves", tiles=tiles)
+
+    def layer_look(self, probed, at):
+        """A rock, snow or ice: the one of its shader's layers that shows all over (`at`), as that layer's control
+        picture run through its three colours, its roughness and its bumps, repeated as often as the shader repeats
+        them (the layer's own scale and offset, where it has them, and its picture's transform)."""
+        colours = [probed.at(offset, 3) for offset in (at.bottom, at.mid, at.top)]
+        control, mean = self.picture(probed.textures.get(at.control)), self.mean(probed.textures.get(at.control))
+        black, white = probed.one(at.black), probed.one(at.white)
+        if None in colours or mean is None or black is None or white is None:
+            return None
+        bumps, strength = self.picture(probed.textures.get(at.normal)), probed.one(at.strength)
+        scale, offset = _field(probed, at.scale, (1.0, 1.0)), _field(probed, at.offset, (0.0, 0.0))
+        transform = probed.at(at.transform, 4)
+        if not transform or not (transform[0] and transform[1]):  # a picture without a transform of its own repeats once
+            transform = (1.0, 1.0, 0.0, 0.0)
+        tiles = Tiles((str(control), *colours), (str(bumps), strength) if bumps and strength else None, (str(control), black, white),
+                      SECOND if at.second is not None and probed.one(at.second) else FIRST,
+                      (scale[0] * transform[0], scale[1] * transform[1]), (offset[0] + transform[2], offset[1] + transform[3]))
+        look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2))
+        return Paint(look, f"{at.what}: colours, roughness and bumps", tiles=tiles)
+
+    def glass_look(self, probed, at):
+        """Forge's glass: one colour (its control picture's mean along its gradient), roughness and metal. How
+        see-through it is is not settled: its alpha picture holds the number in the object's name (0.83 for Glass
+        Transparent 80%, 0.13 for 10%) and the shader writes it to alpha as it is, which an ordinary blend would make
+        83% solid; the pane is shown as the name has it, as transparent as the picture says, until the game's blend
+        is known."""
+        colours = [probed.at(offset, 3) for offset in (at.bottom, at.mid, at.top)]
+        mean, solid = self.mean(probed.textures.get(at.control)), self.mean(probed.textures.get(at.alpha))
+        black, white, metallic = probed.one(at.black), probed.one(at.white), probed.one(at.metallic)
+        if None in colours or None in (mean, solid, black, white, metallic):
+            return None
+        look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2),
+                    round(_clamp(metallic), 2), alpha=round(_clamp(1 - solid[0]), 2))
+        return Paint(look, "its glass shader's colour, roughness and metal; its alpha picture read as transparency (not settled)")
+
+    def bridge_look(self, probed, at):
+        """A light bridge's panel: hard light of one colour, which is all it shows, as dense as its shader makes it
+        at least (what its moving patterns add to that is left out)."""
+        glow, strength = probed.at(at.glow, 3), probed.one(at.strength)
+        least, opacity = probed.one(at.least), probed.one(at.opacity)
+        if None in (glow, strength, least, opacity):
+            return None
+        colour = _colour(c * strength for c in glow)
+        return Paint(Look(colour, emissive=colour, alpha=round(_clamp(least * opacity), 2)), "its hard light shader's colour and least density")
+
+    def beam_look(self, probed, at):
+        """A light bridge's beam, which the game adds to what is behind it: its tint as a glow (at the tint itself at
+        most, as a picture's glow), as solid as its soft-edged alpha picture and its mask make it on the whole."""
+        tint, strength, bias = probed.at(at.tint, 3), probed.one(at.strength), probed.one(at.bias)
+        soft, mask = self.mean(probed.textures.get(at.alpha)), self.mean(probed.textures.get(at.mask))
+        if None in (tint, strength, bias, soft, mask):
+            return None
+        colour = _colour(tint)
+        alpha = soft[0] * _clamp(mask[0] + bias) * strength
+        return Paint(Look(colour, emissive=colour, alpha=round(_clamp(alpha), 2)), "its light beam shader's tint, alpha picture and mask")
+
+    def shaded(self, name):
+        """A material of a shader the dump does not describe, from what the dumper's research mode wrote of it; None
+        when the data folder has none of that, the shader is not one read here or something it needs is missing."""
+        probed = read_probed(read_json(Path(self.data, PROBE, "materials", f"{name}.json")))
+        recipe, at = SHADERS.get(probed.shader, (None, None)) if probed else (None, None)
+        return getattr(self, recipe)(probed, at) if recipe else None
+
     def decide(self, name, style, custom):
         """How a material is shown, by the kind of shader the data says it has; None for one that is not (a decal)."""
         material = None if name in STAND_INS else self.definition(name)
         if material is None:
-            return Paint(NEUTRAL, "the game's stand-in for a material it lacks" if name in STAND_INS else "not in the data", False)
+            return (None if name in STAND_INS else self.shaded(name)) or \
+                Paint(NEUTRAL, "the game's stand-in for a material it lacks" if name in STAND_INS else "not in the data", False)
         kind = material.get("shader_type")
         if kind in DECALS:
             return None
@@ -672,7 +930,7 @@ class Materials:
         if kind == "SelfIllum":
             return self.glowing(material)
         blend = material.get("alpha_blend_mode", "Opaque")
-        return Paint(NEUTRAL if blend == "Opaque" else SEE_THROUGH, f"its shader is not in the data ({kind}, {blend})", False)
+        return self.shaded(name) or Paint(NEUTRAL if blend == "Opaque" else SEE_THROUGH, f"its shader is not in the data ({kind}, {blend})", False)
 
     def paint_of(self, name, style, material_id):
         """How a model's material is shown on an object: `name` is the material's (Blender may have numbered it),
@@ -683,30 +941,56 @@ class Materials:
             self.paints[key] = self.decide(*key)
         return self.paints[key]
 
-    def material(self, look, pictures=None, skin=None):
+    def material(self, look, pictures=None, skin=None, tiles=None):
         """The Blender material of a look: one for each look, shared by everything that looks so; a baked one is its
-        skin's alone."""
-        name = look.name() if skin is None else f"{look.name()}-t{skin}"
+        skin's alone, and a tiled one is shared by everything that repeats the same pictures the same way."""
+        name = look.name()
+        if tiles is not None:
+            name += f"-p{self.tiled.setdefault(tiles, len(self.tiled))}"
+        elif skin is not None:
+            name += f"-t{skin}"
         if name not in self.made:
-            self.made[name] = self.blender.new_material(name, look, pictures)
+            self.made[name] = self.blender.new_material(name, look, pictures) if tiles is None else self.blender.new_tiled(name, look, tiles)
         return self.made[name]
 
+    def own_paint(self, own, style, material_id):
+        paint = self.paint_of(own, style, material_id)
+        return paint and paint._replace(name=own)
+
     def paints_of(self, mesh, rep, item):
-        """The paint of each material slot of a mesh on a map object (a mesh always has one to paint; one without a
-        material is neutral, and a water object is neutral all over: Forge's water has no material in the data). None
-        when none of its materials is shown: such a mesh is not worth placing."""
-        slots = list(mesh.material_slots) or [None]
-        if str(rep.get("model")) in self.water:
-            return [WATER] * len(slots)
+        """The paint of each material slot of a mesh on a map object (a mesh always has one to paint). A slot without
+        a material, or with the game's stand-in for one, shows the object's own material where the object has one
+        (OWN); else a mesh without a material is neutral, and so is a water object all over. None when none of its
+        materials is shown: such a mesh is not worth placing."""
+        names = [slot.material.name if slot and slot.material else None for slot in list(mesh.material_slots) or [None]]
         style, material_id = rep.get("style", 0), getattr(item, "material_id", 0)
-        paints = [self.paint_of(slot.material.name, style, material_id) if slot and slot.material else NO_MATERIAL for slot in slots]
+        own = OWN.get((getattr(item, "global_id", None), getattr(item, "variant", None)))
+        if own is None and str(rep.get("model")) in self.water:
+            return [WATER] * len(names)
+        paints = []
+        for name in names:
+            if own is not None and (name is None or name.split(".")[0] in STAND_INS):
+                paints.append(self.own_paint(own, style, material_id))
+            else:
+                paints.append(NO_MATERIAL if name is None else self.paint_of(name, style, material_id))
         return paints if any(paints) else None
+
+    def unbaked(self, instance, mesh, paint, scale, skinned):
+        """The material of a slot that is not baked: its tiled one, with the coordinates that needs, when the mesh
+        can carry them, else its flat one."""
+        if paint.tiles is None or skinned or self.frames.setdefault(mesh.name, paint.tiles[3:]) != paint.tiles[3:]:
+            return self.material(paint.look)
+        self.blender.tile(instance, paint.tiles, scale)
+        return self.material(paint.look, tiles=paint.tiles)
 
     def dress(self, instance, mesh, paints, scale):
         """Paints an instance of a mesh, slot by slot, on its object: the mesh stays shared by objects of other
         materials. A flat slot is painted now, a baked one once its picture is (bake); a decal beside materials that
-        are shown is there, and not seen. The surface of each is counted for the report."""
+        are shown is there, and not seen. A tiled slot gets its pictures when the mesh has no baked slot and no slot
+        that repeats pictures another way (a mesh has one set of texture coordinates in the file), else its flat
+        look. The surface of each is counted for the report."""
         areas = list(self.blender.areas(mesh, scale))
+        skinned = any(paint is not None and paint.graph is not None for paint in paints)
         baked = {}
         for slot, paint in enumerate(paints):
             area = areas[slot] if slot < len(areas) else 0.0
@@ -714,12 +998,12 @@ class Materials:
                 self.blender.paint(instance, slot, self.material(HIDDEN))
                 continue
             name = mesh.material_slots[slot].material.name.split(".")[0] if slot < len(mesh.material_slots) and mesh.material_slots[slot].material else "-"
-            key = (name, paint.why, paint.real)
+            key = (paint.name or name, paint.why, paint.real)
             self.surface[key] = self.surface.get(key, 0.0) + area
-            if paint.graph is None:
-                self.blender.paint(instance, slot, self.material(paint.look))
-            else:
+            if paint.graph is not None:
                 baked[slot] = (paint, area)
+            else:
+                self.blender.paint(instance, slot, self.unbaked(instance, mesh, paint, scale, skinned))
         if baked:
             key = (mesh.name, tuple((slot, paint.graph) for slot, (paint, _) in baked.items()))
             skin = self.skins.setdefault(key, Skin(mesh, {slot: paint for slot, (paint, _) in baked.items()}))
@@ -929,3 +1213,41 @@ class Court:
         for placed in list(self.blender.court.objects):
             if placed is not root:
                 placed.parent = root
+
+# An object's own material, where its model has none or the game's stand-in for one: {(object, variant): material}.
+# The game takes it from the material palette the object's variant names, which the dump does not carry; these are
+# the palettes that name a material of a shader read here (the two water planes, and each rock in the variant a map
+# stores by default), read from the game's tags with the dumper's research mode.
+DEFAULT_VARIANT = 1120495519
+OWN = {(thing, DEFAULT_VARIANT): material for material, things in {
+    "-77141691": (-1990751545, -414884733),
+    "-2067344824": (-2038184581, -1418584172, -52133979, -26569928, 587667485, 1020008154, 1237302024),
+    "-2013216621": (-2066994573, -370548665, -263669555, 696150591, 1708640340, 1956545209, 2047488532),
+    "-1990361653": (-1600190957, -623124596, -608923979, -237488185, 836453594, 906312408, 2068056861),
+    "-1962333320": (-1814670706, -1199633408, -531530003, 157773966, 389561087, 892834596, 1981931021),
+    "-1727299487": (-1621053953, -1574092891, -1381857670, -294928196, 700857788, 977304953, 2043245326),
+    "-1583846407": (-1418057158, -1267055777, -17537832, 1191635031, 1256258313, 1535950428, 1902037207),
+    "-1474536479": (-2127492930, -1786323650, -1310595169, -1030104102, 55315362, 1212364087, 1902587622),
+    "-1190707879": (-1551314345, -1276771669, -1195911236, -671124120, -658254618, -631162232, 990822374),
+    "-913395505": (-1788087682, -1439422134, -737904837, -483618691, -411298947, 970316359, 2031507976),
+    "-680706294": (-856427697, -660642893, 463893312, 635231024, 849552049, 1137972971, 1756216113),
+    "-643979244": (-1094046084, -755969645, -598928316, -189279896, 992140588, 1941401960, 1952375295),
+    "-412233000": (-2120187886, -1575790870, -1243139546, -579761870, -85473346, 267709012, 1209018908),
+    "-332941676": (-1376531898, -1019954754, -400292641, 330109517, 524142540, 1047722046, 1143017283),
+    "-121293823": (-1886308403, -499246483, -403512679, -74922723, 32433901, 1319039586, 2145126493),
+    "79742284": (-360395851, 18911395, 240189424, 877335626, 1098097045, 1354863291, 1788115918),
+    "158750494": (-2137189496, -1983915860, -1661170890, -588415057, 80415170, 1048269080, 1539963162),
+    "165574963": (-1514901111, -962364181, -956199155, 697241012, 1048266527, 1911987990, 2114351914),
+    "467808767": (-802845598, -768127056, -728506015, 765147319, 1529349723, 1627118028, 2036077727),
+    "686699752": (-1554213874, 1148559722, 1470161378, 1582217019, 1687711537, 1979171534, 2001436665),
+    "810317834": (-2048057069, -453665744, -416461967, -280090707, -223934709, 947954639, 1208611533),
+    "846721422": (-1931847197, -1607963715, -1599682496, -1484112608, -973614490, -679471545, 738376018),
+    "1102166346": (-1717689578, -935312532, -841557003, 104888214, 523634536, 1504213608, 1535507286),
+    "1115441975": (-608096869, 625689052, 704374045, 1398909075, 1554113302, 1594176107, 2014297245),
+    "1213713378": (-1536841963, -813309069, -644420137, 304568000, 925775553, 1141287402, 1933259541),
+    "1538325400": (-1927885221, -1769603043, -1197297166, 81540265, 1255341472, 1375061790, 2128612671),
+    "1700730661": (-2128216670, -1470488868, -847195141, -464008717, 57604546, 825511813, 1017712650),
+    "1795772536": (-2049266511, -1699174246, -1653975283, -1241957150, -878477843, -330440355, 230300676),
+    "1888613052": (-1767551077, -1709550829, -1658217552, -142862479, 783352080, 793368941, 1188803818),
+    "1930007227": (-1136624030, -457598994, -12189487, 506229040, 729513625, 1047520077, 1224198617),
+}.items() for thing in things}

@@ -36,6 +36,10 @@ var set = await client.SubmitSetAsync(new SpartanSetRequest { Core = "Mark VII",
 set = await client.WaitAsync(set);
 foreach (var item in set.Items) File.WriteAllBytes($"{item.Name}.{item.Output}", await client.GetFileAsync(item));
 
+// The game's own clips for a weapon class ("hammer", "sword", "ball"): one animation-only GLB for every Spartan model.
+// The API makes it once; the call waits while it does (five minutes at most unless told otherwise).
+var clips = await client.GetSpartanAnimationsAsync("hammer");
+
 // The light model alone, for a viewer that shows several Spartans at once: a few MB, the stance clip only
 var lite = await client.RenderAsync(new SpartanLoadout { Core = "Mark VII", Output = "glb", Size = SpartanLoadout.Lite, Stance = 39388885 });
 
@@ -44,9 +48,9 @@ var court = await client.WaitAsync(await client.SubmitCourtAsync(new ForgeCourtR
 if (court.IsDone) File.WriteAllBytes("court.glb", await client.GetCourtFileAsync(court.Id));   // court.Skipped: objects whose model the API's data lacks
 ```
 
-`SpartanRenderException` carries the status code: 400 (invalid loadout or court request, with the API's message), 413 (a map
-over 32 MB), 429 (rate limit) or 503 (queue full, too many courts waiting or maps being sent, or no Forge data for a court), with
-`RetryAfter` when the API gave one. Jobs,
+`SpartanRenderException` carries the status code: 400 (invalid loadout or court request, with the API's message), 404 (no such weapon class), 413 (a map
+over 32 MB), 429 (rate limit) or 503 (queue full, too many courts waiting or maps being sent, no Forge data for a court, or no animations in the
+game data), with `RetryAfter` when the API gave one. Jobs,
 sets and courts are held in the API's memory, so after an API restart `GetJobAsync`, `GetSetAsync` and `GetCourtAsync` return null
 and `WaitAsync` throws: submit again. A failed court's `Error` says why when the map or the radius can never give one (the map
 cannot be read, nothing within the radius, more objects or pictures than a court may have, or too long an export): the API

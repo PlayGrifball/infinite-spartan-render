@@ -48,6 +48,44 @@ The six items are `glb`, `glb-lite`, `stance-body`, `stance-head`, `neutral-body
 `url` is a `/spartans/{id}/file`. They are ordinary jobs (the same cache, queue and limits), so a set whose pieces were
 rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not survive a restart: post again.
 
+The game's own third-person clips, for a viewer that moves many Spartans, are one file a weapon class instead of a
+part of every model:
+
+```
+GET /spartan-animations/{weaponClass}          // hammer | sword | ball; ?crouch=true adds the crouched clips
+-> 200 model/gltf-binary
+-> 503 { "error" } with Retry-After while the file is being made (once; ask again), or when the queue is full
+-> 503 { "error" } without Retry-After when the data folder has no animations; 404 for another weapon class; 500 when making it failed
+```
+
+The GLB has no mesh: the armature and the 120 bones every Spartan model has (the same names, rest pose and scale as a
+Spartan GLB, facing +X with +Y up) and one animation a clip, named as the game names it (`mode:weapon_class:action`):
+`combat:hammer:idle`, `locomote_run_front` and the other seven directions, `locomote_walk_*`,
+`sprint:hammer:move_front_fast`, `turn_left`, `turn_right`, `airborne_arc`, `land_hard`, `crouch:hammer:slide`,
+`dodge_front|back|left|right` (the thruster), `combat:any:airborne_dead` and `landing_dead`, and the melee clips
+`melee_lunge`, `melee_lunge_unaimed`, `melee_lunge_airborne`, `melee_dash`, `melee_strike_dash`, `ready`, `put_away`
+(the ball has `melee_strike_1` and `throw_ball` of its own). Tracks are named by bone, so a clip plays on any Spartan
+model: in three.js, `new AnimationMixer(spartan.scene).clipAction(clip)`. Each animation's `extras` (three.js:
+`clip.userData`) say what it is:
+
+| field | |
+|---|---|
+| `layer` | `base`: a whole-body pose. `replacement`: played over a base clip; it has tracks only for the bones it takes over, and the others go on playing the base clip |
+| `loop` | whether the clip repeats; its last key is its first pose again |
+| `upperBodyOnly` | a replacement that leaves the pelvis and the legs to the base clip |
+| `duration` | seconds |
+| `speed`, `direction` | the clip's travel over the ground, taken out of it (the Spartan stays over its origin; the viewer moves the model): metres a second, and degrees to the left of straight ahead (0 forward, 90 left, 180 back, -90 right; absent when it stays in place) |
+| `turn` | degrees the clip turns the Spartan to the left, taken out of it likewise (absent when it does not turn) |
+
+The scene's `extras` have `weaponClass`, `crouch`, `frameRate` (30, what the game's frames are taken to be), `lowerBodyBones`
+(the bones `upperBodyOnly` is about) and `missing` (clips the data folder lacks, left out). The clips come from
+`<data folder>/anims/spartan_armor/{base,replacement}/anim_<id>_*.ekuranim`, `<id>` being the 32-bit MurmurHash3 of the
+clip's name (`blender/gameplay.py`). The repeated last frame of a game clip is dropped, a bone that stays at its rest pose
+has no track, a track that never changes has one key, and slow clips are keyed further apart (never more than half a
+degree from the game's pose). The file is made in the render queue (never beside a render) and kept as
+`<cache>/animations/<weaponClass>[-crouch]-<key>.glb`, the key covering the script and the game data. The game's aim
+overlays (additive poses by pitch and yaw) are not exported yet.
+
 `GET /catalog` lists what a loadout may name:
 
 ```
@@ -217,23 +255,69 @@ through `TEXCOORD_0`, a fresh unwrap of the mesh (the game's own coordinates til
 material has no texture coordinates. A material that gives off light also has its emission baked
 (`emissiveTexture`), at the layer's own colour at most: the game's emissive amounts go far above 1, which a picture
 could only show as white. Roughness and metal are one factor each for a material, those of the layer that shows on
-most of it; there are no normal, roughness or metal pictures, and no vertex colours. A self-illuminated material is a
+most of it; a baked material has no normal, roughness or metal pictures, and there are no vertex colours. A
+self-illuminated material is a
 flat colour that glows with it. Decals are left out (one that shares a mesh with other materials is a material of
 alpha 0 and `alphaMode: MASK`, which draws nothing). Materials are named `court-<base colour>-r<roughness>-m<metallic>`,
 then `-e<emissive>`, `-a<alpha>` and, for a baked one, `-t<number of its picture set>`. Metals need something to
 reflect, so a viewer should set an environment map as well as lights.
+
+**Water, rocks, snow, ice, glass and hard light** have shaders Ekur's dump does not describe (`shader_type` Unknown, no textures
+listed). Their look is read from the dumper's research mode instead, when the data folder has its output
+(`<data>/probe`, see below): for every material of a shader it writes the constant buffer the pixel shader reads and
+its textures by the byte offset of their index in that buffer, and `forge.py` knows, for seven shaders, at which
+offsets the fields it needs are (the fields of the shader's own `$Globals` buffer, named in its bytecode). Nothing of
+these looks is a number of ours; where the game's shader does more than a glTF material can, the list says what is
+left out:
+
+- **Forge water** (the Water Plane objects): the base colour is the shader's `fog_color_btm`, the colour of deep
+  water, which is what the game shows where nothing lies under the plane; `water_roughness`; and the first of its two
+  wave normal pictures (`waterLayer1_normal_texture`) at `water_normalIntensity`, repeated over the plane. The
+  shader's reflection of the sky, refraction, foam, caustics, second wave layer and the waves' motion are left out.
+  The shader reads the picture at the world position times its transform (0.15), so it repeats every 20 m.
+- **Rocks**: a rock's shader blends three layers by a mask picture and their heights; its mask shows the third all
+  over, so that layer is the rock: its control picture's gradient channel run through the layer's bottom, middle and
+  top colours (`baseColorTexture`), its roughness channel between `roughness_black` and `roughness_white`
+  (`metallicRoughnessTexture`) and its normal picture (`normalTexture`), repeated over the mesh's own texture
+  coordinates as often as the layer's `uv_scale` says. The other two layers, the rock's own large normal picture and
+  the blend with the terrain under it are left out.
+- **Snow and ice** (snow clumps, ice sheets): the first of their shader's layers, the one under the others, made
+  the same way as a rock's; the layers over it (much the same colours), the snow the shader lays on faces that look
+  up, and the tint of the object's own colour picture are left out.
+- **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal. How
+  see-through it is is **not settled**: its alpha picture holds the number in the object's name (0.83 for Glass
+  Transparent 80%, 0.13 for 10%), the shader writes that picture to alpha as it is and the material's blend mode is
+  `AlphaBlend`, which read as an ordinary blend makes the 80% pane 83% solid and near black. The pane is shown as
+  its name has it instead, as transparent as the picture says (17% solid), and the log says so, until the game's
+  blend is known.
+- **Light bridges**: the game adds a bridge's light to what is behind it and hides nothing (its shaders write no
+  alpha), which glTF cannot do, so both of its meshes are a see-through glow. The panel is its `Color_Emissive`, as
+  its colour and its glow, as solid as the least density its shader gives the light (`Density_Add`); the patterns
+  that move over it are left out. The beam inside it is its tint, as solid as its soft-edged alpha picture times its mask
+  make it on the whole.
+
+These repeated pictures are small (512 px a side, made once for a material and shared by every object that shows it),
+read through `TEXCOORD_0`: the mesh's own coordinates scaled as the shader scales them, or for a flat water plane its
+own x and y, so such a plane has a mesh of its own. A material that repeats pictures is named `…-p<number>`. A mesh
+has one set of texture coordinates in the file, so a tiled material beside a baked one on the same mesh is its flat
+look.
+
+A rock's model carries the game's stand-in for a missing material (`shaders\missingruntime`) and a water plane's
+geometry no material at all: the game takes their material from the palette the object's variant names, which the
+dump does not carry. `forge.OWN` lists those materials for the two water planes and every rock in its default
+variant, read from the game's tags.
+
+The map's ball (Forge's Generic Ball) is left out: a viewer draws the ball where the film has it.
 
 What is **not** the game's look is a neutral grey (`court-808080-r80-m00`), see-through (`-a25`, `alphaMode: BLEND`)
 when the data says the material blends, and the export's log lists every material of the court with the surface it
 covers: `ISR_COURT_MATERIAL real|fallback <m2> <material> <why>`, largest first, then
 `ISR_COURT_SURFACE real <m2> fallback <m2>`. The fallbacks are:
 
-- materials whose shader Ekur's dump does not describe (`shader_type` Unknown, no textures listed): glass, light
-  bridges, ice, banners, some light casings and foliage;
-- the game's own stand-in for a material it could not load (`shaders\missingruntime`), which is what the default
-  materials of some models are in the data, the alpine rocks' among them (their real materials are of the first
-  kind);
-- Forge's water objects, which have no material in the data at all, and meshes without a material;
+- materials whose shader neither Ekur's dump nor `forge.py` describes: banners, some light casings and foliage,
+  and every one of the above when the data folder has no `probe` folder;
+- a rock in another variant than the default, and any other model whose material is the game's stand-in;
+- meshes without a material;
 - a material whose file, style or colour picture the data folder lacks.
 
 Two things about a map's own materials are read from the data and not proven against the game: a palette colour
@@ -254,8 +338,11 @@ after `setDRACOLoader(new DRACOLoader())` with the decoder's path set, so it is 
 The data folder needs, for courts: `forge_objects.json` (which model each Forge object shows) and, in `models/` and
 `runtime_geo/`, the `.ekur` model files of the objects of the maps to export. A folder trimmed to the Spartans has
 none of these. For the materials it also needs `forge_materials.json` (Forge's swatches and palette), `globals.json`,
-and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/`;
-what is missing of these makes a material neutral grey, not the export fail.
+and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/`; and for water, rocks, glass and
+light bridges the output of the dumper's research mode in `probe/` (`materials/` and `bitmaps/`), which a run of the
+dumper with `--probe-shader` for each of -1926097993, -1266602220, 2066876511, 2123813020, 1266253794, 1814234000 and
+1924643363, `--probe-depth 0` and the data folder as its `--save-path` writes.
+What is missing of these makes a material neutral grey, not the export fail.
 
 CI has no Forge data, so there the script runs in real Blender only as far as Ekur's map reader (a data folder without
 Forge data and a file that is no map are both refused); `forge.py`, which holds every decision that needs no Blender,
@@ -264,11 +351,11 @@ is unit-tested. A whole export is an integration test that runs where the data f
 
 ## Settings (`Render:` section / `Render__X` environment)
 
-`BlenderPath`, `ScriptPath`, `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
+`BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/gameplay.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
 render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMinute` (60 per address; more gets 429),
 `CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
-`BodiesPath` (`/app/blender/bodies.json`), and the courts' limits `CourtMaxRadius` (100), `CourtMaxObjects` (3000),
-`CourtMaxPictures` (300), `CourtMaxMegapixels` (128), `CourtTimeoutSeconds` (600), `CourtMaxQueued` (2) and
+`BodiesPath` (`/app/blender/bodies.json`), and the courts' limits `CourtMaxRadius` (1000), `CourtMaxObjects` (10000),
+`CourtMaxPictures` (1000), `CourtMaxMegapixels` (512), `CourtTimeoutSeconds` (1800), `CourtMaxQueued` (2) and
 `CourtMaxUploads` (2): see Courts.
 
 Jobs are held in memory: after a restart an unfinished job answers 404 and the client posts the loadout again (finished
@@ -289,7 +376,7 @@ Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
 - **Swagger**: `/swagger` (OpenAPI 3.2 at `/swagger/v1/swagger.json`).
 - **Health**: `/health/live` runs no checks; `/health/ready` checks that Blender, the mounted data (`Render:DataDirectory`) and a writable cache are there.
-- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span, each court export one `court` span.
+- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`, an animation export's `kind` = `animations`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span, each court export one `court` span.
 - **Client address**: behind a proxy, set `ForwardedHeaders:KnownIPNetworks` (or `KnownProxies`, `ForwardedForHeaderName`) so the submit rate limit counts real clients.
 - **Helm chart**: `charts/infinite-spartan-render` (one replica, Recreate, read-only root, the game data PVC mounted read-only at `/data`, a cache PVC, NetworkPolicy, Traefik IngressRoute, PrometheusRule). CI lints, unit-tests and schema-checks it.
 

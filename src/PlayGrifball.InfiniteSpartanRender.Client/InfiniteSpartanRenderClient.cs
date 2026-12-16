@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace PlayGrifball.InfiniteSpartanRender.Client;
 
-/// <summary>The API refused or could not answer: <see cref="StatusCode"/> 400 (invalid loadout or court request), 413 (map too large), 429 (rate limit), 503 (queue full, too many courts waiting or maps being sent, or no Forge data for a court).</summary>
+/// <summary>The API refused or could not answer: <see cref="StatusCode"/> 400 (invalid loadout or court request), 404 (no such weapon class), 413 (map too large), 429 (rate limit), 503 (queue full, too many courts waiting or maps being sent, no Forge data for a court, or no animations in the game data).</summary>
 public sealed class SpartanRenderException(HttpStatusCode statusCode, string message, TimeSpan? retryAfter = null) : Exception(message)
 {
     public HttpStatusCode StatusCode { get; } = statusCode;
@@ -91,6 +91,26 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
                 ?? throw new SpartanRenderException(HttpStatusCode.NotFound, "The API no longer knows this set (it restarted): submit it again.");
         }
         return set;
+    }
+
+    /// <summary>
+    /// The game's own third-person Spartan clips for a weapon class ("hammer", "sword" or "ball") as one animation-only GLB:
+    /// the skeleton every Spartan model shares and the clips under their game names, to play on any Spartan model by bone name.
+    /// The API makes the file once; while it does, this waits and asks again, for at most <paramref name="wait"/> (five minutes when not given).
+    /// </summary>
+    public async Task<byte[]> GetSpartanAnimationsAsync(string weaponClass, bool crouch = false, TimeSpan? wait = null, CancellationToken cancellationToken = default)
+    {
+        var path = $"spartan-animations/{Uri.EscapeDataString(weaponClass)}{(crouch ? "?crouch=true" : "")}";
+        var until = DateTimeOffset.UtcNow + (wait ?? TimeSpan.FromMinutes(5));
+        while (true)
+        {
+            using var response = await http.GetAsync(path, cancellationToken);
+            if (response.IsSuccessStatusCode) return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+            var failure = await FailureAsync(response, cancellationToken);
+            // Being made, or the queue is full: the API says how long to wait. Anything else will not get better by asking again.
+            if (failure.StatusCode != HttpStatusCode.ServiceUnavailable || failure.RetryAfter is not { } delay || DateTimeOffset.UtcNow + delay > until) throw failure;
+            await Task.Delay(delay, cancellationToken);
+        }
     }
 
     /// <summary>Asks for the court of a Forge map as a GLB; the same map and radius again are answered from the API's cache.</summary>
