@@ -20,6 +20,10 @@ public interface IBlenderRunner
     // animations throws.
     Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
         => throw new NotSupportedException("This runner exports no animations.");
+    // Writes the court of the job's map file to outputPath (a GLB) and answers what it placed; throws
+    // CourtRefusedException when the map or the data can never give one. A runner that exports no courts throws.
+    Task<CourtCounts> RunCourtAsync(CourtJob court, string outputPath, CancellationToken cancellationToken)
+        => throw new NotSupportedException("This runner exports no courts.");
 }
 
 public sealed class RenderOptions
@@ -28,6 +32,8 @@ public sealed class RenderOptions
     public string ScriptPath { get; set; } = "/app/blender/spartan.py";
     // Exports the game's own clips for a weapon class (GET /spartan-animations/{weaponClass}); vecmath.py beside it joins it.
     public string AnimationsScriptPath { get; set; } = "/app/blender/gameplay.py";
+    // Exports a Forge map's court (POST /courts); forge.py and rig.py beside it join it.
+    public string CourtScriptPath { get; set; } = "/app/blender/court.py";
     public string CacheDirectory { get; set; } = "/cache";
     public string DataDirectory { get; set; } = "/data";
     public string EkurAssets { get; set; } = "/opt/ekur/assets";
@@ -62,15 +68,50 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         => RunAsync(loadout, outputPath, null, cancellationToken);
 
     public Task RunAsync(Loadout loadout, string outputPath, IReadOnlyDictionary<string, string>? morePictures, CancellationToken cancellationToken)
-        => RunBlenderAsync(options.Value.ScriptPath, "loadout.json", JsonSerializer.Serialize(loadout), outputPath, morePictures, loadout.Output, cancellationToken);
+        => RunBlenderAsync(options.Value.ScriptPath, "loadout.json", JsonSerializer.Serialize(loadout), outputPath, morePictures, loadout.Output, null, cancellationToken);
+
+    public async Task<CourtCounts> RunCourtAsync(CourtJob court, string outputPath, CancellationToken cancellationToken)
+    {
+        var said = new CourtLines();
+        try
+        {
+            await RunBlenderAsync(options.Value.CourtScriptPath, "court.json", JsonSerializer.Serialize(court), outputPath, null, "court", said.Read, cancellationToken);
+        }
+        catch (InvalidOperationException) when (said.Refused is { } reason)
+        {
+            throw new CourtRefusedException(reason);
+        }
+        return said.Counts ?? throw new InvalidOperationException("Blender wrote a court without saying what it placed");
+    }
+
+    // What court.py says besides its phases: why it refused, or what it placed (written by Blender's output threads).
+    private sealed class CourtLines
+    {
+        private readonly Lock _lock = new();
+        private CourtCounts? _counts;
+        private string? _refused;
+
+        public CourtCounts? Counts { get { lock (_lock) return _counts; } }
+
+        public string? Refused { get { lock (_lock) return _refused; } }
+
+        public void Read(string line)
+        {
+            lock (_lock)
+            {
+                if (line.StartsWith(CourtRefusedException.Prefix, StringComparison.Ordinal)) _refused = line[CourtRefusedException.Prefix.Length..].Trim();
+                else if (CourtCounts.Parse(line) is { } counts) _counts = counts;
+            }
+        }
+    }
 
     public Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
-        => RunBlenderAsync(options.Value.AnimationsScriptPath, "animations.json", JsonSerializer.Serialize(animations), outputPath, null, "animations", cancellationToken);
+        => RunBlenderAsync(options.Value.AnimationsScriptPath, "animations.json", JsonSerializer.Serialize(animations), outputPath, null, "animations", null, cancellationToken);
 
-    // One Blender run of a script: the job (a loadout, or what animations to export) is written to a file in a work
-    // folder of its own, and the script writes outputPath. `output` labels its phases.
+    // One Blender run of a script: the job (a loadout, a court, or what animations to export) is written to a file in a work
+    // folder of its own, and the script writes outputPath. `output` labels its phases; `said` is given every line that is not a phase.
     private async Task RunBlenderAsync(string scriptPath, string jobFile, string job, string outputPath, IReadOnlyDictionary<string, string>? morePictures,
-        string output, CancellationToken cancellationToken)
+        string output, Action<string>? said, CancellationToken cancellationToken)
     {
         var o = options.Value;
         var work = Path.Combine(o.WorkDirectory, Guid.NewGuid().ToString("N"));
@@ -102,7 +143,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             // The run gets one picture's time; the more pictures theirs once the picture asked for is drawn
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
-            var run = new RunState(morePictures, output, span, () => ExtendFor(timeout, o.TimeoutSeconds * (morePictures?.Count ?? 0)));
+            var run = new RunState(morePictures, output, span, said, () => ExtendFor(timeout, o.TimeoutSeconds * (morePictures?.Count ?? 0)));
             process.OutputDataReceived += (_, e) => run.Read(e.Data);
             process.ErrorDataReceived += (_, e) => run.Read(e.Data);
             process.BeginOutputReadLine();
@@ -143,7 +184,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
     // What a run's output says (written by Blender's output threads, read after it ends): whether the picture asked for
     // was drawn (its render phase ended; the more pictures' are other_*) or the model written (its export phase ended; its
     // light model's is lite), which more pictures were (ISR_DRAWN name), and the last lines, for a failure's message.
-    private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures, string output, Activity? span, Action pictureDrawn)
+    private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures, string output, Activity? span, Action<string>? said, Action pictureDrawn)
     {
         private readonly Lock _lock = new();
         private readonly Queue<string> _tail = new();
@@ -164,6 +205,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
                 pictureDrawn();
                 return;
             }
+            said?.Invoke(line);
             lock (_lock)
             {
                 if (line.StartsWith("ISR_DRAWN ", StringComparison.Ordinal)) _drawnMore.Add(line["ISR_DRAWN ".Length..].Trim());

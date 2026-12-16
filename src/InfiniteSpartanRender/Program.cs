@@ -174,6 +174,48 @@ app.MapGet("/spartan-animations/{weaponClass}", (string weaponClass, bool? crouc
     .Produces<ErrorResponse>(StatusCodes.Status500InternalServerError)
     .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
+// The court of a Forge map as a model, for a replay viewer. The map file itself is posted, so the body may be tens of MB.
+app.MapPost("/courts", async (HttpContext context, RenderService service, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json) =>
+{
+    var (request, status, problem) = await CourtEndpoint.ReadAsync(context, json.Value.SerializerOptions);
+    if (request is null) return Results.Json(new ErrorResponse(problem ?? ""), statusCode: status);
+    if (!service.HasForgeData)
+        return Results.Json(new ErrorResponse("The data folder has no Forge data (forge_objects.json), so no court can be exported."), statusCode: StatusCodes.Status503ServiceUnavailable);
+    if (service.SubmitCourt(request) is not { } court)
+    {
+        context.Response.Headers.RetryAfter = "60";
+        return Results.Json(new ErrorResponse("The render queue is full; try again later."), statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    return Results.Accepted($"/courts/{court.Id}", CourtResponse.From(court));
+})
+    .RequireRateLimiting("submit")
+    .WithName("SubmitCourt")
+    .WithSummary("Ask for the court of a Forge map as a model (glb)")
+    .Accepts<CourtRequest>("application/json")
+    .Produces<CourtResponse>(StatusCodes.Status202Accepted)
+    .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+    .Produces<ErrorResponse>(StatusCodes.Status413PayloadTooLarge)
+    .Produces(StatusCodes.Status429TooManyRequests)
+    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+app.MapGet("/courts/{id}", (string id, RenderService service) =>
+    IsId(id) && service.CourtStatusOf(id) is { } court
+        ? Results.Ok(CourtResponse.From(court))
+        : Results.NotFound(new ErrorResponse("No such court. Jobs do not survive a restart: POST the map again.")))
+    .WithName("GetCourtJob")
+    .WithSummary("The state of a court: queued, running, done (with what was placed) or failed")
+    .Produces<CourtResponse>()
+    .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
+
+app.MapGet("/courts/{id}/file", (string id, RenderService service) =>
+    IsId(id) && service.CourtStatusOf(id) is { State: JobState.Done }
+        ? Results.File(service.CourtPath(id), "model/gltf-binary", $"court-{id}.glb")
+        : Results.NotFound())
+    .WithName("GetCourtFile")
+    .WithSummary("The finished GLB")
+    .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
+    .Produces(StatusCodes.Status404NotFound);
+
 static SetResponse ToResponse(SpartanSetStatus set) => new(set.Id, set.State,
     set.Items.Select(i => new SetItemResponse(i.Name, i.Status.State.ToString().ToLowerInvariant(), i.Output, $"/spartans/{i.Id}/file")).ToList());
 

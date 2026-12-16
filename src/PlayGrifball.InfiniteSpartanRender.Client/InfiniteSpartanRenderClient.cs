@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace PlayGrifball.InfiniteSpartanRender.Client;
 
-/// <summary>The API refused or could not answer: <see cref="StatusCode"/> 400 (invalid loadout), 404 (no such weapon class), 429 (rate limit), 503 (queue full, or no animations in the game data).</summary>
+/// <summary>The API refused or could not answer: <see cref="StatusCode"/> 400 (invalid loadout or court request), 404 (no such weapon class), 413 (map too large), 429 (rate limit), 503 (queue full, no Forge data for a court, or no animations in the game data).</summary>
 public sealed class SpartanRenderException(HttpStatusCode statusCode, string message, TimeSpan? retryAfter = null) : Exception(message)
 {
     public HttpStatusCode StatusCode { get; } = statusCode;
@@ -112,6 +112,36 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
             await Task.Delay(delay, cancellationToken);
         }
     }
+
+    /// <summary>Asks for the court of a Forge map as a GLB; the same map and radius again are answered from the API's cache.</summary>
+    public async Task<ForgeCourtJob> SubmitCourtAsync(ForgeCourtRequest request, CancellationToken cancellationToken = default)
+    {
+        using var response = await http.PostAsJsonAsync("courts", request, Json, cancellationToken);
+        return await ReadAsync<ForgeCourtJob>(response, cancellationToken);
+    }
+
+    /// <summary>The court's state, or null when the API does not know it (jobs do not survive an API restart: submit again).</summary>
+    public async Task<ForgeCourtJob?> GetCourtAsync(string id, CancellationToken cancellationToken = default)
+    {
+        using var response = await http.GetAsync($"courts/{Uri.EscapeDataString(id)}", cancellationToken);
+        return response.StatusCode == HttpStatusCode.NotFound ? null : await ReadAsync<ForgeCourtJob>(response, cancellationToken);
+    }
+
+    /// <summary>Polls until the court is done or failed.</summary>
+    public async Task<ForgeCourtJob> WaitAsync(ForgeCourtJob job, TimeSpan? pollEvery = null, CancellationToken cancellationToken = default)
+    {
+        while (!job.IsDone && !job.IsFailed)
+        {
+            await Task.Delay(pollEvery ?? TimeSpan.FromSeconds(5), cancellationToken);
+            job = await GetCourtAsync(job.Id, cancellationToken)
+                ?? throw new SpartanRenderException(HttpStatusCode.NotFound, "The API no longer knows this court (it restarted): submit the map again.");
+        }
+        return job;
+    }
+
+    /// <summary>The finished GLB of a done court.</summary>
+    public async Task<byte[]> GetCourtFileAsync(string id, CancellationToken cancellationToken = default) =>
+        await DownloadAsync($"courts/{Uri.EscapeDataString(id)}/file", cancellationToken);
 
     private async Task<byte[]> DownloadAsync(string path, CancellationToken cancellationToken)
     {

@@ -11,8 +11,8 @@ public sealed record JobStatus(string Id, JobState State, string? Error, DateTim
 
 // A job waiting for a slot, with the request that asked for it: its span is the render span's parent, and Caller is the
 // name of the API key the request carried (null: none), so the render shows in the caller's trace and metrics.
-// What waits in the queue for a slot: a render (QueuedJob) or an animation export (QueuedAnimations). One queue for
-// both, so the two never run at once.
+// What waits in the queue for a slot: a render (QueuedJob), a court export (QueuedCourt) or an animation export
+// (QueuedAnimations). One queue for all three, so no two of them ever run at once.
 public abstract record QueuedWork(string Id, ActivityContext Parent, string? Caller);
 
 public sealed record QueuedJob(string Id, Loadout Loadout, ActivityContext Parent, string? Caller) : QueuedWork(Id, Parent, Caller);
@@ -135,7 +135,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         if (Directory.Exists(options.Value.CacheDirectory))
             foreach (var file in Directory.EnumerateFiles(options.Value.CacheDirectory, "*", SearchOption.AllDirectories))
                 if (File.GetLastWriteTimeUtc(file) < cutoff) File.Delete(file);
-        foreach (var jobs in new[] { _jobs, _animations })
+        foreach (var jobs in new[] { _jobs, _courts, _animations })
             foreach (var (id, status) in jobs)
                 if (status.State is JobState.Done or JobState.Failed && status.At < now.AddDays(-1)) jobs.TryRemove(id, out _);
     }
@@ -185,6 +185,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
     {
         QueuedJob job => RunJob(job, cancellationToken),
         QueuedAnimations animations => RunAnimations(animations, cancellationToken),
+        QueuedCourt court => RunCourt(court, cancellationToken),
         _ => Task.CompletedTask,
     };
 

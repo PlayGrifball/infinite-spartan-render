@@ -1,0 +1,106 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http.Features;
+
+namespace InfiniteSpartanRender;
+
+// What POST /courts takes: a Forge map file, and how far around its court (the map's origin) to export.
+public sealed record CourtRequest
+{
+    public const int MaxMapBytes = 32 * 1024 * 1024;
+    public const double DefaultRadius = 30;
+    public const double MaxRadius = 1000;
+
+    // The map file (map.mvar), base64 in JSON.
+    public byte[]? Map { get; init; }
+    // Engine units (10 ft each) around the map's origin, measured on the ground.
+    public double Radius { get; init; } = DefaultRadius;
+    // Draco-compressed meshes: a file several times smaller, which a three.js GLTFLoader reads only with a DRACOLoader set.
+    public bool Draco { get; init; }
+
+    public string? Validate()
+    {
+        if (Map is not { Length: > 0 }) return "map is required: the map file (map.mvar) as base64";
+        return Radius is >= 1 and <= MaxRadius ? null : $"radius must be between 1 and {MaxRadius.ToString(CultureInfo.InvariantCulture)} (engine units)";
+    }
+
+    // The same map, radius and compression always map to the same id. `renderer` names the court script, the Ekur and
+    // the game data that make the file, so a change to any of them never serves a file made before it.
+    public string Id(string renderer = "")
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(Encoding.UTF8.GetBytes($"court\n{renderer}\n{Radius.ToString("R", CultureInfo.InvariantCulture)}\n{Draco}\n"));
+        hash.AppendData(Map ?? []);
+        return Convert.ToHexString(hash.GetHashAndReset())[..32].ToLowerInvariant();
+    }
+}
+
+// The job file court.py reads: where the map file is, the radius and whether to compress the meshes.
+public sealed record CourtJob(string Map, double Radius, bool Draco);
+
+// What became of the map's objects within the radius: Placed are in the GLB, Skipped are the ones whose model file the
+// data folder lacks, and the rest have nothing to show (Forge's own markers, such as spawns). Models is how many
+// different models were read for them.
+public sealed record CourtCounts(int Objects, int Placed, int Skipped, int Models)
+{
+    // court.py prints "ISR_COURT objects <n> placed <n> skipped <n> models <n> instances <n>" once the GLB is written.
+    private static readonly Regex Line = new(@"^ISR_COURT objects (\d{1,9}) placed (\d{1,9}) skipped (\d{1,9}) models (\d{1,9})( instances \d{1,9})?$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    public static CourtCounts? Parse(string? line)
+    {
+        if (line is null || Line.Match(line) is not { Success: true } m) return null;
+        int At(int group) => int.Parse(m.Groups[group].Value, CultureInfo.InvariantCulture);
+        return new CourtCounts(At(1), At(2), At(3), At(4));
+    }
+}
+
+// The map or the data can never give a court (court.py prints "ISR_COURT_REFUSED <reason>"): the reason is ours, a
+// fixed sentence, so unlike Blender's own output it is shown to the caller.
+public sealed class CourtRefusedException(string reason) : Exception(reason)
+{
+    public const string Prefix = "ISR_COURT_REFUSED ";
+}
+
+public sealed record CourtStatus(string Id, JobState State, string? Error, CourtCounts? Counts);
+
+// The answer of POST /courts and GET /courts/{id}; the counts are there once the court is done.
+public sealed record CourtResponse(string Id, string State, string? Error, int? Objects, int? Placed, int? Skipped, int? Models)
+{
+    public static CourtResponse From(CourtStatus status) => new(status.Id, status.State.ToString().ToLowerInvariant(), status.Error,
+        status.Counts?.Objects, status.Counts?.Placed, status.Counts?.Skipped, status.Counts?.Models);
+}
+
+public static class CourtEndpoint
+{
+    // The map as base64 (4 characters for 3 bytes) and the JSON around it.
+    public const long MaxBodyBytes = (CourtRequest.MaxMapBytes + 2L) / 3 * 4 + 4096;
+
+    public const string TooLarge = "map is at most 32 MB";
+
+    // Reads the posted request, or says why not (the status and the message). The body is read here, not bound by the
+    // framework: a map is larger than the server's default body limit, and a body that is not ours gets our message.
+    public static async Task<(CourtRequest? Request, int Status, string? Problem)> ReadAsync(HttpContext context, JsonSerializerOptions json)
+    {
+        if (context.Request.ContentLength > MaxBodyBytes) return (null, StatusCodes.Status413PayloadTooLarge, TooLarge);
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = MaxBodyBytes;
+        CourtRequest? request;
+        try
+        {
+            request = await JsonSerializer.DeserializeAsync<CourtRequest>(context.Request.Body, json, context.RequestAborted);
+        }
+        catch (Exception e) when (e is JsonException or FormatException)
+        {
+            return (null, StatusCodes.Status400BadRequest, "the body must be JSON: { \"map\": \"<the map file as base64>\", \"radius\": 30 }");
+        }
+        catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return (null, StatusCodes.Status413PayloadTooLarge, TooLarge);
+        }
+        if (request is null) return (null, StatusCodes.Status400BadRequest, "map is required: the map file (map.mvar) as base64");
+        if (request.Map is { Length: > CourtRequest.MaxMapBytes }) return (null, StatusCodes.Status413PayloadTooLarge, TooLarge);
+        return request.Validate() is { } problem ? (null, StatusCodes.Status400BadRequest, problem) : (request, StatusCodes.Status200OK, null);
+    }
+}

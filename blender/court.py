@@ -1,0 +1,324 @@
+# Run by Blender: blender -b --python court.py -- job.json output.glb
+# Exports the part of a Forge map around its court (the map's origin) as a GLB in the viewer's space: see forge.ROOT.
+# This is the part that needs Blender and Ekur; every decision is forge.py's.
+import importlib
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import addon_utils
+import bpy
+import numpy
+from mathutils import Matrix, Vector
+
+sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
+import forge  # noqa: E402
+import rig  # noqa: E402
+
+DATA = os.environ.get("ISR_DATA", "/data")
+MOD = "bl_ext.user_default.ekur"
+
+_last = time.monotonic()
+
+
+def phase(name):
+    global _last
+    now = time.monotonic()
+    print(f"ISR_PHASE {name} {now - _last:.2f}", flush=True)
+    _last = now
+
+
+def refuse(reason):
+    """Ends the run with a reason the service passes on to the caller: asking again would not help."""
+    print(f"ISR_COURT_REFUSED {reason}", flush=True)
+    sys.exit(reason)
+
+
+def size(mesh):
+    return tuple(max(corner[i] for corner in mesh.bound_box) - min(corner[i] for corner in mesh.bound_box) for i in range(3))
+
+
+def moved(position, location, scale, quat):
+    offset = Vector((location[0] * scale[0], location[1] * scale[1], location[2] * scale[2]))
+    offset.rotate(quat)
+    return Vector(position) + offset
+
+
+def areas(mesh, scale):
+    """The surface (m2) of each material slot of a mesh at an object's scale."""
+    data = mesh.data
+    data.calc_loop_triangles()
+    count = len(data.loop_triangles)
+    co = numpy.empty(len(data.vertices) * 3, dtype=numpy.float32)
+    data.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3) * numpy.array(scale, dtype=numpy.float32) * forge.ENGINE_UNIT_METERS
+    corners = numpy.empty(count * 3, dtype=numpy.int32)
+    data.loop_triangles.foreach_get("vertices", corners)
+    corners = corners.reshape(-1, 3)
+    slots = numpy.empty(count, dtype=numpy.int32)
+    data.loop_triangles.foreach_get("material_index", slots)
+    each = numpy.linalg.norm(numpy.cross(co[corners[:, 1]] - co[corners[:, 0]], co[corners[:, 2]] - co[corners[:, 0]]), axis=1) / 2
+    return [float(each[slots == slot].sum()) for slot in range(max(len(mesh.material_slots), 1))]
+
+
+MEAN_SIDE = 64
+
+
+def image_mean(path):
+    """The mean red, green, blue and alpha of a picture as stored (no colour management), or None when it cannot be
+    read. Scaled down first: the mean stays, and only a small picture is read into Python."""
+    try:
+        image = bpy.data.images.load(path)
+    except RuntimeError:
+        return None
+    try:
+        image.colorspace_settings.name = "Non-Color"
+        if not image.size[0] or not image.size[1]:
+            return None
+        image.scale(min(MEAN_SIDE, image.size[0]), min(MEAN_SIDE, image.size[1]))
+        pixels = numpy.empty(image.size[0] * image.size[1] * 4, dtype=numpy.float32)
+        image.pixels.foreach_get(pixels)
+        return tuple(float(c) for c in pixels.reshape(-1, 4).mean(axis=0))
+    finally:
+        bpy.data.images.remove(image)
+
+
+BAKE_UV = "bake"
+# The Principled inputs a bake's pictures feed.
+COLOUR, EMISSION = "Base Color", "Emission Color"
+
+
+def new_material(name, look, pictures=None):
+    """A glTF-exportable material: a Principled BSDF with the look's factors and, for a baked one, its pictures read
+    through the bake's texture coordinates."""
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    tree = material.node_tree
+    shader = tree.nodes["Principled BSDF"]
+    shader.inputs[COLOUR].default_value = (*look.color, 1.0)
+    shader.inputs["Roughness"].default_value = look.roughness
+    shader.inputs["Metallic"].default_value = look.metallic
+    shader.inputs["Alpha"].default_value = look.alpha
+    if any(look.emissive):
+        shader.inputs[EMISSION].default_value = (*look.emissive, 1.0)
+        shader.inputs["Emission Strength"].default_value = 1.0
+    if look.alpha < 1:
+        material.surface_render_method = "BLENDED"
+    for key, image in (pictures or {}).items():
+        picture = tree.nodes.new("ShaderNodeTexImage")
+        picture.image = image
+        coordinates = tree.nodes.new("ShaderNodeUVMap")
+        coordinates.uv_map = BAKE_UV
+        tree.links.new(coordinates.outputs["UV"], picture.inputs["Vector"])
+        tree.links.new(picture.outputs["Color"], shader.inputs[key])
+        if key == EMISSION:
+            shader.inputs["Emission Strength"].default_value = 1.0
+    return material
+
+
+def paint(instance, slot, material):
+    while len(instance.material_slots) <= slot:  # a mesh without a material has no slot to paint
+        instance.data.materials.append(None)
+    instance.material_slots[slot].link = "OBJECT"
+    instance.material_slots[slot].material = material
+
+
+def select_only(target):
+    for other in bpy.data.objects:
+        other.select_set(False)
+    target.select_set(True)
+    bpy.context.view_layer.objects.active = target
+
+
+class Repainted:
+    """While it is open, Ekur's layered shader builds a material as a map's own material shows it: each layer the
+    style gives goes through forge's repaint, and the style's grime and scratches through its restyle."""
+
+    def __init__(self, custom):
+        self.custom = custom
+        self.depth = 0
+
+    def __enter__(self):
+        self.get_intention, self.create_style = LayeredShader.get_intention, LayeredShader.create_style
+        repainted = self
+
+        def get_intention(shader, intention, reg, common, entries, is_old_system=False, index=0):
+            # Ekur follows a fallback by calling itself: only the layer it ends with is repainted
+            repainted.depth += 1
+            try:
+                layer = repainted.get_intention(shader, intention, reg, common, entries, is_old_system, index)
+            finally:
+                repainted.depth -= 1
+            return layer if repainted.depth else materials.repaint(repainted.custom, index, layer)
+
+        def create_style(shader, style, entries, is_old_system=False):
+            return repainted.create_style(shader, materials.restyle(repainted.custom, style), entries, is_old_system)
+
+        LayeredShader.get_intention, LayeredShader.create_style = get_intention, create_style
+        return self
+
+    def __exit__(self, *exc):
+        LayeredShader.get_intention, LayeredShader.create_style = self.get_intention, self.create_style
+
+
+graphs = {}
+
+
+def graph_material(graph):
+    """The material Ekur builds for a graph (once): its shader graph, which is what the bake reads."""
+    if graph not in graphs:
+        material = bpy.data.materials.new(f"graph {graph.name}")
+        material.use_nodes = True
+        material.node_tree.nodes.clear()
+        options.use_default_coating = False
+        options.coating_id = str(graph.style)
+        with Repainted(graph.custom):
+            run_material(materials.definition(graph.name), material.node_tree)
+        graphs[graph] = material
+    return graphs[graph]
+
+
+unwrapped = set()
+
+
+def bake_pass(mesh, kind, space, side):
+    """One bake of a mesh's materials into a new picture, through its bake coordinates."""
+    image = bpy.data.images.new(f"{mesh.name} {kind}", side, side, alpha=False)
+    image.colorspace_settings.name = space
+    trees = [slot.material.node_tree for slot in mesh.material_slots]
+    targets = []
+    for tree in trees:
+        node = tree.nodes.new("ShaderNodeTexImage")
+        node.image = image
+        tree.nodes.active = node
+        targets.append((tree, node))
+    # The colour pass of a metal is black: its base colour is baked with metal off
+    restore = rig.metal_off(trees) if kind == "DIFFUSE" else (lambda: None)
+    try:
+        bpy.ops.object.bake(type=kind, margin=4, margin_type="EXTEND", **({"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {}))
+    finally:
+        restore()
+        for tree, node in targets:
+            tree.nodes.remove(node)
+    phase("bake")
+    return image
+
+
+def lit(image):
+    pixels = numpy.empty(image.size[0] * image.size[1] * 4, dtype=numpy.float32)
+    image.pixels.foreach_get(pixels)
+    return bool(pixels.reshape(-1, 4)[:, :3].any())
+
+
+def bake(mesh, slots, side, glow):
+    """The pictures of a mesh whose slots {slot: forge.Graph} show Ekur's graphs: its colours and, when it gives off
+    light, its emission, by the Principled input each feeds. The mesh gets its bake coordinates the first time."""
+    data = mesh.data
+    if mesh.name not in unwrapped:
+        unwrapped.add(mesh.name)
+        if "UV1" in data.uv_layers:  # what Ekur's Forge map import has the materials read
+            data.uv_layers["UV1"].active_render = True
+        rig.bake_layer(data.uv_layers, BAKE_UV)
+        rig.unwrap_part(mesh, BAKE_UV, bpy.data, masters.objects.link, select_only, bpy.ops)
+        phase("unwrap")
+    rig.bake_layer(data.uv_layers, BAKE_UV)
+    while len(mesh.material_slots) < 1:
+        data.materials.append(None)
+    for index, slot in enumerate(mesh.material_slots):
+        slot.material = graph_material(slots[index]) if index in slots else blank
+    select_only(mesh)
+    pictures = {}
+    rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({COLOUR: bake_pass(mesh, "DIFFUSE", "sRGB", side)}))
+    if glow:
+        emission = []
+        rig.bake_alone(bpy.data.objects, mesh, lambda: emission.append(bake_pass(mesh, "EMIT", "sRGB", side)))
+        if lit(emission[0]):
+            pictures[EMISSION] = emission[0]
+        else:
+            bpy.data.images.remove(emission[0])
+    return pictures
+
+
+job_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
+# NOSONAR below: the job file is the service's own, written for this run and given by its path
+map_path, radius, draco = forge.read_job(Path(job_path).read_text())  # NOSONAR
+objects_path = Path(DATA, "forge_objects.json")
+if not objects_path.is_file():
+    refuse("The data folder has no forge_objects.json: it holds no Forge data.")
+
+addon_utils.enable(MOD, default_set=True)
+bpy.context.preferences.addons[MOD].preferences.data_folder = DATA
+src = MOD + ".src"
+reader = importlib.import_module(src + ".forge_level_reader")
+ModelImporter = importlib.import_module(src + ".model.importer.model_importer").ModelImporter
+constants = importlib.import_module(src + ".constants")
+LayeredShader = importlib.import_module(src + ".material_types.layered_shader").LayeredShader
+run_material = importlib.import_module(src + ".operators.material_operator").run_material
+options = importlib.import_module(src + ".ui.material_options").get_material_options()
+
+try:
+    level = reader.get_forge_map("", "", map_path)
+except Exception as e:  # Ekur's reader raises whatever the bytes made it trip on
+    print(f"The map could not be read: {type(e).__name__}: {e}", flush=True)
+    refuse("The map file could not be read as a Forge map.")
+catalog = json.loads(objects_path.read_text())
+definitions = catalog["objects"]
+for leftover in list(bpy.data.objects):
+    bpy.data.objects.remove(leftover)
+masters = bpy.data.collections.new("masters")
+collection = bpy.data.collections.new("court")
+bpy.context.scene.collection.children.link(collection)
+bpy.context.scene.collection.children.link(masters)  # in the scene to be baked; only the court is selected for the export
+blank = bpy.data.materials.new("blank")
+blank.use_nodes = True
+scene = bpy.context.scene
+scene.render.engine = "CYCLES"
+scene.cycles.device = "CPU"
+scene.cycles.samples = 1
+scene.cycles.use_denoising = False
+phase("map")
+
+materials = forge.Materials(DATA, catalog.get("root_categories"), level.materials, SimpleNamespace(
+    image_mean=image_mean, new_material=new_material, paint=paint, areas=areas, bake=bake, any_region=constants.ANY_REGION))
+court = forge.Court(DATA, definitions, SimpleNamespace(
+    import_model=lambda path: ModelImporter().start_import(path, bones=False),
+    new_object=bpy.data.objects.new, masters=masters, court=collection,
+    blockers=constants.BLOCKER_MATERIAL, incorrect=constants.INCORRECT_RTGOS,
+    quaternion=lambda rows: Matrix(rows).to_quaternion(), moved=moved, size=size), materials,
+    forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY))
+tally = court.add(level.objects, radius)
+phase("import")
+
+if tally.missing:
+    print(f"Models missing from the data folder: {sorted(tally.missing)}", flush=True)
+problem = tally.problem()
+if problem:
+    refuse(problem)
+
+baked = materials.bake()
+for mesh in bpy.data.meshes:
+    # The file carries one set of texture coordinates, the bake's, and none for a mesh of flat colours
+    if BAKE_UV in mesh.uv_layers:
+        rig.keep_only_uv(mesh.uv_layers, BAKE_UV)
+    else:
+        while mesh.uv_layers:
+            mesh.uv_layers.remove(mesh.uv_layers[0])
+phase("materials")
+
+root = bpy.data.objects.new("court", None)
+root.matrix_world = Matrix(forge.ROOT).to_4x4()
+court.root_all(root)
+bpy.context.view_layer.update()
+for candidate in bpy.data.objects:
+    candidate.select_set(candidate.name in collection.objects)
+phase("scene")
+
+bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
+phase("export")
+for line in materials.report():
+    print(line, flush=True)
+print(f"Materials: {len(materials.made)} baked: {baked}", flush=True)
+print(tally.summary(), flush=True)

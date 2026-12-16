@@ -88,6 +88,9 @@ public class HostingTests
         "get /spartans/{id}/file GetSpartanFile: The finished PNG or GLB",
         "post /spartan-sets SubmitSpartanSet: Ask for a Spartan in a chosen stance and in the neutral one: a GLB, a body PNG and a headshot PNG of each",
         "get /spartan-sets/{id} GetSpartanSet: The state of a set and the url of each of its six files",
+        "post /courts SubmitCourt: Ask for the court of a Forge map as a model (glb)",
+        "get /courts/{id} GetCourtJob: The state of a court: queued, running, done (with what was placed) or failed",
+        "get /courts/{id}/file GetCourtFile: The finished GLB",
         "get /spartan-animations/{weaponClass} GetSpartanAnimations: The game's own Spartan clips for a weapon class (hammer, sword, ball) as an animation-only GLB",
     ];
 
@@ -101,6 +104,8 @@ public class HostingTests
         ["CatalogPose"] = "name:string stance:integer weapon:string?",
         ["CatalogRegion"] = "key:string kind:string pieces:CatalogPiece[] region:integer",
         ["CatalogWeapon"] = "coatings:string[] coreType:string? name:string tags:integer[]",
+        ["CourtRequest"] = "draco:boolean map:string? radius:number",
+        ["CourtResponse"] = "error:string? id:string models:integer? objects:integer? placed:integer? skipped:integer? state:string",
         ["ErrorResponse"] = "error:string",
         ["JobResponse"] = "id:string output:string state:string",
         ["JobStatusResponse"] = "error:string? id:string state:string",
@@ -196,6 +201,28 @@ public class HostingTests
             Assert.That(get.GetProperty("responses").EnumerateObject().Select(r => r.Name), Is.EquivalentTo(AnimationsAnswers));
             Assert.That(get.GetProperty("responses").GetProperty("503").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(),
                 Is.EqualTo("#/components/schemas/InfiniteSpartanRender.ErrorResponse"));
+        }
+    }
+
+    private static readonly string[] CourtAnswers = ["202", "400", "413", "429", "503"];
+
+    [Test]
+    public async Task TheOpenApiDocument_DescribesACourtRequest_ItsMapAsBase64_AndItsAnswers()
+    {
+        var doc = await OpenApiDocument();
+        var post = doc.GetProperty("paths").GetProperty("/courts").GetProperty("post");
+        var content = post.GetProperty("requestBody").GetProperty("content");
+        var request = doc.GetProperty("components").GetProperty("schemas").GetProperty("InfiniteSpartanRender.CourtRequest").GetProperty("properties");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(content.EnumerateObject().Select(c => c.Name), Is.EqualTo(JsonOnly));
+            Assert.That(content.GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(),
+                Is.EqualTo("#/components/schemas/InfiniteSpartanRender.CourtRequest"));
+            Assert.That(request.GetProperty("map").GetProperty("format").GetString(), Is.EqualTo("byte"));
+            Assert.That(post.GetProperty("responses").EnumerateObject().Select(r => r.Name), Is.EquivalentTo(CourtAnswers));
+            Assert.That(post.GetProperty("responses").GetProperty("202").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(),
+                Is.EqualTo("#/components/schemas/InfiniteSpartanRender.CourtResponse"));
         }
     }
 
