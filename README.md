@@ -1,6 +1,7 @@
 # Infinite Spartan Render
 
-A small web API that renders a Halo Infinite Spartan, or exports it as a 3D model, from a loadout. It runs
+A small web API that renders a Halo Infinite Spartan, or exports it as a 3D model, from a loadout, and exports the court of a
+Forge map as a 3D model. It runs
 [Ekur](https://github.com/TheHaloArchive/ekur) inside headless Blender 5.0.1 (Cycles, CPU) and caches every result.
 
 The game data (models, materials, bitmaps) is not in this repository or image: mount an Ekur data folder read-only at
@@ -104,9 +105,60 @@ a minute.
 
 A PNG has a transparent background (RGBA); the scene is still lit by the grey world.
 
+## Courts
+
+The court of a Halo Infinite Forge map as a GLB, for a replay viewer (three.js). The caller posts the map file itself
+(`map.mvar`, as the game's UGC storage serves it); the service downloads nothing.
+
+```
+POST /courts
+{
+  "map": "<the map file, base64>",   // at most 32 MB decoded; more gets 413
+  "radius": 30,                      // optional: how far around the map's origin to export, in engine units (10 ft each), 1 to 1000; left out = 30
+  "draco": false                     // optional: Draco-compressed meshes (see below)
+}
+-> 202 { "id": "...", "state": "queued" }
+
+GET /courts/{id}        -> { "id", "state": queued|running|done|failed, "error", "objects", "placed", "skipped", "models" }
+GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done)
+```
+
+A court is a job like a render: the same queue and the one slot (a court and a Spartan never run at once), the same
+limits (`MaxQueued`, `SubmitsPerMinute`, 503 and 429), the same optional `X-Api-Key`, and the same cache and sweep
+(`<cache>/courts/`). The id is a hash of the map's bytes, the radius, `draco`, the court scripts (`blender/court.py`,
+`blender/forge.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
+script or data folder exports it again. An export of a court takes seconds to a minute (16 s for a court of 111 objects
+from 42 models, most of it reading the models).
+
+`blender/court.py` reads the map with Ekur, and for every object within `radius` of the map's origin (measured on the
+ground) picks the model Ekur's own Forge map import picks, imports each model once and places the objects as nodes
+that share its mesh. Blockers (invisible walls) are left out. Once `done`, the counts say what became of the map's
+`objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model
+file, and the rest have nothing to show (Forge's own markers, such as spawn points); `models` is how many different
+models the placed ones use. A court with some models missing is still made and cached, so look at `skipped`; a court
+with nothing in it is not: the job fails, and `error` says why when the map or the data can never give one (the map
+could not be read, nothing within the radius, none of its models in the data folder). Without `forge_objects.json`
+in the data folder `POST /courts` answers 503.
+
+**The GLB's space** is the replay viewer's: meters, y up, the map's origin at the origin (a court sits at its map's
+origin on the ground, at whatever height the map was built), with x the film's x and z the film's y negated. A film
+position is in feet, and an engine unit is 10 ft: film x = −10 · engine y, film y = 10 · engine x, film z = 10 · engine z.
+So an engine point (x, y, z) is at (−3.048 y, 3.048 z, −3.048 x) in the file. In Blender that is one root object,
+`court`, a quarter turn about z and a scale of 3.048 (`forge.ROOT`), above the glTF exporter's own z-up to y-up turn;
+every placed object is a child of it, with the map's own position, rotation and scale.
+
+The GLB is geometry only: positions, normals and indices, no materials, texture coordinates or vertex colours. With
+`"draco": true` the meshes are Draco-compressed (`KHR_draco_mesh_compression`), about a quarter of the size (4.4 MB
+to 1.0 MB for the court above); a three.js `GLTFLoader` reads such a file only after `setDRACOLoader(new DRACOLoader())`
+with the decoder's path set, so it is off unless asked for.
+
+The data folder needs, for courts: `forge_objects.json` (which model each Forge object shows), `forge_materials.json`
+(for the materials step to come; Ekur's import reads it) and, in `models/` and `runtime_geo/`, the `.ekur` model files
+of the objects of the maps to export. A folder trimmed to the Spartans has none of these.
+
 ## Settings (`Render:` section / `Render__X` environment)
 
-`BlenderPath`, `ScriptPath`, `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
+`BlenderPath`, `ScriptPath`, `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
 render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMinute` (60 per address; more gets 429),
 `CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
 `BodiesPath` (`/app/blender/bodies.json`).
@@ -120,6 +172,8 @@ results are still in the cache). A render that cannot load all its materials fai
   materials may need baking first.
 - No listing of the pieces and coatings a core has, and no gamertag input.
 - Only the default pose and camera.
+- Courts have no materials or textures yet (`court.py` marks where the materials step goes), and nothing of the map
+  beyond the radius: no scenery, sky or lighting.
 
 Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
@@ -127,7 +181,7 @@ Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
 - **Swagger**: `/swagger` (OpenAPI 3.2 at `/swagger/v1/swagger.json`).
 - **Health**: `/health/live` runs no checks; `/health/ready` checks that Blender, the mounted data (`Render:DataDirectory`) and a writable cache are there.
-- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, scene, render, and `output`; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span.
+- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, scene, render, and a court's map, import, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span, each court export one `court` span.
 - **Client address**: behind a proxy, set `ForwardedHeaders:KnownIPNetworks` (or `KnownProxies`, `ForwardedForHeaderName`) so the submit rate limit counts real clients.
 - **Helm chart**: `charts/infinite-spartan-render` (one replica, Recreate, read-only root, the game data PVC mounted read-only at `/data`, a cache PVC, NetworkPolicy, Traefik IngressRoute, PrometheusRule). CI lints, unit-tests and schema-checks it.
 

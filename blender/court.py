@@ -34,7 +34,8 @@ def refuse(reason):
 
 
 job_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
-map_path, radius, draco = forge.read_job(Path(job_path).read_text())
+# NOSONAR below: the job file is the service's own, written for this run and given by its path
+map_path, radius, draco = forge.read_job(Path(job_path).read_text())  # NOSONAR
 objects_path = Path(DATA, "forge_objects.json")
 if not objects_path.is_file():
     refuse("The data folder has no forge_objects.json: it holds no Forge data.")

@@ -143,3 +143,27 @@ public sealed record SpartanCatalogPose(string Name, int Stance, string? Weapon)
 /// <summary>What a loadout may name. <see cref="PendingCores"/> are still importing and join when their import is done.</summary>
 public sealed record SpartanCatalog(IReadOnlyList<SpartanCatalogCore> Cores, IReadOnlyList<string> Coatings, IReadOnlyList<string> Visors, IReadOnlyList<string> PendingCores,
     IReadOnlyList<SpartanCatalogWeapon>? Weapons = null, IReadOnlyList<SpartanCatalogPose>? Poses = null);
+
+/// <summary>What to export: a Forge map file and how far around its court (the map's origin) to go.</summary>
+public sealed record ForgeCourtRequest
+{
+    /// <summary>The map file (<c>map.mvar</c>), at most 32 MB; sent as base64.</summary>
+    public required byte[] Map { get; init; }
+
+    /// <summary>Engine units (10 ft each) around the map's origin, measured on the ground; 1 to 1000.</summary>
+    public double Radius { get; init; } = 30;
+
+    /// <summary>Draco-compressed meshes: a file several times smaller, which a three.js <c>GLTFLoader</c> reads only with a <c>DRACOLoader</c> set.</summary>
+    public bool Draco { get; init; }
+}
+
+/// <summary>
+/// A court export: <see cref="State"/> is queued, running, done or failed. Once done, of the map's <see cref="Objects"/> within the radius
+/// <see cref="Placed"/> are in the GLB and <see cref="Skipped"/> are not because the API's game data lacks their model (the rest have nothing
+/// to show); <see cref="Models"/> is how many different models the placed ones use.
+/// </summary>
+public sealed record ForgeCourtJob(string Id, string State, string? Error = null, int? Objects = null, int? Placed = null, int? Skipped = null, int? Models = null)
+{
+    public bool IsDone => State == "done";
+    public bool IsFailed => State == "failed";
+}

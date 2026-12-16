@@ -1,7 +1,7 @@
 # `PlayGrifball.InfiniteSpartanRender.Client`
 
 .NET client for the [Infinite Spartan Render](https://github.com/PlayGrifball/infinite-spartan-render) API, which renders a
-Halo Infinite Spartan to a PNG or exports it as a GLB.
+Halo Infinite Spartan to a PNG or exports it as a GLB, and exports the court of a Forge map as a GLB.
 
 ## Install
 
@@ -34,8 +34,13 @@ var glb = await client.GetFileAsync(job.Id);
 var set = await client.SubmitSetAsync(new SpartanSetRequest { Core = "Mark VII", Stance = 39388885 });
 set = await client.WaitAsync(set);
 foreach (var item in set.Items) File.WriteAllBytes($"{item.Name}.{item.Output}", await client.GetFileAsync(item));
+
+// The court of a Forge map as a GLB (meters, y up), from the map file's bytes
+var court = await client.WaitAsync(await client.SubmitCourtAsync(new ForgeCourtRequest { Map = mapBytes, Radius = 30 }));
+if (court.IsDone) File.WriteAllBytes("court.glb", await client.GetCourtFileAsync(court.Id));   // court.Skipped: objects whose model the API's data lacks
 ```
 
-`SpartanRenderException` carries the status code: 400 (invalid loadout, with the API's message), 429 (rate limit) or 503
-(queue full), with `RetryAfter` when the API gave one. Jobs and sets are held in the API's memory, so after an API restart
-`GetJobAsync` and `GetSetAsync` return null and `WaitAsync` throws: submit again.
+`SpartanRenderException` carries the status code: 400 (invalid loadout or court request, with the API's message), 413 (a map
+over 32 MB), 429 (rate limit) or 503 (queue full, or no Forge data for a court), with `RetryAfter` when the API gave one. Jobs,
+sets and courts are held in the API's memory, so after an API restart `GetJobAsync`, `GetSetAsync` and `GetCourtAsync` return null
+and `WaitAsync` throws: submit again. A failed court's `Error` says why when the map can never give one.

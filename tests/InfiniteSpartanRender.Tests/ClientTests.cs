@@ -194,6 +194,88 @@ public class ClientTests
     }
 
     [Test]
+    public async Task ACourt_IsSubmittedWithItsMapAsBase64_PolledAndDownloaded()
+    {
+        var stub = new Stub((r, _) => r.RequestUri!.AbsolutePath switch
+        {
+            "/courts" => Reply(HttpStatusCode.Accepted, """{"id":"c1","state":"queued","error":null,"objects":null,"placed":null,"skipped":null,"models":null}"""),
+            "/courts/c1" => Reply(HttpStatusCode.OK, """{"id":"c1","state":"done","error":null,"objects":215,"placed":111,"skipped":17,"models":35}"""),
+            "/courts/c1/file" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([7, 8]) },
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+        var client = ClientFor(stub);
+
+        var queued = await client.SubmitCourtAsync(new ForgeCourtRequest { Map = [1, 2, 3], Radius = 20.5, Draco = true });
+        var done = await client.WaitAsync(queued, TimeSpan.FromMilliseconds(1));
+        var file = await client.GetCourtFileAsync(done.Id);
+
+        var sent = JsonDocument.Parse(stub.Requests[0].Body!).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((stub.Requests[0].Method, stub.Requests[0].Path), Is.EqualTo((HttpMethod.Post, "/courts")));
+            Assert.That(sent.GetProperty("map").GetString(), Is.EqualTo("AQID"));
+            Assert.That((sent.GetProperty("radius").GetDouble(), sent.GetProperty("draco").GetBoolean()), Is.EqualTo((20.5, true)));
+            Assert.That(queued, Is.EqualTo(new ForgeCourtJob("c1", "queued")));
+            Assert.That(done, Is.EqualTo(new ForgeCourtJob("c1", "done", null, 215, 111, 17, 35)));
+            Assert.That((done.IsDone, done.IsFailed), Is.EqualTo((true, false)));
+            Assert.That(file, Is.EqualTo(new byte[] { 7, 8 }));
+        }
+    }
+
+    [Test]
+    public async Task ACourtsRadius_IsThirtyUnlessSet()
+    {
+        var stub = new Stub((_, _) => Reply(HttpStatusCode.Accepted, """{"id":"c1","state":"queued"}"""));
+
+        await ClientFor(stub).SubmitCourtAsync(new ForgeCourtRequest { Map = [1] });
+
+        var sent = JsonDocument.Parse(stub.Requests.Single().Body!).RootElement;
+        Assert.That((sent.GetProperty("radius").GetDouble(), sent.GetProperty("draco").GetBoolean()), Is.EqualTo((30.0, false)));
+    }
+
+    [Test]
+    public async Task AFailedCourt_CarriesTheApisReason()
+    {
+        var stub = new Stub((_, _) => Reply(HttpStatusCode.OK, """{"id":"c1","state":"failed","error":"The map file could not be read as a Forge map."}"""));
+
+        var court = await ClientFor(stub).WaitAsync(new ForgeCourtJob("c1", "running"), TimeSpan.FromMilliseconds(1));
+
+        Assert.That((court.IsFailed, court.Error), Is.EqualTo((true, "The map file could not be read as a Forge map.")));
+    }
+
+    [Test]
+    public async Task AnUnknownCourt_IsNull_AndWaitingOnItThrows()
+    {
+        var stub = new Stub((_, _) => Reply(HttpStatusCode.NotFound, """{"error":"No such court."}"""));
+        var client = ClientFor(stub);
+
+        var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => client.WaitAsync(new ForgeCourtJob("gone", "queued"), TimeSpan.FromMilliseconds(1))))!;
+
+        Assert.That(await client.GetCourtAsync("gone"), Is.Null);
+        Assert.That(e.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    [Test]
+    public async Task ACourtTheApiRefuses_ThrowsWithItsStatusAndMessage()
+    {
+        var stub = new Stub((_, _) => Reply(HttpStatusCode.RequestEntityTooLarge, """{"error":"map is at most 32 MB"}"""));
+
+        var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).SubmitCourtAsync(new ForgeCourtRequest { Map = [1] })))!;
+
+        Assert.That((e.StatusCode, e.Message), Is.EqualTo((HttpStatusCode.RequestEntityTooLarge, "map is at most 32 MB")));
+    }
+
+    [Test]
+    public async Task ACourtFileThatIsNotThere_Throws()
+    {
+        var stub = new Stub((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound));
+
+        var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).GetCourtFileAsync("c1")))!;
+
+        Assert.That(e.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    [Test]
     public async Task TheServiceCollectionExtension_BuildsAClientAtTheConfiguredAddress()
     {
         var services = new ServiceCollection();

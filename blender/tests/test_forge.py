@@ -11,7 +11,7 @@ def rep(name, name_int=0, rtgo=False):
 
 
 def test_the_job_file_names_the_map_the_radius_and_whether_to_compress():
-    assert forge.read_job(json.dumps({"Map": "/tmp/a/map.mvar", "Radius": 30})) == ("/tmp/a/map.mvar", 30.0, False)
+    assert forge.read_job(json.dumps({"Map": "maps/a.mvar", "Radius": 30})) == ("maps/a.mvar", 30.0, False)
     assert forge.read_job(json.dumps({"Map": "m", "Radius": 20.5, "Draco": True})) == ("m", 20.5, True)
 
 
@@ -112,7 +112,9 @@ def test_the_rotation_has_forward_left_and_up_as_its_columns():
 
 
 def test_an_object_facing_along_x_with_z_up_is_not_turned():
-    assert forge.basis((1, 0, 0), (0, 0, 1)) == pytest.approx(forge.IDENTITY)
+    rows = forge.basis((1, 0, 0), (0, 0, 1))
+
+    assert [c for row in rows for c in row] == pytest.approx([c for row in forge.IDENTITY for c in row])
 
 
 @pytest.mark.parametrize("forward, up", [((0, 0, 0), (0, 0, 1)), ((1, 0, 0), (0, 0, 0)), ((0, 0, 2), (0, 0, 1))])
