@@ -14,12 +14,19 @@ public interface IBlenderRunner
     // jobs Blender's start, the import and the materials. A runner that cannot draws only the picture asked for.
     Task RunAsync(Loadout loadout, string outputPath, IReadOnlyDictionary<string, string>? morePictures, CancellationToken cancellationToken)
         => RunAsync(loadout, outputPath, cancellationToken);
+
+    // Writes the game's own clips for a weapon class to outputPath (an animation-only GLB). A runner that exports no
+    // animations throws.
+    Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
+        => throw new NotSupportedException("This runner exports no animations.");
 }
 
 public sealed class RenderOptions
 {
     public string BlenderPath { get; set; } = "/opt/blender/blender";
     public string ScriptPath { get; set; } = "/app/blender/spartan.py";
+    // Exports the game's own clips for a weapon class (GET /spartan-animations/{weaponClass}); vecmath.py beside it joins it.
+    public string AnimationsScriptPath { get; set; } = "/app/blender/gameplay.py";
     public string CacheDirectory { get; set; } = "/cache";
     public string DataDirectory { get; set; } = "/data";
     public string EkurAssets { get; set; } = "/opt/ekur/assets";
@@ -53,22 +60,31 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
     public Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken)
         => RunAsync(loadout, outputPath, null, cancellationToken);
 
-    public async Task RunAsync(Loadout loadout, string outputPath, IReadOnlyDictionary<string, string>? morePictures, CancellationToken cancellationToken)
+    public Task RunAsync(Loadout loadout, string outputPath, IReadOnlyDictionary<string, string>? morePictures, CancellationToken cancellationToken)
+        => RunBlenderAsync(options.Value.ScriptPath, "loadout.json", JsonSerializer.Serialize(loadout), outputPath, morePictures, loadout.Output, cancellationToken);
+
+    public Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
+        => RunBlenderAsync(options.Value.AnimationsScriptPath, "animations.json", JsonSerializer.Serialize(animations), outputPath, null, "animations", cancellationToken);
+
+    // One Blender run of a script: the job (a loadout, or what animations to export) is written to a file in a work
+    // folder of its own, and the script writes outputPath. `output` labels its phases.
+    private async Task RunBlenderAsync(string scriptPath, string jobFile, string job, string outputPath, IReadOnlyDictionary<string, string>? morePictures,
+        string output, CancellationToken cancellationToken)
     {
         var o = options.Value;
         var work = Path.Combine(o.WorkDirectory, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
         {
-            var loadoutPath = Path.Combine(work, "loadout.json");
-            await File.WriteAllTextAsync(loadoutPath, JsonSerializer.Serialize(loadout), cancellationToken);
+            var loadoutPath = Path.Combine(work, jobFile);
+            await File.WriteAllTextAsync(loadoutPath, job, cancellationToken);
 
             var start = new ProcessStartInfo(o.BlenderPath)
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
-            foreach (var arg in Arguments(o.ScriptPath, loadoutPath, outputPath, morePictures))
+            foreach (var arg in Arguments(scriptPath, loadoutPath, outputPath, morePictures))
                 start.ArgumentList.Add(arg);
             start.Environment["HOME"] = work;
             start.Environment["ISR_DATA"] = o.DataDirectory;
@@ -85,7 +101,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             // The run gets one picture's time; the more pictures theirs once the picture asked for is drawn
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
-            var run = new RunState(morePictures, loadout.Output, span, () => ExtendFor(timeout, o.TimeoutSeconds * (morePictures?.Count ?? 0)));
+            var run = new RunState(morePictures, output, span, () => ExtendFor(timeout, o.TimeoutSeconds * (morePictures?.Count ?? 0)));
             process.OutputDataReceived += (_, e) => run.Read(e.Data);
             process.ErrorDataReceived += (_, e) => run.Read(e.Data);
             process.BeginOutputReadLine();

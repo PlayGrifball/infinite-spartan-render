@@ -193,6 +193,59 @@ public class ClientTests
         Assert.That(JsonDocument.Parse(stub.Requests[0].Body!).RootElement.GetProperty("stance").GetInt32(), Is.EqualTo(39388885));
     }
 
+    private static HttpResponseMessage BeingMade(int retryAfterSeconds)
+    {
+        var response = Reply(HttpStatusCode.ServiceUnavailable, """{"error":"The animations are being made; ask again shortly."}""");
+        response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(retryAfterSeconds));
+        return response;
+    }
+
+    [Test]
+    public async Task SpartanAnimations_AreAskedForAgainWhileTheApiMakesThem_ThenDownloaded()
+    {
+        var asked = 0;
+        var stub = new Stub((_, _) => ++asked < 3 ? BeingMade(0) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([7, 8]) });
+
+        var file = await ClientFor(stub).GetSpartanAnimationsAsync("hammer");
+
+        Assert.That(file, Is.EqualTo(new byte[] { 7, 8 }));
+        Assert.That(stub.Requests.Select(r => (r.Method, r.Path)), Is.EqualTo(Enumerable.Repeat((HttpMethod.Get, "/spartan-animations/hammer"), 3)));
+    }
+
+    [Test]
+    public async Task SpartanAnimations_WithTheCrouchedClips_AreAskedForByTheQuery()
+    {
+        var stub = new Stub((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1]) });
+
+        await ClientFor(stub).GetSpartanAnimationsAsync("sword", crouch: true);
+
+        Assert.That(stub.Requests.Single().Path, Is.EqualTo("/spartan-animations/sword?crouch=true"));
+    }
+
+    [Test]
+    public async Task SpartanAnimations_StopWaiting_WhenTheApiAsksForLongerThanTheCallerWillWait()
+    {
+        var stub = new Stub((_, _) => BeingMade(60));
+
+        var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).GetSpartanAnimationsAsync("hammer", wait: TimeSpan.FromSeconds(1))))!;
+
+        Assert.That((e.StatusCode, e.RetryAfter), Is.EqualTo((HttpStatusCode.ServiceUnavailable, (TimeSpan?)TimeSpan.FromSeconds(60))));
+        Assert.That(stub.Requests, Has.Count.EqualTo(1));
+    }
+
+    [TestCase(HttpStatusCode.NotFound, "No such weapon class; there are: hammer, sword, ball.")]
+    [TestCase(HttpStatusCode.ServiceUnavailable, "The data folder has no Spartan animations (anims/spartan_armor), so none can be exported.")]
+    [TestCase(HttpStatusCode.InternalServerError, "Making the animations failed; ask again in a minute, and report it if it keeps failing.")]
+    public async Task SpartanAnimations_ThatWillNotComeByAskingAgain_ThrowAtOnce(HttpStatusCode code, string message)
+    {
+        var stub = new Stub((_, _) => Reply(code, JsonSerializer.Serialize(new { error = message })));
+
+        var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => ClientFor(stub).GetSpartanAnimationsAsync("rifle")))!;
+
+        Assert.That((e.StatusCode, e.Message), Is.EqualTo((code, message)));
+        Assert.That(stub.Requests, Has.Count.EqualTo(1));
+    }
+
     [Test]
     public async Task TheServiceCollectionExtension_BuildsAClientAtTheConfiguredAddress()
     {

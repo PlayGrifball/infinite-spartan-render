@@ -34,8 +34,12 @@ var glb = await client.GetFileAsync(job.Id);
 var set = await client.SubmitSetAsync(new SpartanSetRequest { Core = "Mark VII", Stance = 39388885 });
 set = await client.WaitAsync(set);
 foreach (var item in set.Items) File.WriteAllBytes($"{item.Name}.{item.Output}", await client.GetFileAsync(item));
+
+// The game's own clips for a weapon class ("hammer", "sword", "ball"): one animation-only GLB for every Spartan model.
+// The API makes it once; the call waits while it does (five minutes at most unless told otherwise).
+var clips = await client.GetSpartanAnimationsAsync("hammer");
 ```
 
-`SpartanRenderException` carries the status code: 400 (invalid loadout, with the API's message), 429 (rate limit) or 503
-(queue full), with `RetryAfter` when the API gave one. Jobs and sets are held in the API's memory, so after an API restart
+`SpartanRenderException` carries the status code: 400 (invalid loadout, with the API's message), 404 (no such weapon
+class), 429 (rate limit) or 503 (queue full, or no animations in the game data), with `RetryAfter` when the API gave one. Jobs and sets are held in the API's memory, so after an API restart
 `GetJobAsync` and `GetSetAsync` return null and `WaitAsync` throws: submit again.
