@@ -92,7 +92,7 @@ public class CourtIntegrationTests
         {
             Assert.That(System.Text.Encoding.ASCII.GetString(bytes, 0, 4), Is.EqualTo("glTF"));
             // The JSON chunk comes first: 12 bytes of header, then the chunk's length and type
-            var gltf = System.Text.Json.JsonDocument.Parse(System.Text.Encoding.UTF8.GetString(bytes, 20, BitConverter.ToInt32(bytes, 12))).RootElement;
+            var gltf = System.Text.Json.JsonElement.Parse(System.Text.Encoding.UTF8.GetString(bytes, 20, BitConverter.ToInt32(bytes, 12)));
             var materials = gltf.GetProperty("materials").EnumerateArray().ToList();
             var textured = materials.Select((m, i) => (m, i)).Where(x => x.m.TryGetProperty("pbrMetallicRoughness", out var pbr) && pbr.TryGetProperty("baseColorTexture", out _)).Select(x => x.i).ToHashSet();
             var primitives = gltf.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray()).ToList();

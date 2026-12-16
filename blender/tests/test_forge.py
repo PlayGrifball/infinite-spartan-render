@@ -175,6 +175,8 @@ def test_a_court_with_some_models_missing_is_kept():
 
 def test_a_court_with_nothing_of_the_map_in_it_is_refused():
     assert "within the radius" in tally().problem()
+    assert tally(objects=10).problem() == "None of the map's objects within the radius has anything to show.", \
+        "markers and blockers only: no model is missing from the data folder"
     assert "data folder" in tally(objects=10, skipped=10).problem()
     assert "mesh" in tally(objects=10, models=("a",)).problem()
 
@@ -219,7 +221,7 @@ def item(global_id, position=(0.0, 0.0, 0.0), variant=0, scale=(1.0, 1.0, 1.0)):
                            rotation_forward=(1.0, 0.0, 0.0), rotation_up=(0.0, 0.0, 1.0))
 
 
-def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unseen=()):
+def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unseen=(), measures=None):
     """A court over a data folder holding `models` (name to the meshes its import gives), and what was imported."""
     (tmp_path / "models").mkdir(exist_ok=True)
     for name in models:
@@ -237,9 +239,9 @@ def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unsee
 
     blender = SimpleNamespace(
         import_model=import_model, new_object=lambda name, data: Thing(name, data), masters=Collection(), court=Collection(),
-        blockers=["-878406789"], incorrect=list(incorrect), quaternion=lambda rows: ("quat", rows),
+        blockers=["-878406789"], incorrect=list(incorrect), quaternion=lambda rows: ("quat", rows), measures=measures,
         moved=lambda position, location, scale, quat: tuple(p + o * s for p, o, s in zip(position, location, scale)),
-        size=lambda mesh: mesh.get("size", (1.0, 1.0, 1.0)))
+        box=lambda mesh: (tuple(mesh.location), tuple(at + side for at, side in zip(mesh.location, mesh.get("size", (1.0, 1.0, 1.0))))))
     return forge.Court(tmp_path, definitions, blender, materials, unseen), imports, scene
 
 

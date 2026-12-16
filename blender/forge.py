@@ -118,6 +118,9 @@ class Tally:
         self.objects = self.placed = self.skipped = self.instances = 0
         self.models = set()
         self.missing = set()
+        # Of the objects: `reaching` have their origin beyond the radius and stand partly within it, `unseen` are
+        # ones the game never draws, and `unreadable` have a position, scale or rotation that is no usable number.
+        self.reaching = self.unseen = self.unreadable = 0
 
     def summary(self):
         return f"ISR_COURT objects {self.objects} placed {self.placed} skipped {self.skipped} models {len(self.models)} instances {self.instances}"
@@ -126,11 +129,167 @@ class Tally:
         """Why this is no court to keep, or None: a result with nothing of the map in it is never cached."""
         if self.objects == 0:
             return "The map has no objects within the radius."
+        if not self.models and not self.skipped:
+            return "None of the map's objects within the radius has anything to show."
         if not self.models:
             return "None of the models of the map's objects are in the data folder."
         if self.placed == 0:
             return "None of the map's objects within the radius has a mesh."
         return None
+
+    def notes(self):
+        """What the summary line does not say, for the export's log."""
+        return [f"Objects beyond the radius that reach within it: {self.reaching}; never drawn (blockers): {self.unseen}; "
+                f"with an unusable position, scale or rotation: {self.unreadable}"]
+
+
+class Limits(NamedTuple):
+    """How much one court may be, from the job file (MaxObjects, MaxPictures, MaxPixels; 0 or left out: no limit):
+    the map's objects within the radius, the pictures baked for them and those pictures' pixels together. A court is
+    the part of a map around its origin; a whole map at a large radius would bake for the better part of an hour."""
+    objects: int = 0
+    pictures: int = 0
+    pixels: int = 0
+
+
+def read_limits(text):
+    """The limits in the job file the service writes."""
+    job = json.loads(text)
+    return Limits(*(max(int(job.get(key) or 0), 0) for key in ("MaxObjects", "MaxPictures", "MaxPixels")))
+
+
+def over(limits, objects=0, pictures=0, pixels=0):
+    """Why a court of that many objects, pictures and pixels is more than one court may be (a reason the caller is
+    told: asking again would not help, a smaller radius would), or None."""
+    if limits.objects and objects > limits.objects:
+        return f"The map has {objects} objects within the radius, more than the {limits.objects} a court may have: ask for a smaller radius."
+    if limits.pictures and pictures > limits.pictures:
+        return f"The court needs {pictures} baked pictures, more than the {limits.pictures} a court may have: ask for a smaller radius."
+    if limits.pixels and pixels > limits.pixels:
+        return (f"The court's baked pictures come to {round(pixels / 1e6)} megapixels, more than the {round(limits.pixels / 1e6)} "
+                "a court may have: ask for a smaller radius.")
+    return None
+
+
+def bake_plan(skins):
+    """What baking the skins takes, before any of it is done: how many pictures (a skin that may glow has a second
+    one, its emission) and how many pixels they have together."""
+    pictures = pixels = 0
+    for skin in skins:
+        passes = 2 if any(paint.graph.glow for paint in skin.paints.values()) else 1
+        pictures += passes
+        pixels += passes * picture_size(skin.area) ** 2
+    return pictures, pixels
+
+
+# How long Ekur's reader may take over a map file (seconds; a real one takes about one): the file is anyone's bytes.
+MAP_SECONDS = 60
+# Beyond this (engine units, or times its size) a map object's position or scale is no real one.
+FURTHEST = 1e6
+
+
+def usable(item):
+    """Whether a map object's position, scale and rotation are numbers a model can be placed by: a NaN or an
+    infinity would go into the file as it is, and no viewer reads such a file."""
+    try:
+        values = [float(value) for part in (item.position, item.scale, item.rotation_forward, item.rotation_up) for value in part]
+    except (TypeError, ValueError):
+        return False
+    return all(math.isfinite(value) and abs(value) <= FURTHEST for value in values)
+
+
+def blocker_name(name, blockers):
+    """Whether a material is one of Ekur's blocker materials, whatever number Blender gave its copy."""
+    return str(name).split(".")[0] in blockers
+
+
+def union(boxes):
+    """The box around boxes (each its lowest and its highest corner), or None without any."""
+    boxes = list(boxes)
+    if not boxes:
+        return None
+    return (tuple(min(low[i] for low, _ in boxes) for i in range(3)), tuple(max(high[i] for _, high in boxes) for i in range(3)))
+
+
+def corners(box):
+    """The eight corners of a box (its lowest and its highest corner)."""
+    return [(box[i][0], box[j][1], box[k][2]) for i in (0, 1) for j in (0, 1) for k in (0, 1)]
+
+
+def _cross(o, a, b):
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def _hull(points):
+    """The convex outline of points on the ground, counter-clockwise."""
+    points = sorted(set(points))
+    if len(points) < 3:
+        return points
+    halves = []
+    for run in (points, points[::-1]):
+        half = []
+        for point in run:
+            while len(half) >= 2 and _cross(half[-2], half[-1], point) <= 0:
+                half.pop()
+            half.append(point)
+        halves.append(half[:-1])
+    return halves[0] + halves[1]
+
+
+def _to_segment(a, b):
+    """How far the origin is from the stretch between two points on the ground."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = dx * dx + dy * dy
+    t = 0.0 if length == 0 else _clamp(-(a[0] * dx + a[1] * dy) / length)
+    return math.hypot(a[0] + t * dx, a[1] + t * dy)
+
+
+def ground_distance(points):
+    """How far the map's origin is, on the ground, from what the points span (their convex outline; height does not
+    count): 0 when it stands over the origin."""
+    outline = _hull([(float(point[0]), float(point[1])) for point in points])
+    if not outline:
+        return math.inf
+    edges = list(zip(outline, outline[1:] + outline[:1]))
+    if len(outline) >= 3 and all(_cross(a, b, (0.0, 0.0)) >= 0 for a, b in edges):
+        return 0.0
+    return min(_to_segment(a, b) for a, b in edges)
+
+
+def measure(box, permutation, region):
+    """One mesh of a model as the court measures it, and as the measures file keeps it: its box in the model and
+    the variant names it is shown for."""
+    return {"box": [list(box[0]), list(box[1])], "permutation_name": permutation, "region_name": region}
+
+
+def read_measures(text):
+    """The models measured by an earlier export ({model: its meshes' measures}); nothing from a file that is not
+    one, so a damaged file only costs the time to measure again."""
+    try:
+        kept = json.loads(text)
+        return {str(model): [measure(m["box"], m.get("permutation_name"), m.get("region_name")) for m in meshes]
+                for model, meshes in kept.items() if all(len(m["box"]) == 2 and all(len(corner) == 3 for corner in m["box"]) for m in meshes)}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
+def write_measures(measured):
+    """The measures file: every model that was measured and is in the data folder."""
+    return json.dumps({model: meshes for model, meshes in measured.items() if meshes is not None})
+
+
+# Blend modes that hide what is behind them; a material of any other is see-through, as far as the data says.
+OPAQUE_BLENDS = ("Opaque", "DecalOpaque")
+
+
+def blended(material, paint):
+    """A baked paint as the material's blend mode shows it: an opaque material's as it is; one that blends keeps
+    its baked colours and is see-through (that it blends is in the data, how much is not, and the bake has no
+    alpha), which is not the game's own look, but hides nothing behind it as an opaque one would."""
+    blend = (material or {}).get("alpha_blend_mode") or "Opaque"
+    if blend in OPAQUE_BLENDS:
+        return paint
+    return paint._replace(look=paint.look._replace(alpha=SEE_THROUGH.alpha), why=f"{paint.why}, see-through: it blends ({blend})", real=False)
 
 
 JPEG_QUALITY = 85
@@ -464,7 +623,7 @@ class Materials:
         layers = [self.repaint(custom, i, layer) for i, layer in enumerate(layers)]
         most = main_look(layers, self.covers(material.get("textures") or {})) or NEUTRAL
         glow = any(layer and not layer.get("disabled") and layer.get("emissive_amount") for layer in layers)
-        return Paint(Look(WHITE, most.roughness, most.metallic), "baked from its layers", True, Graph(name, style, custom, glow))
+        return blended(material, Paint(Look(WHITE, most.roughness, most.metallic), "baked from its layers", True, Graph(name, style, custom, glow)))
 
     def diffuse(self, name, material):
         """A material of one colour picture: baked from Ekur's graph (the picture, tinted)."""
@@ -474,8 +633,8 @@ class Materials:
         info = material.get("diffuse_info") or {}
         roughness = (_clamp(info.get("roughness_white", 0.8)) + _clamp(info.get("roughness_black", 0.8))) / 2
         metallic = (_clamp(info.get("metallic_white", 0.0)) + _clamp(info.get("metallic_black", 0.0))) / 2
-        return Paint(Look(WHITE, round(roughness, 2), round(metallic, 2)), "baked from its colour picture", True,
-                     Graph(name, 0, 0, "Emissive" in textures))
+        return blended(material, Paint(Look(WHITE, round(roughness, 2), round(metallic, 2)), "baked from its colour picture", True,
+                                       Graph(name, 0, 0, "Emissive" in textures)))
 
     def glowing(self, material):
         info = material.get("illum_info") or {}
@@ -588,7 +747,8 @@ class Court:
     import_model(path) (a model's mesh objects), new_object(name, mesh), the masters and court collections, the
     blockers (material names) and incorrect (object ids) lists of Ekur's constants, quaternion(rows), and
     moved(position, location, scale, quaternion): a position plus a mesh's own offset, scaled and turned, and
-    size(mesh): its extent along x, y and z. `materials` (a Materials) paints what is placed; without it the court is
+    box(mesh): its lowest and its highest corner in its model, at the mesh's own offset; and optionally measures:
+    the models an earlier export measured (read_measures), which are then not read again just to be measured. `materials` (a Materials) paints what is placed; without it the court is
     bare geometry. `unseen` are the models of objects the game never draws (Forge's blockers): they are not placed."""
 
     def __init__(self, data, definitions, blender, materials=None, unseen=()):
@@ -598,6 +758,7 @@ class Court:
         self.materials = materials
         self.unseen = set(unseen)
         self.imported = {}
+        self.measured = dict(getattr(blender, "measures", None) or {})
         self.chosen = {}
         self.tally = Tally()
 
@@ -618,8 +779,35 @@ class Court:
     def size(self, model, variant):
         """How big what a model shows for a variant is (the extent along x, y and z); None when the data folder lacks
         the model or it has no mesh."""
-        sizes = [self.blender.size(mesh) for mesh in parts(self.sources(model) or [], variant) if mesh.data is not None]
-        return tuple(max(axis) for axis in zip(*sizes)) if sizes else None
+        box = self.box(model, variant)
+        return None if box is None else tuple(high - low for low, high in zip(*box))
+
+    def measures(self, model):
+        """The measures of a model's meshes (measure), taken once: from an earlier export's when it has them, else
+        by reading the model. None when the data folder lacks its file."""
+        if model not in self.measured:
+            meshes = self.sources(model)
+            self.measured[model] = None if meshes is None else [
+                measure(self.blender.box(mesh), mesh.get("permutation_name"), mesh.get("region_name")) for mesh in meshes if mesh.data is not None]
+        return self.measured[model]
+
+    def box(self, model, variant):
+        """The box around what a model shows for a variant: all of its meshes, each where it is in the model (two
+        halves side by side are as wide as both, not as one)."""
+        return union((tuple(m["box"][0]), tuple(m["box"][1])) for m in parts(self.measures(model) or [], variant))
+
+    def reaches(self, item, radius):
+        """Whether an object whose origin is beyond the radius still stands within it: a floor, a wall, a hill or a
+        backdrop is placed by one point of it and may reach far from there, so how far out that point is does not
+        count. Measured on the ground by the box around what it shows, turned and scaled as the object is."""
+        rep = self.shown(item)
+        if rep is None or str(rep["model"]) in self.unseen:
+            return False
+        box = self.box(str(rep["model"]), item.variant)
+        if box is None:
+            return False
+        quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
+        return ground_distance(self.blender.moved(item.position, corner, item.scale, quat) for corner in corners(box)) <= radius
 
     def shown(self, item):
         """The representation a map object shows: Ekur's choice, but among several models none of which the variant
@@ -647,8 +835,26 @@ class Court:
                 break
         return closest(sizes, target)
 
+    def takes(self, item, radius):
+        """Whether a map object is the court's: one with usable numbers, placed within the radius or reaching within
+        it from beyond."""
+        if not usable(item):
+            self.tally.unreadable += 1
+            return False
+        if near(item.position, radius):
+            return True
+        if not self.reaches(item, radius):
+            return False
+        self.tally.reaching += 1
+        return True
+
+    def blockers(self, mesh):
+        """The material slots of a mesh that are Ekur's blocker materials: what the game does not draw."""
+        return [index for index, slot in enumerate(mesh.material_slots) if slot.material and blocker_name(slot.material.name, self.blender.blockers)]
+
     def blocker(self, mesh):
-        return any(slot.material and slot.material.name in self.blender.blockers for slot in mesh.material_slots)
+        """A mesh of blocker materials only; one with other materials too is placed, its blocker part unseen."""
+        return len(self.blockers(mesh)) == sum(1 for slot in mesh.material_slots if slot.material) > 0
 
     def place(self, item, rep, meshes):
         """One object of the map: an instance of each of its meshes, where the map puts it. How many were placed."""
@@ -659,6 +865,10 @@ class Court:
                 continue
             paints = self.materials.paints_of(mesh, rep, item) if self.materials else []
             if paints is None:
+                continue
+            unseen = self.blockers(mesh)
+            paints = [None if slot in unseen else paint for slot, paint in enumerate(paints)]
+            if unseen and paints and not any(paints):
                 continue
             instance = self.blender.new_object(str(rep["name"]), mesh.data)  # the mesh is shared: one copy a model in the file
             instance.location = self.blender.moved(item.position, mesh.location, item.scale, quat)
@@ -672,13 +882,17 @@ class Court:
         return count
 
     def add(self, objects, radius):
-        """Every object of the map within the radius; the tally says what became of them."""
+        """Every object of the map within the radius, by its origin or by what it shows reaching within it; the tally
+        says what became of them."""
         for item in objects:
-            if not near(item.position, radius):
+            if not self.takes(item, radius):
                 continue
             self.tally.objects += 1
             rep = self.shown(item)
-            if rep is None or str(rep["model"]) in self.unseen:
+            if rep is None:
+                continue
+            if str(rep["model"]) in self.unseen:
+                self.tally.unseen += 1
                 continue
             model = str(rep["model"])
             meshes = self.sources(model)

@@ -1,0 +1,250 @@
+"""What keeps a court export within bounds: how much one court may be, which objects a radius takes in, and what an
+untrusted map file may not put into the file."""
+import json
+import math
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import forge
+from test_forge import DECAL, STYLELISTS, STYLES, Paints, Thing, court_for, data_with, item, layered, rep, rock, sized
+
+
+def test_the_job_file_says_how_much_a_court_may_be_and_nothing_said_is_no_limit():
+    job = {"Map": "m", "Radius": 30, "MaxObjects": 3000, "MaxPictures": 300, "MaxPixels": 128000000}
+
+    assert forge.read_limits(json.dumps(job)) == forge.Limits(3000, 300, 128000000)
+    assert forge.read_limits(json.dumps({"Map": "m", "Radius": 30})) == forge.Limits(0, 0, 0)
+    assert forge.read_limits(json.dumps({"MaxObjects": -5, "MaxPictures": None})) == forge.Limits(0, 0, 0)
+    assert forge.over(forge.Limits(), objects=10**6, pictures=10**6, pixels=10**12) is None
+
+
+def test_a_court_of_more_objects_pictures_or_pixels_than_it_may_have_is_refused_with_the_reason():
+    limits = forge.Limits(objects=3000, pictures=300, pixels=128_000_000)
+
+    assert forge.over(limits, 3000, 300, 128_000_000) is None, "the limit itself is allowed"
+    assert forge.over(limits, objects=4000) == "The map has 4000 objects within the radius, more than the 3000 a court may have: ask for a smaller radius."
+    assert forge.over(limits, 700, pictures=301) == "The court needs 301 baked pictures, more than the 300 a court may have: ask for a smaller radius."
+    assert forge.over(limits, 700, 40, pixels=300 * 1024 * 1024) == \
+        "The court's baked pictures come to 315 megapixels, more than the 128 a court may have: ask for a smaller radius."
+
+
+def skin(area, glow=False, slots=1):
+    return SimpleNamespace(area=area, paints={slot: forge.Paint(forge.NEUTRAL, "baked", True, forge.Graph(str(slot), 0, 0, glow and slot == 0)) for slot in range(slots)})
+
+
+def test_what_a_bake_takes_is_known_before_it_a_picture_a_skin_and_another_for_one_that_may_glow():
+    assert forge.bake_plan([]) == (0, 0)
+    assert forge.bake_plan([skin(4.0)]) == (1, 64 * 64)
+    assert forge.bake_plan([skin(4.0), skin(1e9, slots=3), skin(100.0, glow=True, slots=2)]) == (4, 64 * 64 + 1024 * 1024 + 2 * 512 * 512)
+
+
+def test_a_court_as_large_as_the_largest_radius_can_make_it_is_refused_before_it_is_baked():
+    whole_map = [skin(1e4, glow=True) for _ in range(2000)]
+
+    pictures, pixels = forge.bake_plan(whole_map)
+
+    assert "4000 baked pictures" in forge.over(forge.Limits(3000, 300, 128_000_000), 2500, pictures, pixels)
+
+
+@pytest.mark.parametrize("field, value", [("position", (math.nan, 0.0, 0.0)), ("position", (0.0, math.inf, 0.0)), ("scale", (1.0, -math.inf, 1.0)),
+                                           ("scale", (math.nan, 1.0, 1.0)), ("rotation_forward", (math.nan, 0.0, 0.0)), ("rotation_up", (0.0, 0.0, math.inf)),
+                                           ("scale", (1e30, 1.0, 1.0)), ("position", (0.0, 0.0, -1e12)), ("scale", ("wide", 1.0, 1.0)), ("rotation_up", None)])
+def test_an_object_with_a_number_no_model_can_be_placed_by_is_not_usable(field, value):
+    broken = item(1)
+    setattr(broken, field, value)
+
+    assert forge.usable(item(1, (3.0, -4.0, 900.0), scale=(0.0, 2.5, 40.0)))
+    assert not forge.usable(broken)
+
+
+def test_objects_with_unusable_numbers_are_left_out_and_counted_and_never_reach_a_node(tmp_path):
+    court, _, _ = court_for(tmp_path, {"m": [Thing("a")]}, {"1": {"representations": [rep("m")]}})
+    endless, turned, far = item(1, scale=(math.inf, 1.0, 1.0)), item(1), item(1, (math.nan, 0.0, 0.0))
+    turned.rotation_forward = (math.nan, 0.0, 0.0)
+
+    tally = court.add([item(1), endless, turned, far], 30)
+
+    placed = court.blender.court.objects.items
+    assert (tally.objects, tally.placed, tally.unreadable) == (1, 1, 3)
+    assert [value for p in placed for value in (*p.location, *p.scale) if not math.isfinite(value)] == []
+    assert "unusable position, scale or rotation: 3" in tally.notes()[0]
+
+
+def test_a_blocker_material_is_one_whatever_number_blender_gave_its_copy():
+    assert forge.blocker_name("-878406789", ["-878406789"])
+    assert forge.blocker_name("-878406789.001", ["-878406789"])
+    assert not forge.blocker_name("-8784067890", ["-878406789"])
+    assert not forge.blocker_name("paint.001", ["-878406789"])
+
+
+def test_a_mesh_of_numbered_blocker_materials_only_is_not_placed(tmp_path):
+    meshes = [Thing("blocker", data="blocker", materials=["-878406789.001", None, "-878406789.014"]), Thing("seen", data="seen", materials=["paint"])]
+    court, _, _ = court_for(tmp_path, {"m": meshes}, {"1": {"representations": [rep("m")]}})
+
+    tally = court.add([item(1)], 30)
+
+    assert [p.data for p in court.blender.court.objects.items] == ["seen"]
+    assert (tally.placed, tally.instances) == (1, 1)
+
+
+def test_a_mesh_of_a_blocker_material_and_others_is_placed_with_its_blocker_part_unseen(tmp_path):
+    data = data_with(tmp_path, {"5": layered(), "9": DECAL}, stylelists=STYLELISTS, styles=STYLES)
+    paints = Paints()
+    meshes = [Thing("frame", data="frame", materials=["5", "-878406789.002"]), Thing("sticker on a blocker", data="sticker", materials=["9", "-878406789"])]
+    court, _, _ = court_for(tmp_path, {"m": meshes}, {"1": {"representations": [rep("m")]}}, materials=forge.Materials(data, None, None, paints))
+
+    tally = court.add([item(1)], 30)
+
+    assert [p.data for p in court.blender.court.objects.items] == ["frame"], "the frame is not lost to its blocker; a decal and a blocker show nothing"
+    assert [(slot, material.name) for _, slot, material in paints.painted] == [(1, forge.HIDDEN.name())], "the blocker part is there, and not seen"
+    assert court.materials.bake() == 1 and paints.baked[0][1] == {0: forge.Graph("5", 0, 0, False)}
+    assert (tally.placed, tally.instances) == (1, 1)
+
+
+def test_without_materials_a_mesh_with_a_blocker_part_is_still_placed(tmp_path):
+    court, _, _ = court_for(tmp_path, {"m": [Thing("frame", materials=["5", "-878406789"])]}, {"1": {"representations": [rep("m")]}})
+
+    assert court.add([item(1)], 30).placed == 1
+
+
+def test_objects_the_game_never_draws_are_counted_as_such(tmp_path):
+    definitions = {"1": {"representations": [rep("wall")]}, "2": {"representations": [rep("blocker")]}}
+    court, _, _ = court_for(tmp_path, {"wall": [Thing("a")], "blocker": [Thing("b")]}, definitions, unseen={"blocker"})
+
+    tally = court.add([item(1), item(2), item(2), item(404)], 30)
+
+    assert (tally.objects, tally.placed, tally.unseen) == (4, 1, 2), "an object Forge has no model for is not one of them"
+    assert "never drawn (blockers): 2" in tally.notes()[0]
+
+
+def test_the_box_around_boxes_spans_them_all():
+    assert forge.union([]) is None
+    assert forge.union([((0.0, 0.0, 0.0), (1.0, 2.0, 3.0)), ((-4.0, 1.0, 1.0), (0.5, 1.5, 9.0))]) == ((-4.0, 0.0, 0.0), (1.0, 2.0, 9.0))
+    assert sorted(forge.corners(((0, 0, 0), (1, 2, 3)))) == [(0, 0, 0), (0, 0, 3), (0, 2, 0), (0, 2, 3), (1, 0, 0), (1, 0, 3), (1, 2, 0), (1, 2, 3)]
+
+
+def test_a_model_of_two_meshes_side_by_side_is_as_big_as_both_together(tmp_path):
+    halves = [Thing("left", size=(2.0, 3.0, 1.0)), Thing("right", size=(2.0, 3.0, 1.0), location=(2.0, 0.0, 0.0)), Thing("no mesh", data=None, location=(90.0, 0.0, 0.0))]
+    court, _, _ = court_for(tmp_path, {"m": halves, "one": [Thing("a", size=(2.0, 3.0, 1.0), location=(50.0, 0.0, 0.0))], "none": [Thing("e", data=None)]}, {})
+
+    assert court.size("m", 0) == (4.0, 3.0, 1.0), "not the largest single mesh's (2, 3, 1)"
+    assert court.size("one", 0) == (2.0, 3.0, 1.0), "where a lone mesh is in its model does not make it bigger"
+    assert court.size("none", 0) is None and court.size("gone", 0) is None
+
+
+def test_a_model_of_several_meshes_is_chosen_by_the_size_of_them_together(tmp_path):
+    # The geometry the variant names is 4 wide. The medium model is two halves of 2: as big as the geometry together,
+    # and each half alone as big as the small model.
+    medium = [Thing("left", size=(2.0, 2.0, 2.0)), Thing("right", size=(2.0, 2.0, 2.0), location=(2.0, 0.0, 0.0))]
+    models = {"small": sized("s", (2.0, 2.0, 2.0)), "medium": medium, "large": sized("l", (18.0, 18.0, 12.0)), "geometry": sized("g", (4.0, 2.0, 2.0))}
+    court, _, _ = rock(tmp_path, models, incorrect=[7])
+
+    assert court.add([item(7, variant=50)], 30).models == {"medium"}
+
+
+def test_how_far_the_origin_is_from_what_points_span_on_the_ground():
+    square = [(10.0, -1.0, 5.0), (12.0, -1.0, 5.0), (12.0, 1.0, -7.0), (10.0, 1.0, 900.0)]
+
+    assert forge.ground_distance(square) == pytest.approx(10.0), "to its nearest side; height does not count"
+    assert forge.ground_distance([(3.0, 4.0, 0.0)]) == pytest.approx(5.0)
+    assert forge.ground_distance([(3.0, -4.0, 0.0), (3.0, 4.0, 0.0)]) == pytest.approx(3.0)
+    assert forge.ground_distance([(1.0, 1.0), (4.0, 1.0), (1.0, 4.0)]) == pytest.approx(math.sqrt(2)), "to its nearest corner"
+    assert forge.ground_distance([(-5.0, -5.0), (5.0, -5.0), (5.0, 5.0), (-5.0, 5.0), (0.0, 0.0), (1.0, 1.0)]) == 0, "it stands over the origin"
+    assert forge.ground_distance([(2.0, 0.0), (2.0, 0.0), (2.0, 0.0)]) == pytest.approx(2.0)
+    assert forge.ground_distance([]) == math.inf
+
+
+def test_a_large_piece_placed_by_a_point_beyond_the_radius_that_reaches_within_it_is_placed_and_counted(tmp_path):
+    # A floor 40 long from its origin, which is 5 beyond the radius: most of it lies within
+    floor = [Thing("floor", data="floor", size=(40.0, 4.0, 1.0), location=(-40.0, -2.0, 0.0))]
+    court, _, _ = court_for(tmp_path, {"floor": floor, "post": [Thing("post", data="post")]},
+                            {"1": {"representations": [rep("floor")]}, "2": {"representations": [rep("post")]}})
+
+    tally = court.add([item(1, (35.0, 0.0, 0.0)), item(2, (35.0, 0.0, 0.0)), item(1, (80.0, 0.0, 0.0)), item(1, (35.0, 0.0, 0.0), scale=(0.1, 1.0, 1.0))], 30)
+
+    assert [p.data for p in court.blender.court.objects.items] == ["floor"], "the post there, the floor too far and the short floor stay out"
+    assert (tally.objects, tally.placed, tally.reaching, tally.models) == (1, 1, 1, {"floor"})
+    assert "reach within it: 1" in tally.notes()[0]
+
+
+def test_scenery_that_reaches_within_the_radius_is_placed_however_far_out_and_however_large(tmp_path):
+    ring = [Thing("ring", data="ring", size=(2.0, 2.0, 2.0), location=(-1.0, -1.0, -1.0))]
+    hill = [Thing("hill", data="hill", size=(100.0, 10.0, 5.0), location=(-100.0, -5.0, 0.0))]
+    court, _, _ = court_for(tmp_path, {"ring": ring, "hill": hill}, {"1": {"representations": [rep("ring")]}, "2": {"representations": [rep("hill")]}})
+
+    tally = court.add([item(1, (300.0, 0.0, 0.0), scale=(1600.0, 1600.0, 1600.0)), item(2, (120.0, 0.0, 0.0)), item(2, (140.0, 0.0, 0.0))], 30)
+
+    assert [p.data for p in court.blender.court.objects.items] == ["ring", "hill"], "a backdrop over the whole map and a hill that ends in the court; not the hill that ends short of it"
+    assert (tally.objects, tally.placed, tally.reaching) == (2, 2, 2)
+
+
+def test_a_model_measured_by_an_earlier_export_is_not_read_again_unless_it_is_placed(tmp_path):
+    models = {"hill": [Thing("hill", data="hill", size=(100.0, 10.0, 5.0), location=(-100.0, -5.0, 0.0), permutation_name=5)], "post": [Thing("post", data="post")]}
+    definitions = {"1": {"representations": [rep("hill")]}, "2": {"representations": [rep("post")]}}
+    first, imports, _ = court_for(tmp_path, models, definitions)
+    first.add([item(1, (120.0, 0.0, 0.0), variant=5), item(2, (500.0, 0.0, 0.0))], 30)
+    assert sorted(Path(path).stem for path in imports) == ["hill", "post"], "the first export reads every model to measure it"
+    kept = forge.read_measures(forge.write_measures(first.measured))
+
+    again, imports, _ = court_for(tmp_path, models, definitions, measures=kept)
+    tally = again.add([item(1, (120.0, 0.0, 0.0), variant=5), item(2, (500.0, 0.0, 0.0))], 30)
+
+    assert kept == {"hill": [forge.measure(((-100.0, -5.0, 0.0), (0.0, 5.0, 5.0)), 5, None)], "post": [forge.measure(((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)), None, None)]}
+    assert [Path(path).stem for path in imports] == ["hill"], "the post far away is known not to reach"
+    assert (tally.objects, tally.placed, tally.reaching) == (1, 1, 1)
+
+
+def test_a_model_the_data_lacks_is_not_kept_as_measured_and_a_damaged_measures_file_is_no_measures():
+    assert json.loads(forge.write_measures({"gone": None, "here": [forge.measure(((0, 0, 0), (1, 1, 1)), None, 7)]})) == \
+        {"here": [{"box": [[0, 0, 0], [1, 1, 1]], "permutation_name": None, "region_name": 7}]}
+    for damaged in ("", "not json", "[1, 2]", '{"m": [{"box": [[0, 0, 0]]}]}', '{"m": [{"nothing": 1}]}', '{"m": 5}'):
+        assert forge.read_measures(damaged) == {}
+
+
+def test_an_object_beyond_the_radius_is_measured_by_the_meshes_its_variant_shows(tmp_path):
+    meshes = [Thing("long", data="long", size=(40.0, 1.0, 1.0), location=(-40.0, 0.0, 0.0), permutation_name=5), Thing("short", data="short", permutation_name=6)]
+    court, _, _ = court_for(tmp_path, {"m": meshes}, {"1": {"representations": [rep("m")]}})
+
+    tally = court.add([item(1, (35.0, 0.0, 0.0), variant=6), item(1, (35.0, 0.0, 0.0), variant=5)], 30)
+
+    assert [p.data for p in court.blender.court.objects.items] == ["long"]
+    assert tally.objects == 1
+
+
+def test_beyond_the_radius_an_object_with_nothing_to_show_or_never_drawn_or_missing_is_not_counted(tmp_path):
+    definitions = {"1": {"representations": [rep("blocker")]}, "2": {"representations": [rep("gone")]}, "3": {"representations": [rep("empty")]}}
+    wide = Thing("b", size=(40.0, 1.0, 1.0), location=(-40.0, 0.0, 0.0))
+    court, imports, _ = court_for(tmp_path, {"blocker": [wide], "empty": [Thing("e", data=None)]}, definitions, unseen={"blocker"})
+
+    tally = court.add([item(1, (35.0, 0.0, 0.0)), item(2, (35.0, 0.0, 0.0)), item(3, (35.0, 0.0, 0.0)), item(404, (35.0, 0.0, 0.0))], 30)
+
+    assert (tally.objects, tally.placed, tally.skipped, tally.unseen, tally.reaching) == (0, 0, 0, 0, 0)
+    assert [Path(path).stem for path in imports] == ["empty"], "a blocker is not even read"
+
+
+DIFFUSE = {"shader_type": "Diffuse", "textures": {"Color": 30}, "diffuse_info": {"roughness_white": 0.2, "roughness_black": 0.6}}
+
+
+@pytest.mark.parametrize("blend", ["AlphaBlend", "DecalAlphaBlend", "Additive", "AddSrcTimesSrcAlpha"])
+def test_a_baked_material_that_blends_keeps_its_colours_and_is_see_through_not_opaque(tmp_path, blend):
+    data = data_with(tmp_path, {"5": {**DIFFUSE, "alpha_blend_mode": blend}, "6": {**layered(), "alpha_blend_mode": blend}},
+                     ["30_0.png"], stylelists=STYLELISTS, styles=STYLES)
+    materials = forge.Materials(data, None, None, Paints())
+
+    for name, why in (("5", "baked from its colour picture"), ("6", "baked from its layers")):
+        paint = materials.paint_of(name, 0, 0)
+        assert paint.graph == forge.Graph(name, 0, 0, False), "its colours are still baked"
+        assert (paint.look.color, paint.look.alpha, paint.real) == ((1.0, 1.0, 1.0), forge.SEE_THROUGH.alpha, False)
+        assert paint.why == f"{why}, see-through: it blends ({blend})"
+        assert paint.look.name().endswith("-a25")
+
+
+@pytest.mark.parametrize("blend", ["Opaque", "DecalOpaque", None])
+def test_a_baked_material_that_does_not_blend_is_opaque(tmp_path, blend):
+    data = data_with(tmp_path, {"5": {**DIFFUSE, "alpha_blend_mode": blend}, "6": {**layered(), "alpha_blend_mode": blend}},
+                     ["30_0.png"], stylelists=STYLELISTS, styles=STYLES)
+    materials = forge.Materials(data, None, None, Paints())
+
+    assert [(materials.paint_of(name, 0, 0).look.alpha, materials.paint_of(name, 0, 0).real) for name in ("5", "6")] == [(1.0, True), (1.0, True)]
