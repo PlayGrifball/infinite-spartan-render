@@ -205,6 +205,17 @@ def style_reference(stylelist, style):
     return entry.get("reference")
 
 
+def _layer_in(intention, region, common):
+    for layers in ((region or {}).get("layers") or {}, (common or {}).get("layers") or {}):
+        if layers.get(intention):
+            return layers[intention]
+    return None
+
+
+def _layer_at(region, index):
+    return next((layer for layer in ((region or {}).get("layers") or {}).values() if layer.get("index") == index), None)
+
+
 def intention_layer(intention, region, common, entries, old=False, index=0):
     """The layer a style gives an intention, as Ekur finds it: in the material's region, else the style's common
     region, else the globals (through their fallback; an old-system style takes its region's layer of that index)."""
@@ -212,20 +223,13 @@ def intention_layer(intention, region, common, entries, old=False, index=0):
     seen = set()
     while intention not in seen:
         seen.add(intention)
-        for layers in ((region or {}).get("layers") or {}, (common or {}).get("layers") or {}):
-            if layers.get(intention):
-                return layers[intention]
+        found = _layer_in(intention, region, common)
         entry = (entries or {}).get(intention)
-        if not entry:
-            return None
-        if entry.get("fallback") and not old:
-            intention = str(entry["fallback"])
-            continue
-        if old and region:
-            indexed = [layer for layer in region["layers"].values() if layer.get("index") == index]
-            if indexed:
-                return indexed[0]
-        return entry.get("layer")
+        if found or not entry:
+            return found
+        if old or not entry.get("fallback"):
+            return (old and _layer_at(region, index)) or entry.get("layer")
+        intention = str(entry["fallback"])
     return None
 
 

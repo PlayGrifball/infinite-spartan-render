@@ -335,10 +335,10 @@ def test_a_look_is_named_after_what_it_looks_like():
 
 
 def test_a_stored_colour_becomes_linear():
-    assert forge.linear(0.0) == 0.0 and forge.linear(1.0) == pytest.approx(1.0)
+    assert forge.linear(0.0) == pytest.approx(0.0) and forge.linear(1.0) == pytest.approx(1.0)
     assert forge.linear(0.5) == pytest.approx(0.2140, abs=1e-4)
     assert forge.linear(0.04) == pytest.approx(0.04 / 12.92)
-    assert forge.linear(7.0) == pytest.approx(1.0) and forge.linear(-1.0) == 0.0
+    assert forge.linear(7.0) == pytest.approx(1.0) and forge.linear(-1.0) == pytest.approx(0.0)
 
 
 def test_a_file_the_data_lacks_or_that_is_not_json_reads_as_none(tmp_path):
@@ -442,7 +442,7 @@ SWATCHES = {55: layer((1.0, 0.0, 0.0), metallic=0.5), 56: layer((0.0, 1.0, 0.0),
 def test_a_maps_layer_replaces_the_models_with_its_swatch():
     result = forge.forge_layer(layer((0.5, 0.5, 0.5), disabled=True), choice(55), SWATCHES, PALETTE)
 
-    assert result["mid_color"] == [1.0, 0.0, 0.0] and result["metallic"] == 0.5
+    assert result["mid_color"] == [1.0, 0.0, 0.0] and result["metallic"] == pytest.approx(0.5)
     assert result["disabled"] is False, "a layer the map chose is shown"
     assert SWATCHES[55]["mid_color"] == [1.0, 0.0, 0.0], "the swatch itself is not changed"
 
@@ -470,10 +470,10 @@ def test_a_maps_layer_scales_the_roughness_and_can_force_metal_on_or_off():
     rough = forge.forge_layer(None, choice(55, roughness=0.5), SWATCHES, PALETTE)
 
     assert (rough["roughness_white"], rough["roughness_black"]) == pytest.approx((0.1, 0.3))
-    assert forge.forge_layer(None, choice(55, roughness=9.0), SWATCHES, PALETTE)["roughness_black"] == 1.0
-    assert forge.forge_layer(None, choice(55, metal=True), SWATCHES, PALETTE)["metallic"] == 1.0
-    assert forge.forge_layer(None, choice(55, no_metal=True), SWATCHES, PALETTE)["metallic"] == 0.0
-    assert forge.forge_layer(None, choice(55, metal=True, no_metal=True), SWATCHES, PALETTE)["metallic"] == 1.0
+    assert forge.forge_layer(None, choice(55, roughness=9.0), SWATCHES, PALETTE)["roughness_black"] == pytest.approx(1.0)
+    assert forge.forge_layer(None, choice(55, metal=True), SWATCHES, PALETTE)["metallic"] == pytest.approx(1.0)
+    assert forge.forge_layer(None, choice(55, no_metal=True), SWATCHES, PALETTE)["metallic"] == pytest.approx(0.0)
+    assert forge.forge_layer(None, choice(55, metal=True, no_metal=True), SWATCHES, PALETTE)["metallic"] == pytest.approx(1.0)
 
 
 def test_a_layer_is_its_middle_colour_the_middle_of_its_roughness_and_its_metal():
