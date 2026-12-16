@@ -209,7 +209,7 @@ public class ClientTests
         var done = await client.WaitAsync(queued, TimeSpan.FromMilliseconds(1));
         var file = await client.GetCourtFileAsync(done.Id);
 
-        var sent = JsonDocument.Parse(stub.Requests[0].Body!).RootElement;
+        var sent = JsonElement.Parse(stub.Requests[0].Body!);
         using (Assert.EnterMultipleScope())
         {
             Assert.That((stub.Requests[0].Method, stub.Requests[0].Path), Is.EqualTo((HttpMethod.Post, "/courts")));
@@ -229,7 +229,7 @@ public class ClientTests
 
         await ClientFor(stub).SubmitCourtAsync(new ForgeCourtRequest { Map = [1] });
 
-        var sent = JsonDocument.Parse(stub.Requests.Single().Body!).RootElement;
+        var sent = JsonElement.Parse(stub.Requests.Single().Body!);
         Assert.That((sent.GetProperty("radius").GetDouble(), sent.GetProperty("draco").GetBoolean()), Is.EqualTo((30.0, false)));
     }
 
@@ -251,8 +251,11 @@ public class ClientTests
 
         var e = (await Assert.ThrowsAsync<SpartanRenderException>(() => client.WaitAsync(new ForgeCourtJob("gone", "queued"), TimeSpan.FromMilliseconds(1))))!;
 
-        Assert.That(await client.GetCourtAsync("gone"), Is.Null);
-        Assert.That(e.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await client.GetCourtAsync("gone"), Is.Null);
+            Assert.That(e.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        }
     }
 
     [Test]

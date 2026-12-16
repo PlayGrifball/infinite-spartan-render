@@ -185,8 +185,11 @@ public class CourtTests
         var id = await Post(new { map = Convert.ToBase64String(MapBytes) });
         await WhenIn(id, "done");
 
-        Assert.That(_runner.Courts.Single().Job.Radius, Is.EqualTo(30));
-        Assert.That(await Post(Body(radius: 30)), Is.EqualTo(id));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_runner.Courts.Single().Job.Radius, Is.EqualTo(30));
+            Assert.That(await Post(Body(radius: 30)), Is.EqualTo(id));
+        }
     }
 
     [Test]
@@ -234,8 +237,11 @@ public class CourtTests
 
         var court = await _client.GetFromJsonAsync<JsonElement>($"/courts/{id}");
 
-        Assert.That(court.GetProperty("state").GetString(), Is.EqualTo("done"));
-        Assert.That(CountsOf(court), Is.EqualTo(((int?)null, (int?)null, (int?)null, (int?)null)));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(court.GetProperty("state").GetString(), Is.EqualTo("done"));
+            Assert.That(CountsOf(court), Is.EqualTo(((int?)null, (int?)null, (int?)null, (int?)null)));
+        }
     }
 
     [Test]
@@ -249,8 +255,11 @@ public class CourtTests
             await Post(Body(draco: true)),
         };
 
-        Assert.That(ids.Distinct().Count(), Is.EqualTo(4));
-        Assert.That(ids, Has.All.Match("^[0-9a-f]{32}$"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ids.Distinct().Count(), Is.EqualTo(4));
+            Assert.That(ids, Has.All.Match("^[0-9a-f]{32}$"));
+        }
     }
 
     [TestCase("court.py")]
@@ -303,7 +312,7 @@ public class CourtTests
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
             Assert.That((await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString(), Is.Not.Empty);
-            Assert.That(_runner.Calls, Is.EqualTo(0));
+            Assert.That(_runner.Calls, Is.Zero);
             Assert.That(Directory.Exists(Path.Combine(_work, "courts")), Is.False, "no map is kept for a refused request");
         }
     }
@@ -324,7 +333,7 @@ public class CourtTests
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.RequestEntityTooLarge));
             Assert.That((await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString(), Is.EqualTo(CourtEndpoint.TooLarge));
-            Assert.That(_runner.Calls, Is.EqualTo(0));
+            Assert.That(_runner.Calls, Is.Zero);
         }
     }
 
@@ -371,8 +380,11 @@ public class CourtTests
         gate.SetResult();
         await WhenIn(id, "done");
 
-        Assert.That((again.GetProperty("id").GetString(), again.GetProperty("state").GetString()), Is.EqualTo((id, "running")));
-        Assert.That(_runner.Calls, Is.EqualTo(1));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((again.GetProperty("id").GetString(), again.GetProperty("state").GetString()), Is.EqualTo((id, "running")));
+            Assert.That(_runner.Calls, Is.EqualTo(1));
+        }
     }
 
     [Test]
@@ -442,6 +454,8 @@ public class CourtTests
         lock (outcomes) Assert.That(outcomes, Is.EqualTo(new[] { ("refused", "court") }));
     }
 
+    private static readonly string[] DoneThenCached = ["done court grif-test", "cached court none"];
+
     [Test]
     public async Task CourtsAreCounted_ByOutcome_AsCourts_UnderTheCallersName()
     {
@@ -467,7 +481,7 @@ public class CourtTests
             await Task.Delay(20);
         }
 
-        lock (counted) Assert.That(counted, Is.EquivalentTo(new[] { "done court grif-test", "cached court none" }));
+        lock (counted) Assert.That(counted, Is.EquivalentTo(DoneThenCached));
     }
 
     [Test]
@@ -487,7 +501,7 @@ public class CourtTests
             Assert.That(await With("nope", HttpMethod.Post, "/courts"), Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(await With("nope", HttpMethod.Get, $"/courts/{id}"), Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(await With("nope", HttpMethod.Get, $"/courts/{id}/file"), Is.EqualTo(HttpStatusCode.Unauthorized));
-            Assert.That(_runner.Calls, Is.EqualTo(0));
+            Assert.That(_runner.Calls, Is.Zero);
             Assert.That(await With("test-secret", HttpMethod.Post, "/courts"), Is.EqualTo(HttpStatusCode.Accepted));
             Assert.That((await _client.PostAsJsonAsync("/courts", Body(radius: 20))).StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
         }
@@ -504,7 +518,7 @@ public class CourtTests
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
             Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("forge_objects.json"));
-            Assert.That(_runner.Calls, Is.EqualTo(0));
+            Assert.That(_runner.Calls, Is.Zero);
         }
     }
 
@@ -642,10 +656,16 @@ public class CourtRequestTests
     [Test]
     public void TheSameMapRadiusAndCompression_AlwaysHaveTheSameId()
     {
-        Assert.That(Court().Id("r"), Is.EqualTo(Court().Id("r")));
-        Assert.That(Court().Id("r"), Does.Match("^[0-9a-f]{32}$"));
-        // Written down: an id that changed by accident would export every court again
-        Assert.That(Court().Id(), Is.EqualTo("924393dafb87267511724283551b0559"));
+        var first = Court().Id("r");
+        var again = Court().Id("r");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(again, Is.EqualTo(first));
+            Assert.That(Court().Id("r"), Does.Match("^[0-9a-f]{32}$"));
+            // Written down: an id that changed by accident would export every court again
+            Assert.That(Court().Id(), Is.EqualTo("924393dafb87267511724283551b0559"));
+        }
     }
 
     [Test]
@@ -665,8 +685,11 @@ public class CourtRequestTests
             var invariant = Court(radius: 20.5).Id();
             System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
 
-            Assert.That(Court(radius: 20.5).Id(), Is.EqualTo(invariant));
-            Assert.That(Court(radius: 2000).Validate(), Is.EqualTo("radius must be between 1 and 1000 (engine units)"));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(Court(radius: 20.5).Id(), Is.EqualTo(invariant));
+                Assert.That(Court(radius: 2000).Validate(), Is.EqualTo("radius must be between 1 and 1000 (engine units)"));
+            }
         }
         finally { System.Globalization.CultureInfo.CurrentCulture = before; }
     }
@@ -674,10 +697,13 @@ public class CourtRequestTests
     [Test]
     public void AMapAndARadiusInRange_AreValid_AndTheRadiusDefaultsToThirty()
     {
-        Assert.That(Court().Validate(), Is.Null);
-        Assert.That(new CourtRequest { Map = [1] }.Radius, Is.EqualTo(30));
-        Assert.That(new CourtRequest().Validate(), Does.Contain("map is required"));
-        Assert.That(Court(radius: double.NaN).Validate(), Does.Contain("radius"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Court().Validate(), Is.Null);
+            Assert.That(new CourtRequest { Map = [1] }.Radius, Is.EqualTo(30));
+            Assert.That(new CourtRequest().Validate(), Does.Contain("map is required"));
+            Assert.That(Court(radius: double.NaN).Validate(), Does.Contain("radius"));
+        }
     }
 
     [TestCase("ISR_COURT objects 215 placed 111 skipped 17 models 35 instances 156", 215, 111, 17, 35)]
@@ -700,6 +726,8 @@ public class CourtRequestTests
     }
 }
 
+// Its stand-in for Blender is a shell script
+[System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
 public class CourtRunnerTests
 {
     private string _dir = "";
@@ -741,7 +769,7 @@ public class CourtRunnerTests
         var counts = await runner.RunCourtAsync(Job, output, CancellationToken.None);
 
         var lines = await File.ReadAllLinesAsync(seen);
-        var job = JsonDocument.Parse(lines[1]).RootElement;
+        var job = JsonElement.Parse(lines[1]);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(counts, Is.EqualTo(new CourtCounts(9, 5, 2, 3)));

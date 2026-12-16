@@ -164,6 +164,9 @@ public sealed record ForgeCourtRequest
 /// </summary>
 public sealed record ForgeCourtJob(string Id, string State, string? Error = null, int? Objects = null, int? Placed = null, int? Skipped = null, int? Models = null)
 {
+    /// <summary>The GLB is ready (<see cref="InfiniteSpartanRenderClient.GetCourtFileAsync"/>).</summary>
     public bool IsDone => State == "done";
+
+    /// <summary>The export failed; <see cref="Error"/> says why.</summary>
     public bool IsFailed => State == "failed";
 }
