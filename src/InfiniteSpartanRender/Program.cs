@@ -148,6 +148,32 @@ app.MapGet("/spartan-sets/{id}", (string id, RenderService service) =>
     .Produces<SetResponse>()
     .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
 
+// The game's own third-person clips for a weapon class, as one animation-only model every Spartan model can play by
+// bone name. Built once (in the render queue, so never beside a render) and kept in the cache.
+app.MapGet("/spartan-animations/{weaponClass}", (string weaponClass, bool? crouch, RenderService service, HttpResponse response) =>
+{
+    if (!SpartanAnimations.WeaponClasses.Contains(weaponClass))
+        return Results.NotFound(new ErrorResponse($"No such weapon class; there are: {string.Join(", ", SpartanAnimations.WeaponClasses)}."));
+    var answer = service.Animations(weaponClass, crouch ?? false);
+    if (answer.State == AnimationsState.Ready)
+        return Results.File(answer.Path!, "model/gltf-binary", $"spartan-animations-{weaponClass}{(crouch ?? false ? "-crouch" : "")}.glb");
+    if (answer.State == AnimationsState.Failed)
+        return Results.Json(new ErrorResponse(RenderService.AnimationsFailureMessage), statusCode: StatusCodes.Status500InternalServerError);
+    if (answer.RetryAfter is { } seconds) response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    return Results.Json(new ErrorResponse(answer.State switch
+    {
+        AnimationsState.NoData => "The data folder has no Spartan animations (anims/spartan_armor), so none can be exported.",
+        AnimationsState.QueueFull => "The render queue is full; try again later.",
+        _ => "The animations are being made; ask again shortly.",
+    }), statusCode: StatusCodes.Status503ServiceUnavailable);
+})
+    .WithName("GetSpartanAnimations")
+    .WithSummary("The game's own Spartan clips for a weapon class (hammer, sword, ball) as an animation-only GLB")
+    .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
+    .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
+    .Produces<ErrorResponse>(StatusCodes.Status500InternalServerError)
+    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
 // The court of a Forge map as a model, for a replay viewer. The map file itself is posted, so the body may be tens of MB.
 app.MapPost("/courts", async (HttpContext context, RenderService service, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json) =>
 {

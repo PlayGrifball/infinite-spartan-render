@@ -1,0 +1,16 @@
+namespace InfiniteSpartanRender;
+
+// What gameplay.py is asked for: the clips of one weapon class, with or without the crouched ones.
+public sealed record AnimationsJob(string WeaponClass, bool Crouch);
+
+public static class SpartanAnimations
+{
+    // The weapon classes gameplay.py knows the clips of (its WEAPON_CLASSES).
+    public static readonly IReadOnlyList<string> WeaponClasses = ["hammer", "sword", "ball"];
+}
+
+public enum AnimationsState { Ready, Building, QueueFull, NoData, Failed }
+
+// What GET /spartan-animations finds: the file when it is Ready, otherwise why not and how many seconds to wait
+// before asking again (null: asking again soon will not help).
+public sealed record AnimationsAnswer(AnimationsState State, string? Path = null, int? RetryAfter = null);

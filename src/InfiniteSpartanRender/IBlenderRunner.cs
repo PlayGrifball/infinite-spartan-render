@@ -16,6 +16,10 @@ public interface IBlenderRunner
     Task RunAsync(Loadout loadout, string outputPath, IReadOnlyDictionary<string, string>? morePictures, CancellationToken cancellationToken)
         => RunAsync(loadout, outputPath, cancellationToken);
 
+    // Writes the game's own clips for a weapon class to outputPath (an animation-only GLB). A runner that exports no
+    // animations throws.
+    Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
+        => throw new NotSupportedException("This runner exports no animations.");
     // Writes the court of the job's map file to outputPath (a GLB) and answers what it placed; throws
     // CourtRefusedException when the map or the data can never give one. A runner that exports no courts throws.
     Task<CourtCounts> RunCourtAsync(CourtJob court, string outputPath, CancellationToken cancellationToken)
@@ -26,6 +30,8 @@ public sealed class RenderOptions
 {
     public string BlenderPath { get; set; } = "/opt/blender/blender";
     public string ScriptPath { get; set; } = "/app/blender/spartan.py";
+    // Exports the game's own clips for a weapon class (GET /spartan-animations/{weaponClass}); vecmath.py beside it joins it.
+    public string AnimationsScriptPath { get; set; } = "/app/blender/gameplay.py";
     // Exports a Forge map's court (POST /courts); forge.py and rig.py beside it join it.
     public string CourtScriptPath { get; set; } = "/app/blender/court.py";
     public string CacheDirectory { get; set; } = "/cache";
@@ -99,8 +105,11 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         }
     }
 
-    // One Blender run of a script: the job (a loadout, or a court) is written to a file in a work folder of its own, and
-    // the script writes outputPath. `output` labels its phases; `said` is given every line that is not a phase.
+    public Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
+        => RunBlenderAsync(options.Value.AnimationsScriptPath, "animations.json", JsonSerializer.Serialize(animations), outputPath, null, "animations", null, cancellationToken);
+
+    // One Blender run of a script: the job (a loadout, a court, or what animations to export) is written to a file in a work
+    // folder of its own, and the script writes outputPath. `output` labels its phases; `said` is given every line that is not a phase.
     private async Task RunBlenderAsync(string scriptPath, string jobFile, string job, string outputPath, IReadOnlyDictionary<string, string>? morePictures,
         string output, Action<string>? said, CancellationToken cancellationToken)
     {

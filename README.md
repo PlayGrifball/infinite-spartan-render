@@ -48,6 +48,44 @@ The six items are `glb`, `glb-lite`, `stance-body`, `stance-head`, `neutral-body
 `url` is a `/spartans/{id}/file`. They are ordinary jobs (the same cache, queue and limits), so a set whose pieces were
 rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not survive a restart: post again.
 
+The game's own third-person clips, for a viewer that moves many Spartans, are one file a weapon class instead of a
+part of every model:
+
+```
+GET /spartan-animations/{weaponClass}          // hammer | sword | ball; ?crouch=true adds the crouched clips
+-> 200 model/gltf-binary
+-> 503 { "error" } with Retry-After while the file is being made (once; ask again), or when the queue is full
+-> 503 { "error" } without Retry-After when the data folder has no animations; 404 for another weapon class; 500 when making it failed
+```
+
+The GLB has no mesh: the armature and the 120 bones every Spartan model has (the same names, rest pose and scale as a
+Spartan GLB, facing +X with +Y up) and one animation a clip, named as the game names it (`mode:weapon_class:action`):
+`combat:hammer:idle`, `locomote_run_front` and the other seven directions, `locomote_walk_*`,
+`sprint:hammer:move_front_fast`, `turn_left`, `turn_right`, `airborne_arc`, `land_hard`, `crouch:hammer:slide`,
+`dodge_front|back|left|right` (the thruster), `combat:any:airborne_dead` and `landing_dead`, and the melee clips
+`melee_lunge`, `melee_lunge_unaimed`, `melee_lunge_airborne`, `melee_dash`, `melee_strike_dash`, `ready`, `put_away`
+(the ball has `melee_strike_1` and `throw_ball` of its own). Tracks are named by bone, so a clip plays on any Spartan
+model: in three.js, `new AnimationMixer(spartan.scene).clipAction(clip)`. Each animation's `extras` (three.js:
+`clip.userData`) say what it is:
+
+| field | |
+|---|---|
+| `layer` | `base`: a whole-body pose. `replacement`: played over a base clip; it has tracks only for the bones it takes over, and the others go on playing the base clip |
+| `loop` | whether the clip repeats; its last key is its first pose again |
+| `upperBodyOnly` | a replacement that leaves the pelvis and the legs to the base clip |
+| `duration` | seconds |
+| `speed`, `direction` | the clip's travel over the ground, taken out of it (the Spartan stays over its origin; the viewer moves the model): metres a second, and degrees to the left of straight ahead (0 forward, 90 left, 180 back, -90 right; absent when it stays in place) |
+| `turn` | degrees the clip turns the Spartan to the left, taken out of it likewise (absent when it does not turn) |
+
+The scene's `extras` have `weaponClass`, `crouch`, `frameRate` (30, what the game's frames are taken to be), `lowerBodyBones`
+(the bones `upperBodyOnly` is about) and `missing` (clips the data folder lacks, left out). The clips come from
+`<data folder>/anims/spartan_armor/{base,replacement}/anim_<id>_*.ekuranim`, `<id>` being the 32-bit MurmurHash3 of the
+clip's name (`blender/gameplay.py`). The repeated last frame of a game clip is dropped, a bone that stays at its rest pose
+has no track, a track that never changes has one key, and slow clips are keyed further apart (never more than half a
+degree from the game's pose). The file is made in the render queue (never beside a render) and kept as
+`<cache>/animations/<weaponClass>[-crouch]-<key>.glb`, the key covering the script and the game data. The game's aim
+overlays (additive poses by pitch and yaw) are not exported yet.
+
 `GET /catalog` lists what a loadout may name:
 
 ```
@@ -222,7 +260,7 @@ is unit-tested. A whole export is an integration test that runs where the data f
 
 ## Settings (`Render:` section / `Render__X` environment)
 
-`BlenderPath`, `ScriptPath`, `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
+`BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/gameplay.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
 render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMinute` (60 per address; more gets 429),
 `CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
 `BodiesPath` (`/app/blender/bodies.json`).
@@ -245,7 +283,7 @@ Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
 - **Swagger**: `/swagger` (OpenAPI 3.2 at `/swagger/v1/swagger.json`).
 - **Health**: `/health/live` runs no checks; `/health/ready` checks that Blender, the mounted data (`Render:DataDirectory`) and a writable cache are there.
-- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span, each court export one `court` span.
+- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`, an animation export's `kind` = `animations`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span, each court export one `court` span.
 - **Client address**: behind a proxy, set `ForwardedHeaders:KnownIPNetworks` (or `KnownProxies`, `ForwardedForHeaderName`) so the submit rate limit counts real clients.
 - **Helm chart**: `charts/infinite-spartan-render` (one replica, Recreate, read-only root, the game data PVC mounted read-only at `/data`, a cache PVC, NetworkPolicy, Traefik IngressRoute, PrometheusRule). CI lints, unit-tests and schema-checks it.
 
