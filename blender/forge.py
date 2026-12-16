@@ -51,6 +51,28 @@ def representation(definition, variant, incorrect):
     return matching[0] if matching else None
 
 
+def named_geometry(definition, variant):
+    """The runtime geometry a map object's variant names, when the definition has several models and the variant names
+    none of them (a rock's Small, Medium and Large, a block's sizes; the variant is the game's "default"): the game
+    shows that geometry, which carries no materials, so the court shows the model of the same size. Returns its
+    representation and the models to choose from, or None when the variant settles the model by itself."""
+    every = (definition or {}).get("representations") or []
+    models = [r for r in every if not r["is_rtgo"]]
+    if variant == 0 or len(models) < 2 or any(r["name_int"] == variant for r in models):
+        return None
+    named = next((r for r in every if r["is_rtgo"] and r["name_int"] == variant), None)
+    return None if named is None else (named, models)
+
+
+def closest(sizes, target):
+    """Which of the sizes (each the extent along x, y and z) is nearest the target; None among them is never it, and
+    None is the answer when there is nothing to compare."""
+    if target is None:
+        return None
+    known = [i for i, size in enumerate(sizes) if size is not None]
+    return min(known, key=lambda i: sum(abs(a - b) for a, b in zip(sizes[i], target)), default=None)
+
+
 def model_file(data, model):
     """The model's file in the data folder (models/, else runtime_geo/), or None when the folder lacks it."""
     for folder in ("models", "runtime_geo"):
@@ -89,7 +111,7 @@ def _unit(v):
 class Tally:
     """What became of the map's objects within the radius. `placed` are the ones in the GLB (as `instances` nodes, one
     for each mesh of an object); `skipped` the ones whose model file the data folder lacks; the rest have nothing to
-    show (Forge's own markers, such as spawns, and blockers)."""
+    show (Forge's own markers, such as spawns, and blockers, which the game does not draw)."""
 
     def __init__(self):
         self.objects = self.placed = self.skipped = self.instances = 0
@@ -145,6 +167,8 @@ GLASS = Look((0.55, 0.7, 0.75), roughness=0.1, alpha=0.25)
 # Forge's water objects (a water plane is often a court's floor) have a shader Ekur does not read either.
 WATER = Look((0.45, 0.62, 0.72), roughness=0.1)
 WATER_CATEGORY = "Water"
+# Forge's blockers stop players, vehicles or one team, and the game draws none of them.
+BLOCKER_CATEGORY = "Blockers"
 # Decals lie on another surface and show a picture: as a flat colour they would hide what is under them.
 DECALS = ("Decal", "ColorDecal", "ColorTintDecal")
 # A mask picture has a layer in each of its red, green and blue.
@@ -414,15 +438,18 @@ class Court:
     """Puts a map's objects into Blender. `blender` is what court.py gives it of Blender and Ekur:
     import_model(path) (a model's mesh objects), new_object(name, mesh), the masters and court collections, the
     blockers (material names) and incorrect (object ids) lists of Ekur's constants, quaternion(rows), and
-    moved(position, location, scale, quaternion): a position plus a mesh's own offset, scaled and turned. `materials`
-    (a Materials) paints what is placed; without it the court is bare geometry."""
+    moved(position, location, scale, quaternion): a position plus a mesh's own offset, scaled and turned, and
+    size(mesh): its extent along x, y and z. `materials` (a Materials) paints what is placed; without it the court is
+    bare geometry. `unseen` are the models of objects the game never draws (Forge's blockers): they are not placed."""
 
-    def __init__(self, data, definitions, blender, materials=None):
+    def __init__(self, data, definitions, blender, materials=None, unseen=()):
         self.data = data
         self.definitions = definitions
         self.blender = blender
         self.materials = materials
+        self.unseen = set(unseen)
         self.imported = {}
+        self.chosen = {}
         self.tally = Tally()
 
     def sources(self, model):
@@ -438,6 +465,29 @@ class Court:
             # The masters keep the materials of the import: an instance is painted on its own object (Materials.dress).
             self.imported[model] = meshes
         return self.imported[model]
+
+    def size(self, model, variant):
+        """How big what a model shows for a variant is (the extent along x, y and z); None when the data folder lacks
+        the model or it has no mesh."""
+        sizes = [self.blender.size(mesh) for mesh in parts(self.sources(model) or [], variant) if mesh.data is not None]
+        return tuple(max(axis) for axis in zip(*sizes)) if sizes else None
+
+    def shown(self, item):
+        """The representation a map object shows: Ekur's choice, but among several models none of which the variant
+        names, the one as big as the runtime geometry the variant does name (Ekur takes the second, so a small rock
+        came out as its medium one, four times the size). Without that geometry to measure, Ekur's choice stands."""
+        key = (item.global_id, item.variant)
+        if key not in self.chosen:
+            definition = self.definitions.get(str(item.global_id))
+            rep = representation(definition, item.variant, item.global_id in self.blender.incorrect)
+            named = named_geometry(definition, item.variant)
+            if named:
+                geometry, models = named
+                same = closest([self.size(str(model["model"]), item.variant) for model in models],
+                               self.size(str(geometry["model"]), item.variant))
+                rep = rep if same is None else models[same]
+            self.chosen[key] = rep
+        return self.chosen[key]
 
     def blocker(self, mesh):
         return any(slot.material and slot.material.name in self.blender.blockers for slot in mesh.material_slots)
@@ -469,8 +519,8 @@ class Court:
             if not near(item.position, radius):
                 continue
             self.tally.objects += 1
-            rep = representation(self.definitions.get(str(item.global_id)), item.variant, item.global_id in self.blender.incorrect)
-            if rep is None:
+            rep = self.shown(item)
+            if rep is None or str(rep["model"]) in self.unseen:
                 continue
             model = str(rep["model"])
             meshes = self.sources(model)

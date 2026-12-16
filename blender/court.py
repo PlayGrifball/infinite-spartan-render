@@ -36,6 +36,10 @@ def refuse(reason):
     sys.exit(reason)
 
 
+def size(mesh):
+    return tuple(max(corner[i] for corner in mesh.bound_box) - min(corner[i] for corner in mesh.bound_box) for i in range(3))
+
+
 def moved(position, location, scale, quat):
     offset = Vector((location[0] * scale[0], location[1] * scale[1], location[2] * scale[2]))
     offset.rotate(quat)
@@ -121,7 +125,8 @@ court = forge.Court(DATA, definitions, SimpleNamespace(
     import_model=lambda path: ModelImporter().start_import(path, bones=False),
     new_object=bpy.data.objects.new, masters=masters, court=collection,
     blockers=constants.BLOCKER_MATERIAL, incorrect=constants.INCORRECT_RTGOS,
-    quaternion=lambda rows: Matrix(rows).to_quaternion(), moved=moved), materials)
+    quaternion=lambda rows: Matrix(rows).to_quaternion(), moved=moved, size=size), materials,
+    forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY))
 tally = court.add(level.objects, radius)
 phase("import")
 

@@ -76,6 +76,34 @@ def test_an_object_with_runtime_geometry_only_shows_the_first_of_it():
     assert forge.representation({"representations": [first, rep("rt2", 2, rtgo=True)]}, 2, False) is first
 
 
+def test_a_variant_that_names_none_of_several_models_names_runtime_geometry_to_measure_them_by():
+    small, large, geometry = rep("small", 1), rep("large", 2), rep("geometry", 50, rtgo=True)
+    definition = {"representations": [small, large, geometry, rep("other", 51, rtgo=True)]}
+
+    assert forge.named_geometry(definition, 50) == (geometry, [small, large])
+
+
+@pytest.mark.parametrize("variant", [0, 1, 99])
+def test_a_variant_that_is_zero_or_names_a_model_or_nothing_settles_the_model_itself(variant):
+    definition = {"representations": [rep("small", 1), rep("large", 2), rep("geometry", 50, rtgo=True)]}
+
+    assert forge.named_geometry(definition, variant) is None
+
+
+def test_one_model_needs_no_measuring():
+    assert forge.named_geometry({"representations": [rep("only", 1), rep("geometry", 50, rtgo=True)]}, 50) is None
+    assert forge.named_geometry(None, 50) is None
+
+
+def test_the_closest_size_is_the_one_that_differs_least_along_the_three_axes():
+    sizes = [(2.0, 2.0, 1.5), None, (9.0, 9.0, 6.0)]
+
+    assert forge.closest(sizes, (8.0, 9.5, 6.0)) == 2
+    assert forge.closest(sizes, (1.0, 1.0, 1.0)) == 0
+    assert forge.closest(sizes, None) is None
+    assert forge.closest([None, None], (1.0, 1.0, 1.0)) is None
+
+
 @pytest.mark.parametrize("definition", [None, {}, {"representations": None}, {"representations": []}])
 def test_an_object_forge_has_no_model_for_shows_nothing(definition):
     assert forge.representation(definition, 5, False) is None
@@ -191,7 +219,7 @@ def item(global_id, position=(0.0, 0.0, 0.0), variant=0, scale=(1.0, 1.0, 1.0)):
                            rotation_forward=(1.0, 0.0, 0.0), rotation_up=(0.0, 0.0, 1.0))
 
 
-def court_for(tmp_path, models, definitions, incorrect=(), materials=None):
+def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unseen=()):
     """A court over a data folder holding `models` (name to the meshes its import gives), and what was imported."""
     (tmp_path / "models").mkdir(exist_ok=True)
     for name in models:
@@ -210,8 +238,9 @@ def court_for(tmp_path, models, definitions, incorrect=(), materials=None):
     blender = SimpleNamespace(
         import_model=import_model, new_object=lambda name, data: Thing(name, data), masters=Collection(), court=Collection(),
         blockers=["-878406789"], incorrect=list(incorrect), quaternion=lambda rows: ("quat", rows),
-        moved=lambda position, location, scale, quat: tuple(p + o * s for p, o, s in zip(position, location, scale)))
-    return forge.Court(tmp_path, definitions, blender, materials), imports, scene
+        moved=lambda position, location, scale, quat: tuple(p + o * s for p, o, s in zip(position, location, scale)),
+        size=lambda mesh: mesh.get("size", (1.0, 1.0, 1.0)))
+    return forge.Court(tmp_path, definitions, blender, materials, unseen), imports, scene
 
 
 def test_the_exporter_writes_one_glb_of_the_selected_objects_with_their_materials_and_compresses_only_when_asked():
@@ -302,6 +331,60 @@ def test_ekurs_incorrect_objects_show_their_first_model(tmp_path):
     tally = court.add([item(7, variant=99)], 30)
 
     assert tally.models == {"first"}
+
+
+def rock(tmp_path, models, incorrect=()):
+    """A court whose object 7 has a small, a medium and a large model and runtime geometry named by variant 50."""
+    representations = [rep("small", 1), rep("medium", 2), rep("large", 3), rep("geometry", 50, rtgo=True)]
+    return court_for(tmp_path, models, {"7": {"representations": representations}}, incorrect)
+
+
+def sized(name, size):
+    return [Thing(name, size=size)]
+
+
+def test_a_variant_that_names_runtime_geometry_shows_the_model_of_its_size(tmp_path):
+    models = {"small": sized("s", (2.0, 2.0, 1.5)), "medium": sized("m", (9.0, 9.0, 6.0)), "large": sized("l", (18.0, 18.0, 12.0)),
+              "geometry": sized("g", (2.1, 2.0, 1.5))}
+    court, imports, _ = rock(tmp_path, models, incorrect=[7])
+
+    tally = court.add([item(7, variant=50), item(7, variant=50)], 30)
+
+    assert tally.models == {"small"}, "not Ekur's second model, nor its first for the ids it lists: the one that was measured"
+    assert [p.name for p in court.blender.court.objects.items] == ["small", "small"]
+    assert len(imports) == 4, "measured once, however many objects show it"
+
+
+def test_a_model_is_measured_by_the_meshes_the_variant_shows(tmp_path):
+    medium = [Thing("m", size=(9.0, 9.0, 6.0), permutation_name=50), Thing("other biome", size=(2.0, 2.0, 1.5), permutation_name=51)]
+    models = {"small": sized("s", (2.0, 2.0, 1.5)), "medium": medium, "large": sized("l", (18.0, 18.0, 12.0)),
+              "geometry": sized("g", (9.0, 9.1, 6.0))}
+    court, _, _ = rock(tmp_path, models)
+
+    assert court.add([item(7, variant=50)], 30).models == {"medium"}
+
+
+def test_without_the_runtime_geometry_to_measure_ekurs_choice_stands(tmp_path):
+    models = {"small": sized("s", (2.0, 2.0, 1.5)), "medium": sized("m", (9.0, 9.0, 6.0)), "large": sized("l", (18.0, 18.0, 12.0))}
+    court, _, _ = rock(tmp_path, models)
+
+    assert court.add([item(7, variant=50)], 30).models == {"medium"}
+
+
+def test_a_model_the_data_lacks_is_not_one_to_choose(tmp_path):
+    court, _, _ = rock(tmp_path, {"medium": sized("m", (9.0, 9.0, 6.0)), "geometry": sized("g", (2.0, 2.0, 1.5))})
+
+    assert court.add([item(7, variant=50)], 30).models == {"medium"}
+
+
+def test_objects_the_game_never_draws_are_counted_and_not_placed(tmp_path):
+    definitions = {"1": {"representations": [rep("wall")]}, "2": {"representations": [rep("blocker")]}}
+    court, imports, _ = court_for(tmp_path, {"wall": [Thing("a")], "blocker": [Thing("b")]}, definitions, unseen={"blocker"})
+
+    tally = court.add([item(1), item(2)], 30)
+
+    assert (tally.objects, tally.placed, tally.skipped, tally.models) == (2, 1, 0, {"wall"})
+    assert [Path(path).stem for path in imports] == ["wall"]
 
 
 def test_everything_placed_hangs_under_the_root(tmp_path):

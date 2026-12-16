@@ -132,7 +132,11 @@ from 42 models, most of it reading the models).
 
 `blender/court.py` reads the map with Ekur, and for every object within `radius` of the map's origin (measured on the
 ground) picks the model Ekur's own Forge map import picks, imports each model once and places the objects as nodes
-that share its mesh. Blockers (invisible walls) are left out. Once `done`, the counts say what became of the map's
+that share its mesh. One choice is not Ekur's: an object with several models (a rock's Small, Medium and Large, a block's
+or a floor's sizes) whose variant names none of them but names runtime geometry shows the model that is as big as that
+geometry, measured; Ekur takes the second model, which made small rocks medium ones and a court's floor a patch in its
+middle. Blockers (invisible walls: the meshes Ekur knows as blockers, and every object of Forge's Blockers category) are
+left out. Once `done`, the counts say what became of the map's
 `objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model
 file, and the rest have nothing to show (Forge's own markers, such as spawn points); `models` is how many different
 models were read for them. A court with some models missing is still made and cached, so look at `skipped`; a court
