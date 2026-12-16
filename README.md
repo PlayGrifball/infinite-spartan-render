@@ -226,10 +226,10 @@ courts' cache folder has a generation marker of its own: a changed court script,
 court at the next start (and what the script keeps there between exports), and a changed Spartan script none. A
 court asked for again counts as new for the sweep, and so does one whose file is fetched (marked at most once a day).
 
-`POST /courts` answers 503 before it reads the map when it cannot take one (no Forge data, too many maps being sent).
-The server then reads what is left of the request for a few seconds at most and closes the connection: a caller
-that is still sending a large map over a slow link may see the connection close instead of the 503, and should
-treat that like the 503 (try again later).
+`POST /courts` answers 503 without taking the map in when it cannot take one (no Forge data, too many maps being
+sent): what the caller is still sending is read and thrown away first, so the 503 reaches it (answered with the
+map unread, a caller sending a full-size map got a broken connection instead). A request longer than any map is
+not read at all: its 413 may reach a caller that is still sending as a closed connection.
 
 `blender/court.py` reads the map with Ekur, and for every object within `radius` of the map's origin (measured on the
 ground) picks the model Ekur's own Forge map import picks, imports each model once and places the objects as nodes

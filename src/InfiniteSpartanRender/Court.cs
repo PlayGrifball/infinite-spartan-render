@@ -112,6 +112,24 @@ public static class CourtEndpoint
 
     public const string TooLarge = "map is at most 32 MB";
 
+    // Reads what is left of a request that is answered without its map and throws it away (nothing is kept in
+    // memory), so the answer reaches a caller that is still sending: a server that answers and closes with the body
+    // unread breaks the caller's send, and the caller sees that instead of the answer. A body longer than any map is
+    // not read (its sender gets 413).
+    public static async Task DiscardAsync(HttpContext context)
+    {
+        if (context.Request.ContentLength > MaxBodyBytes) return;
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = MaxBodyBytes;
+        try
+        {
+            await context.Request.Body.CopyToAsync(Stream.Null, context.RequestAborted);
+        }
+        catch (Exception e) when (e is BadHttpRequestException or IOException or OperationCanceledException)
+        {
+            // The caller went away or sent more than a map: there is no one to answer, or the server ends it
+        }
+    }
+
     // Reads the posted request, or says why not (the status and the message). The body is read here, not bound by the
     // framework: a map is larger than the server's default body limit, and a body that is not ours gets our message.
     public static async Task<(CourtRequest? Request, int Status, string? Problem)> ReadAsync(HttpContext context, JsonSerializerOptions json, double maxRadius = CourtRequest.DefaultMaxRadius)

@@ -182,10 +182,18 @@ app.MapPost("/courts", async (HttpContext context, RenderService service, IOptio
         context.Response.Headers.RetryAfter = "60";
         return Results.Json(new ErrorResponse(message), statusCode: StatusCodes.Status503ServiceUnavailable);
     }
-    // Before the map is read: tens of MB are not taken in for an answer that is already known
+    // Before the map is taken in: tens of MB are not held in memory for an answer that is already known. What the
+    // caller is still sending is read and thrown away first, or the answer would not reach it
     if (!service.HasForgeData)
+    {
+        await CourtEndpoint.DiscardAsync(context);
         return Results.Json(new ErrorResponse("The data folder has no Forge data (forge_objects.json), so no court can be exported."), statusCode: StatusCodes.Status503ServiceUnavailable);
-    if (!service.TryStartCourtUpload()) return Busy("Too many maps are being sent at once; try again later.");
+    }
+    if (!service.TryStartCourtUpload())
+    {
+        await CourtEndpoint.DiscardAsync(context);
+        return Busy("Too many maps are being sent at once; try again later.");
+    }
     try
     {
         var (request, status, problem) = await CourtEndpoint.ReadAsync(context, json.Value.SerializerOptions, options.Value.CourtMaxRadius);

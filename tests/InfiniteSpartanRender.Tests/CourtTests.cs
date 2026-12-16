@@ -430,7 +430,7 @@ public class CourtTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(busy.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable), "answered before the body is looked at");
+            Assert.That(busy.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable), "answered without the body being looked at");
             Assert.That(busy.Headers.RetryAfter, Is.Not.Null);
             Assert.That(taken.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
             Assert.That(service.TryStartCourtUpload(), Is.True, "a request gives its place back when it ends");
@@ -1069,8 +1069,9 @@ public class CourtTests
             content.Headers.ContentType = new("application/json");
             using var response = await client.PostAsync("/courts", content);
 
-            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable), $"request {i}");
-            Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("forge_objects.json"));
+            var said = await response.Content.ReadAsStringAsync();
+
+            Assert.That((response.StatusCode, said.Contains("forge_objects.json", StringComparison.Ordinal)), Is.EqualTo((HttpStatusCode.ServiceUnavailable, true)), $"request {i}: {said}");
         }
     }
 
@@ -1437,13 +1438,15 @@ public class CourtRunnerTests
     [Test]
     public async Task ARadiusThatTookEveryObject_IsAnsweredWithHowFarTheMapReaches()
     {
-        var whole = RunnerFor("echo glb > \"$8\"; echo ISR_COURT_WHOLE 310; echo ISR_COURT objects 9 placed 5 skipped 2 models 3 instances 7");
-        var part = RunnerFor("echo glb > \"$8\"; echo ISR_COURT objects 9 placed 5 skipped 2 models 3 instances 7");
+        var whole = await RunnerFor("echo glb > \"$8\"; echo ISR_COURT_WHOLE 310; echo ISR_COURT objects 9 placed 5 skipped 2 models 3 instances 7")
+            .RunCourtAsync(Job, Path.Combine(_dir, "out.glb"), CancellationToken.None);
+        var part = await RunnerFor("echo glb > \"$8\"; echo ISR_COURT objects 9 placed 5 skipped 2 models 3 instances 7")
+            .RunCourtAsync(Job, Path.Combine(_dir, "part.glb"), CancellationToken.None);
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(await whole.RunCourtAsync(Job, Path.Combine(_dir, "out.glb"), CancellationToken.None), Is.EqualTo(new CourtCounts(9, 5, 2, 3) { Extent = 310 }));
-            Assert.That((await part.RunCourtAsync(Job, Path.Combine(_dir, "part.glb"), CancellationToken.None)).Extent, Is.Null);
+            Assert.That(whole, Is.EqualTo(new CourtCounts(9, 5, 2, 3) { Extent = 310 }));
+            Assert.That(part.Extent, Is.Null);
             Assert.That(CourtCounts.ParseExtent("ISR_COURT_WHOLE"), Is.Null);
             Assert.That(CourtCounts.ParseExtent("ISR_COURT_WHOLE -3"), Is.Null);
             Assert.That(CourtCounts.ParseExtent(null), Is.Null);
