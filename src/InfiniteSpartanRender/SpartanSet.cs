@@ -26,13 +26,15 @@ public sealed record SpartanSetRequest : BodyOptions
     public List<int>? ExtraPoses { get; init; }
     public Dictionary<string, string>? WeaponCoatings { get; init; }
     public string Size { get; init; } = "small";
+    // asked | background (or left out), as Loadout.Priority: each of an asked set's six renders is taken before the court exports.
+    public string? Priority { get; init; }
 
     // The six renders: body and head by pose, the one GLB, and its light model (after it: the GLB's run writes both).
     // A chosen stance equal to the neutral one is the neutral one.
     public IReadOnlyList<(string Name, Loadout Loadout)> Items()
     {
         int? chosen = Stance == NeutralStance ? null : Stance;
-        var shared = new Loadout { Core = Core, Armor = Armor, Parts = Parts, Coating = Coating, Visor = Visor, DisableDamage = DisableDamage, Size = Size,
+        var shared = new Loadout { Core = Core, Armor = Armor, Parts = Parts, Coating = Coating, Visor = Visor, DisableDamage = DisableDamage, Size = Size, Priority = Priority,
             BodyType = BodyType, LeftArm = LeftArm, RightArm = RightArm, LeftLeg = LeftLeg, RightLeg = RightLeg };
         var armed = shared with { Stance = chosen, Weapon = Weapon, WeaponCoating = WeaponCoating };
         var items = new List<(string, Loadout)>();

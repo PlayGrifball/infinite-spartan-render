@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Threading.Channels;
 using Microsoft.Extensions.Options;
 
 namespace InfiniteSpartanRender;
@@ -12,7 +11,8 @@ public sealed record JobStatus(string Id, JobState State, string? Error, DateTim
 // A job waiting for a slot, with the request that asked for it: its span is the render span's parent, and Caller is the
 // name of the API key the request carried (null: none), so the render shows in the caller's trace and metrics.
 // What waits in the queue for a slot: a render (QueuedJob), a court export (QueuedCourt) or an animation export
-// (QueuedAnimations). One queue for all three, so no two of them ever run at once.
+// (QueuedAnimations). One set of slots for all three, so no two of them ever run at once, and one queue that orders
+// them by class (WorkQueue).
 public abstract record QueuedWork(string Id, ActivityContext Parent, string? Caller);
 
 public sealed record QueuedJob(string Id, Loadout Loadout, ActivityContext Parent, string? Caller) : QueuedWork(Id, Parent, Caller);
@@ -22,11 +22,14 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
     // What clients see of a failure; Blender's own output goes to the log only.
     public const string FailureMessage = "The render failed; ask again, and report it if it keeps failing.";
 
-    private readonly Channel<QueuedWork> _queue = Channel.CreateBounded<QueuedWork>(
-        new BoundedChannelOptions(Math.Max(1, options.Value.MaxQueued)) { FullMode = BoundedChannelFullMode.Wait });
+    // The jobs waiting for a slot. A freed slot takes an animation file first, then a Spartan a person asked for, then
+    // a court, then any other Spartan; at most MaxQueued renders and animation files wait, and CourtMaxQueued courts.
+    private readonly WorkQueue _work = new();
     private readonly ConcurrentDictionary<string, JobStatus> _jobs = new();
 
-    public int QueueDepth => _queue.Reader.Count;
+    public int QueueDepth => _work.Count;
+
+    private int MostRenders => Math.Max(1, options.Value.MaxQueued);
 
     private string PathFor(string id, string output) => Path.Combine(options.Value.CacheDirectory, $"{id}.{output}");
 
@@ -91,10 +94,12 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         var current = _jobs.AddOrUpdate(id, queued, (_, existing) => existing.State is JobState.Queued or JobState.Running ? existing : queued);
         if (!ReferenceEquals(current, queued))
         {
+            // The same render waiting as a background one is now one a person waits for
+            if (loadout.Asked()) _work.Raise(id);
             RenderTelemetry.Jobs.Add(1, new KeyValuePair<string, object?>("outcome", "joined"), Caller(caller));
             return current;
         }
-        if (_queue.Writer.TryWrite(new QueuedJob(id, loadout, Activity.Current?.Context ?? default, caller))) return current;
+        if (_work.TryAdd(new QueuedJob(id, loadout, Activity.Current?.Context ?? default, caller), loadout.Asked() ? WorkClass.Asked : WorkClass.Background, MostRenders)) return current;
         _jobs.TryRemove(id, out _);
         RenderTelemetry.Jobs.Add(1, new KeyValuePair<string, object?>("outcome", "rejected"), Caller(caller));
         return null;
@@ -173,10 +178,11 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         {
             while (true)
             {
-                // Wait for a job, then take a slot before taking it, so waiting jobs stay in the bounded queue and an idle service holds no slot (the warm-up needs one).
-                if (!await _queue.Reader.WaitToReadAsync(stoppingToken)) break;
+                // Wait for a job, then take a slot before taking it, so waiting jobs stay in the queue and an idle service holds no slot (the warm-up needs one).
+                // Which job is decided once the slot is free (WorkQueue.Take), not when one arrived.
+                await _work.WaitAsync(stoppingToken);
                 await slots.WaitAsync(stoppingToken);
-                if (!_queue.Reader.TryRead(out var item)) { slots.Release(); continue; }
+                if (_work.Take() is not { } item) { slots.Release(); continue; }
                 running.RemoveAll(t => t.IsCompleted);
                 running.Add(Task.Run(async () =>
                 {

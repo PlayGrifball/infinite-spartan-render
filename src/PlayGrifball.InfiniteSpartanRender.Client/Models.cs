@@ -72,6 +72,22 @@ public sealed record SpartanLoadout : SpartanBodyOptions
 
     /// <summary>Weapon name to coating id, for the weapons the extra poses hold (other than <see cref="Weapon"/>, which wears <see cref="WeaponCoating"/>).</summary>
     public IDictionary<string, string>? WeaponCoatings { get; init; }
+
+    /// <summary>
+    /// <see cref="SpartanPriority.Asked"/> when a person asked for this render and is waiting for it: it is taken before the court exports.
+    /// Null or <see cref="SpartanPriority.Background"/> (a re-render nobody waits for) is taken after them. It does not change the job's id.
+    /// </summary>
+    public string? Priority { get; init; }
+}
+
+/// <summary>The values of a Spartan request's <c>Priority</c>.</summary>
+public static class SpartanPriority
+{
+    /// <summary>A person asked for the render and is waiting for it: before the court exports.</summary>
+    public const string Asked = "asked";
+
+    /// <summary>Nobody is waiting for the render: after the court exports. The same as leaving the priority out.</summary>
+    public const string Background = "background";
 }
 
 /// <summary>A render job: <see cref="State"/> is queued, running, done or failed.</summary>
@@ -109,6 +125,9 @@ public sealed record SpartanSetRequest : SpartanBodyOptions
     public IDictionary<string, string>? WeaponCoatings { get; init; }
 
     public string Size { get; init; } = "small";
+
+    /// <summary><see cref="SpartanPriority.Asked"/> when a person asked for this set and is waiting for it (see <see cref="SpartanLoadout.Priority"/>).</summary>
+    public string? Priority { get; init; }
 }
 
 /// <summary>

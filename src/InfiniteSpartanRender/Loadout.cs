@@ -34,6 +34,16 @@ public sealed record Loadout : BodyOptions
     // Ekur's Disable Damage: leaves out the 7th or 4th material zone, the layer of grime and wear.
     public bool DisableDamage { get; init; }
     public string Output { get; init; } = "png";
+    // asked | background (or left out): asked says a person asked for this render and is waiting for it, so it is taken
+    // before the court exports, which every other render waits behind (WorkClass). No part of the render's id: the same
+    // loadout asked for both ways is one render.
+    public string? Priority { get; init; }
+
+    public const string AskedPriority = "asked";
+    public const string BackgroundPriority = "background";
+
+    // (A method: a property would be part of the request's schema.)
+    public bool Asked() => Priority == AskedPriority;
     // small | full, and for a model lite: the light model (blender/lite.py), a few MB for a viewer showing several Spartans.
     public string Size { get; init; } = "small";
     // body | head: the head frames the helmet only.
@@ -77,6 +87,7 @@ public sealed record Loadout : BodyOptions
     private string? ShapeProblem()
     {
         if (Output is not ("png" or "glb")) return "output must be png or glb";
+        if (!string.IsNullOrEmpty(Priority) && Priority is not (AskedPriority or BackgroundPriority)) return "priority must be asked or background";
         if (Size is not ("small" or "full" or Lite)) return "size must be small, full or lite";
         if (Size == Lite && Output != "glb") return "size lite needs output glb";
         return Framing is not ("body" or "head") ? "framing must be body or head" : null;

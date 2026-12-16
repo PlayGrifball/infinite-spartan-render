@@ -124,26 +124,57 @@ class Tally:
         # Of the objects: `reaching` have their origin beyond the radius and stand partly within it, `unseen` are
         # ones the game never draws, and `unreadable` have a position, scale or rotation that is no usable number.
         self.reaching = self.unseen = self.unreadable = 0
+        # `whole` says no radius was asked for; `beyond` are the usable objects a radius left out, `extent` how far
+        # (engine units, on the ground) the furthest usable object is placed, and `crowded` that the count stopped
+        # at more objects than a court may have.
+        self.whole = False
+        self.beyond = 0
+        self.extent = 0.0
+        self.crowded = False
+
+    def where(self):
+        return "" if self.whole else " within the radius"
 
     def summary(self):
         return f"ISR_COURT objects {self.objects} placed {self.placed} skipped {self.skipped} models {len(self.models)} instances {self.instances}"
 
     def problem(self):
-        """Why this is no court to keep, or None: a result with nothing of the map in it is never cached."""
+        """Why this is no court to keep (a Problem), or None: a result with nothing of the map in it is never
+        cached. Only a reason that is the map's own lasts; one that is the data folder's may be gone the next time."""
         if self.objects == 0:
-            return "The map has no objects within the radius."
+            return Problem(f"The map has no objects{self.where()}.")
         if not self.models and not self.skipped:
-            return "None of the map's objects within the radius has anything to show."
+            return Problem(f"None of the map's objects{self.where()} has anything to show.")
         if not self.models:
-            return "None of the models of the map's objects are in the data folder."
+            return Problem("None of the models of the map's objects are in the data folder.", lasting=False)
         if self.placed == 0:
-            return "None of the map's objects within the radius has a mesh."
+            return Problem(f"None of the map's objects{self.where()} has a mesh.")
         return None
+
+    def everything(self):
+        """The line that says none of the map's objects was left out, and how far (engine units) the furthest is
+        placed: such a court is the whole map's whatever radius was asked for, and the service keeps it as that, and
+        answers with it for any radius that reaches as far. None for a court that is a part of its map."""
+        return None if self.beyond or self.crowded else f"{WHOLE} {math.ceil(self.extent)}"
 
     def notes(self):
         """What the summary line does not say, for the export's log."""
-        return [f"Objects beyond the radius that reach within it: {self.reaching}; never drawn (blockers): {self.unseen}; "
-                f"with an unusable position, scale or rotation: {self.unreadable}"]
+        return [f"Objects beyond the radius that reach within it: {self.reaching}; left out beyond it: {self.beyond}; "
+                f"never drawn (blockers): {self.unseen}; with an unusable position, scale or rotation: {self.unreadable}"]
+
+
+# What court.py prints for the service: a refusal is the map's own (asking again would give the same, so the service
+# remembers it), a failure is not (the data folder's, or a run that hung): both reasons are shown to the caller.
+REFUSED, FAILED, WHOLE = "ISR_COURT_REFUSED", "ISR_COURT_FAILED", "ISR_COURT_WHOLE"
+
+
+class Problem(NamedTuple):
+    """Why a court was not made, and whether the same request would always end so (`lasting`)."""
+    reason: str
+    lasting: bool = True
+
+    def line(self):
+        return f"{REFUSED if self.lasting else FAILED} {self.reason}"
 
 
 class Limits(NamedTuple):
@@ -161,16 +192,19 @@ def read_limits(text):
     return Limits(*(max(int(job.get(key) or 0), 0) for key in ("MaxObjects", "MaxPictures", "MaxPixels")))
 
 
-def over(limits, objects=0, pictures=0, pixels=0):
+def over(limits, objects=0, pictures=0, pixels=0, whole=False, counted=True):
     """Why a court of that many objects, pictures and pixels is more than one court may be (a reason the caller is
-    told: asking again would not help, a smaller radius would), or None."""
+    told: asking again would not help, a smaller part of the map would), or None. `whole` says no radius was asked
+    for, and `counted` that `objects` is all of them (the count stops once it is over)."""
+    where, less = ("", "ask for a part of the map (a radius).") if whole else (" within the radius", "ask for a smaller radius.")
     if limits.objects and objects > limits.objects:
-        return f"The map has {objects} objects within the radius, more than the {limits.objects} a court may have: ask for a smaller radius."
+        many = str(objects) if counted else f"more than {limits.objects}"
+        return f"The map has {many} objects{where}, more than the {limits.objects} a court may have: {less}"
     if limits.pictures and pictures > limits.pictures:
-        return f"The court needs {pictures} baked pictures, more than the {limits.pictures} a court may have: ask for a smaller radius."
+        return f"The court needs {pictures} baked pictures, more than the {limits.pictures} a court may have: {less}"
     if limits.pixels and pixels > limits.pixels:
         return (f"The court's baked pictures come to {round(pixels / 1e6)} megapixels, more than the {round(limits.pixels / 1e6)} "
-                "a court may have: ask for a smaller radius.")
+                f"a court may have: {less}")
     return None
 
 
@@ -183,6 +217,17 @@ def bake_plan(skins):
         pictures += passes
         pixels += passes * picture_size(skin.area, nearest(skin.instances)) ** 2
     return pictures, pixels
+
+
+def coarsest(skins, count=5):
+    """The baked pictures that are thinnest on their surface, for the export's log: the mesh, its surface (m2), the
+    picture's side and how many texels that leaves along a meter."""
+    rows = []
+    for skin in skins:
+        side = picture_size(skin.area, nearest(skin.instances))
+        rows.append((side / math.sqrt(skin.area) if skin.area > 0 else math.inf, skin, side))
+    rows.sort(key=lambda row: row[0])
+    return [f"Coarse picture: {skin.mesh.name} {skin.area:.0f} m2 in {side} px, {texels:.2f} texels a meter" for texels, skin, side in rows[:count]]
 
 
 # How long Ekur's reader may take over a map file (seconds; a real one takes about one): the file is anyone's bytes.
@@ -247,10 +292,18 @@ def _to_segment(a, b):
     return math.hypot(a[0] + t * dx, a[1] + t * dy)
 
 
-def ground_distance(points):
-    """How far the map's origin is, on the ground, from what the points span (their convex outline; height does not
-    count): 0 when it stands over the origin."""
-    outline = _hull([(float(point[0]), float(point[1])) for point in points])
+def centre(positions):
+    """The middle of positions on the ground, or the map's origin without any."""
+    positions = list(positions)
+    if not positions:
+        return (0.0, 0.0)
+    return tuple(sum(float(position[i]) for position in positions) / len(positions) for i in (0, 1))
+
+
+def ground_distance(points, origin=(0.0, 0.0)):
+    """How far the map's origin (or another place on the ground) is, on the ground, from what the points span (their
+    convex outline; height does not count): 0 when it stands over it."""
+    outline = _hull([(float(point[0]) - origin[0], float(point[1]) - origin[1]) for point in points])
     if not outline:
         return math.inf
     edges = list(zip(outline, outline[1:] + outline[:1]))
@@ -265,13 +318,19 @@ def measure(box, permutation, region):
     return {"box": [list(box[0]), list(box[1])], "permutation_name": permutation, "region_name": region}
 
 
+def _box(kept):
+    """A kept box when it is one: two corners of three finite numbers each."""
+    return len(kept) == 2 and all(
+        len(corner) == 3 and all(type(value) in (int, float) and math.isfinite(value) for value in corner) for corner in kept)
+
+
 def read_measures(text):
     """The models measured by an earlier export ({model: its meshes' measures}); nothing from a file that is not
-    one, so a damaged file only costs the time to measure again."""
+    one, and no model whose boxes are not numbers, so a damaged file only costs the time to measure again."""
     try:
         kept = json.loads(text)
         return {str(model): [measure(m["box"], m.get("permutation_name"), m.get("region_name")) for m in meshes]
-                for model, meshes in kept.items() if all(len(m["box"]) == 2 and all(len(corner) == 3 for corner in m["box"]) for m in meshes)}
+                for model, meshes in kept.items() if all(_box(m["box"]) for m in meshes)}
     except (ValueError, TypeError, KeyError, AttributeError):
         return {}
 
@@ -279,6 +338,43 @@ def read_measures(text):
 def write_measures(measured):
     """The measures file: every model that was measured and is in the data folder."""
     return json.dumps({model: meshes for model, meshes in measured.items() if meshes is not None})
+
+
+MEASURES = "measures.json"
+
+
+def measures_file(folder):
+    """Where the models' measures are kept between exports: in the courts' own cache folder, which is emptied when
+    the court scripts, Ekur or the data change. None without a folder (nothing is kept)."""
+    return Path(folder, MEASURES) if folder else None
+
+
+def load_measures(path):
+    """The measures an earlier export kept at that path; none when there is no file, or it cannot be read."""
+    try:
+        return read_measures(Path(path).read_text()) if path else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_measures(path, measured, run):
+    """Keeps the measures: written whole beside the file under a name of this run's own (`run`: its process id, so
+    two exports never write the same one) and moved into place. Why it could not be kept, or None: that only costs
+    the next export time."""
+    if not path:
+        return None
+    partial = Path(f"{path}.{run}.partial")
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        partial.write_text(write_measures(measured))
+        partial.replace(path)
+        return None
+    except (OSError, TypeError, ValueError) as e:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return f"The models' measures were not kept: {e}"
 
 
 # Blend modes that hide what is behind them; a material of any other is see-through, as far as the data says.
@@ -335,6 +431,8 @@ SEE_THROUGH = Look((0.5, 0.5, 0.5), alpha=0.25)
 WATER_CATEGORY = "Water"
 # The ball of a ball game lies on the map as an object: the viewer draws the ball itself, where the film has it.
 BALL = "Generic Ball"
+# Where players start and come back: with no ball on the map, the court is where they are.
+SPAWN_CATEGORY = "Player Spawning"
 # Forge's blockers stop players, vehicles or one team, and the game draws none of them.
 BLOCKER_CATEGORY = "Blockers"
 # Decals lie on another surface and show a picture: as a flat colour they would hide what is under them.
@@ -560,14 +658,14 @@ TEXELS_A_METER = 32
 SMALLEST_PICTURE, LARGEST_PICTURE = 64, 1024
 
 
-# Within this many meters of the map's origin (the court and what stands at it) a picture has all its texels; further
+# Within this many meters of the court's centre (the court and what stands at it) a picture has all its texels; further
 # out as many fewer as it is further: at twice as far half along a meter, which is what a viewer at the court sees of it.
 CLOSE_METERS = 150.0
 
 
 def picture_size(area, distance=0.0):
     """The side of the picture a surface of that many m2 is baked into, for the nearest object that shows it
-    `distance` meters from the map's origin on the ground: a power of two, and never above the largest, so a
+    `distance` meters from the court's centre on the ground: a power of two, and never above the largest, so a
     court's pictures stay a few MB however large its objects are."""
     texels = TEXELS_A_METER * min(1.0, CLOSE_METERS / distance) if distance > 0 else TEXELS_A_METER
     size = SMALLEST_PICTURE
@@ -577,8 +675,8 @@ def picture_size(area, distance=0.0):
 
 
 def nearest(instances):
-    """How far from the map's origin the nearest of the objects is (meters, on the ground; an object that does not
-    say is at the origin)."""
+    """How far from the court's centre the nearest of the objects is (meters, on the ground; an object that does
+    not say is at it)."""
     return min((float(instance.get("distance", 0.0)) for instance in instances), default=0.0)
 
 
@@ -1047,10 +1145,14 @@ class Court:
     moved(position, location, scale, quaternion): a position plus a mesh's own offset, scaled and turned, and
     box(mesh): its lowest and its highest corner in its model, at the mesh's own offset; and optionally measures:
     the models an earlier export measured (read_measures), which are then not read again just to be measured. `materials` (a Materials) paints what is placed; without it the court is
-    bare geometry. `unseen` are the models of objects the game never draws (Forge's blockers): they are not placed."""
+    bare geometry. `unseen` are the models of objects the game never draws (Forge's blockers): they are not placed.
+    `marks` are sets of models that say where the court is, the first that the map has any of counting (the ball of a
+    ball game, then the spawn points): pictures are sharpest around the middle of them (centre)."""
 
-    def __init__(self, data, definitions, blender, materials=None, unseen=()):
+    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=()):
         self.data = data
+        self.marks = [set(models) for models in marks]
+        self.centre = (0.0, 0.0)
         self.definitions = definitions
         self.blender = blender
         self.materials = materials
@@ -1135,16 +1237,28 @@ class Court:
 
     def takes(self, item, radius):
         """Whether a map object is the court's: one with usable numbers, placed within the radius or reaching within
-        it from beyond."""
+        it from beyond. The tally counts the usable ones left out, and how far out the furthest usable one is placed."""
         if not usable(item):
             self.tally.unreadable += 1
             return False
+        self.tally.extent = max(self.tally.extent, math.hypot(item.position[0], item.position[1]))
         if near(item.position, radius):
             return True
         if not self.reaches(item, radius):
+            self.tally.beyond += 1
             return False
         self.tally.reaching += 1
         return True
+
+    def middle(self, objects):
+        """Where the court is on the map: the middle of the first kind of mark the map has (an object any of whose
+        models is one of the kind's), else the map's origin, where a court is built."""
+        for models in self.marks:
+            found = [item.position for item in objects if usable(item) and models & {
+                str(rep["model"]) for rep in (self.definitions.get(str(item.global_id)) or {}).get("representations") or []}]
+            if found:
+                return centre(found)
+        return (0.0, 0.0)
 
     def blockers(self, mesh):
         """The material slots of a mesh that are Ekur's blocker materials: what the game does not draw."""
@@ -1175,20 +1289,27 @@ class Court:
             instance.scale = item.scale
             # How far from the court it stands, for the size of its pictures (Materials.bake)
             instance["distance"] = ENGINE_UNIT_METERS * ground_distance(
-                self.blender.moved(item.position, corner, item.scale, quat) for corner in corners(self.blender.box(mesh)))
+                (self.blender.moved(item.position, corner, item.scale, quat) for corner in corners(self.blender.box(mesh))), self.centre)
             if paints:
                 self.materials.dress(instance, mesh, paints, item.scale)
             self.blender.court.objects.link(instance)
             count += 1
         return count
 
-    def add(self, objects, radius):
+    def add(self, objects, radius, most=0):
         """Every object of the map within the radius, by its origin or by what it shows reaching within it; the tally
-        says what became of them."""
+        says what became of them. With `most` (a court's limit; 0 for none) it stops at the first object more than
+        that, crowded, before that object's model is read."""
+        objects = list(objects)
+        self.tally.whole = math.isinf(radius)
+        self.centre = self.middle(objects)
         for item in objects:
             if not self.takes(item, radius):
                 continue
             self.tally.objects += 1
+            if most and self.tally.objects > most:
+                self.tally.crowded = True
+                break
             rep = self.shown(item)
             if rep is None:
                 continue

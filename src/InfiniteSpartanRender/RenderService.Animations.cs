@@ -57,7 +57,7 @@ public sealed partial class RenderService
             Count("joined");
             return new(AnimationsState.Building, RetryAfter: 5);
         }
-        if (_queue.Writer.TryWrite(new QueuedAnimations(id, new AnimationsJob(weaponClass, crouch), Activity.Current?.Context ?? default, caller)))
+        if (_work.TryAdd(new QueuedAnimations(id, new AnimationsJob(weaponClass, crouch), Activity.Current?.Context ?? default, caller), WorkClass.Animations, MostRenders))
             return new(AnimationsState.Building, RetryAfter: 5);
         _animations.TryRemove(id, out _);
         Count("rejected");
