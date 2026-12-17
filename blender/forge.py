@@ -698,36 +698,54 @@ SMALLEST_PICTURE, LARGEST_PICTURE = 64, 1024
 CLOSE_METERS = 150.0
 
 # A picture's size budget by how far from the court's centre the nearest object that shows it stands (ground meters,
-# to the object's nearest corner): the court itself (what stands within COURT_METERS: floor, walls, goals, lines) keeps
-# all it needs, up to LARGEST_PICTURE; what is looked at closely, within NEAR_METERS, has at most NEAR_PICTURE; up to
+# to the object's nearest corner): the court itself (what stands within COURT_METERS: floor, walls, goals, lines) has
+# up to COURT_PICTURE (no picture is larger: a viewer shrinks any bigger one at load); what is looked at closely, within NEAR_METERS, has at most NEAR_PICTURE; up to
 # CLOSE_METERS at most MIDDLE_PICTURE; beyond, at most FAR_PICTURE, and FAR_TINY_PICTURE for a surface under TINY_AREA
 # m2. A picture that several objects share has the budget of the nearest of them.
+# One exception, for what is huge: a mountain kilometres across, a long way off, still fills a viewer's view, and
+# 128 px over it is a smear. Beyond COURT_METERS a surface may have the texels it takes to fill a view
+# (APPARENT_TEXELS across) at that distance, rounded down to a power of two, though never more than NEAR_PICTURE.
 COURT_METERS, NEAR_METERS = 30.0, 60.0
-NEAR_PICTURE, MIDDLE_PICTURE, FAR_PICTURE, FAR_TINY_PICTURE = 512, 256, 128, 64
+COURT_PICTURE, NEAR_PICTURE, MIDDLE_PICTURE, FAR_PICTURE, FAR_TINY_PICTURE = 512, 512, 256, 128, 64
 TINY_AREA = 25.0
+APPARENT_TEXELS = 1024
 
 
 def picture_budget(distance, area=None):
     """The largest side (px) a picture may have, for the nearest object that shows it `distance` meters from the
     court's centre; `area` (m2) is the surface it shows, where known."""
     if distance <= COURT_METERS:
-        return LARGEST_PICTURE
+        return COURT_PICTURE
     if distance <= NEAR_METERS:
         return NEAR_PICTURE
-    if distance <= CLOSE_METERS:
-        return MIDDLE_PICTURE
-    return FAR_TINY_PICTURE if area is not None and area < TINY_AREA else FAR_PICTURE
+    by_distance = MIDDLE_PICTURE if distance <= CLOSE_METERS else FAR_TINY_PICTURE if area is not None and area < TINY_AREA else FAR_PICTURE
+    if area is None or area <= 0:
+        return by_distance
+    filling = 2 ** int(math.log2(max(1.0, APPARENT_TEXELS * math.sqrt(area) / distance)))
+    return max(by_distance, min(NEAR_PICTURE, filling))
+
+
+def _natural(area, distance):
+    texels = TEXELS_A_METER * min(1.0, CLOSE_METERS / distance) if distance > 0 else TEXELS_A_METER
+    size = SMALLEST_PICTURE
+    while size < LARGEST_PICTURE and size < math.sqrt(max(area, 0.0)) * texels:
+        size *= 2
+    return size
 
 
 def picture_size(area, distance=0.0):
     """The side of the picture a surface of that many m2 is baked into, for the nearest object that shows it
     `distance` meters from the court's centre on the ground: a power of two, never above the largest or the budget of
     that distance (picture_budget), so a court's pictures stay a few MB however large its objects are."""
-    texels = TEXELS_A_METER * min(1.0, CLOSE_METERS / distance) if distance > 0 else TEXELS_A_METER
-    size = SMALLEST_PICTURE
-    while size < LARGEST_PICTURE and size < math.sqrt(max(area, 0.0)) * texels:
-        size *= 2
-    return min(size, picture_budget(distance, area))
+    return min(_natural(area, distance), picture_budget(distance, area))
+
+
+def bake_side(area, distance):
+    """The side a picture is baked at, before it is scaled down to picture_size: a surface baked small gets texels no
+    island covers (black specks), so it is baked at up to four times the side it keeps, at most the natural one."""
+    final = picture_size(area, distance)
+    natural = _natural(area, 0.0)
+    return min(max(final, natural), final * 4)
 
 
 def tile_side(side, distance):
@@ -771,7 +789,7 @@ def optimize_court(run, command, target, files, skip=None):
         done = run(command)
         if done.returncode != 0 or not files.exists(target):
             raise RuntimeError(f"exit {done.returncode}: {(done.stderr or done.stdout or '').strip()[-300:]}")
-        lines = [line for line in (done.stdout or "").splitlines() if line.startswith("ISR_COURT_OPTIMIZED")]
+        lines = [line for line in (done.stdout or "").splitlines() if line.startswith(("ISR_COURT_PICTURES", "ISR_COURT_OPTIMIZED"))]
         files.replace(target)
         return lines
     except Exception as e:  # noqa: BLE001 a missing Node, a timeout, a file it could not read: the plain GLB is still the court
@@ -1006,7 +1024,7 @@ class Materials:
     """Decides how each material of a court looks. `blender` is what court.py gives it: image_mean(path) (the mean
     red, green, blue and alpha of a picture as stored, or None), new_material(name, look, pictures) (pictures: what a
     bake gave, or None for a flat colour), paint(object, slot, material), areas(mesh, scale) (the surface in m2 of each
-    material slot of a mesh at an object's scale), bake(mesh, graphs, size, glow) (the pictures of a mesh's slots
+    material slot of a mesh at an object's scale), bake(mesh, graphs, size, glow, work) (the pictures of a mesh's slots, baked at `work` px and scaled to `size`
     {slot: Graph}) and any_region (Ekur's name for a style's common region). `custom` are the map's own materials
     (Ekur's ForgeMat), which its objects name by material_id, and `categories` Forge's object categories
     (forge_objects.json's root_categories), which say what is water."""
@@ -1327,7 +1345,8 @@ class Materials:
             self.repeating.append(f"Too large to bake, its material repeated instead: {skin.mesh.name} {skin.area:.0f} m2")
         for number, skin in enumerate(baked_skins(self.skins.values())):
             graphs = {slot: paint.graph for slot, paint in skin.paints.items()}
-            pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area, nearest(skin.instances)), any(graph.glow for graph in graphs.values()))
+            near = nearest(skin.instances)
+            pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area, near), any(graph.glow for graph in graphs.values()), bake_side(skin.area, near))
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.paint(instance, slot, self.material(paint.look, pictures, number))

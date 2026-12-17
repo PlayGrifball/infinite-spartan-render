@@ -37,8 +37,8 @@ def skin(area, glow=False, slots=1, distance=0.0):
 def test_what_a_bake_takes_is_known_before_it_a_picture_a_skin_and_another_for_one_that_may_glow():
     assert forge.bake_plan([]) == (0, 0)
     assert forge.bake_plan([skin(4.0)]) == (1, 64 * 64)
-    assert forge.bake_plan([skin(4.0), skin(1e9, slots=3), skin(100.0, glow=True, slots=2)]) == (4, 64 * 64 + 1024 * 1024 + 2 * 512 * 512)
-    assert forge.bake_plan([skin(1e9, distance=100.0), skin(100.0, glow=True, distance=400.0)]) == (3, 256 * 256 + 2 * 128 * 128), "by distance"
+    assert forge.bake_plan([skin(4.0), skin(1e9, slots=3), skin(100.0, glow=True, slots=2)]) == (4, 64 * 64 + 512 * 512 + 2 * 512 * 512)
+    assert forge.bake_plan([skin(1e5, distance=100.0), skin(100.0, glow=True, distance=400.0)]) == (3, 512 * 512 + 2 * 128 * 128), "by distance"
 
 
 @pytest.mark.parametrize("distance, size", [(0.0, 512), (30.0, 512), (60.0, 512), (60.5, 256), (150.0, 256), (180.0, 128), (300.0, 128), (1200.0, 64), (1e6, 64)])
@@ -47,19 +47,34 @@ def test_a_picture_far_from_the_court_has_as_many_fewer_texels_as_it_is_further_
 
 
 @pytest.mark.parametrize("distance, area, budget", [
-    (0.0, 1e9, 1024), (30.0, 1e9, 1024), (30.1, 1e9, 512), (60.0, 1e9, 512), (60.1, 1e9, 256), (150.0, 1e9, 256),
-    (150.1, 1e9, 128), (900.0, 1e9, 128), (150.1, 24.9, 64), (150.1, 25.0, 128), (20.0, 1.0, 1024), (100.0, 1.0, 256)])
+    (0.0, 1e9, 512), (30.0, 1e9, 512), (30.1, 1e9, 512), (60.0, 1e9, 512), (60.1, 1e9, 512), (150.0, 1e9, 512),
+    (150.1, 1e9, 512), (900.0, 1e9, 512), (60.1, 100.0, 256), (150.0, 100.0, 256), (150.1, 100.0, 128), (900.0, 100.0, 128),
+    (150.1, 24.9, 64), (150.1, 25.0, 128), (20.0, 1.0, 512), (100.0, 1.0, 256)])
 def test_the_budget_of_a_picture_falls_with_the_distance_of_the_nearest_object_that_shows_it(distance, area, budget):
     assert forge.picture_budget(distance, area) == budget
     assert forge.picture_budget(1000.0) == 128, "a surface of unknown size is not tiny"
 
 
 def test_a_surface_large_enough_gets_as_large_a_picture_as_its_distance_allows_the_courts_own_the_largest():
-    assert forge.picture_size(1e9, 20.0) == 1024, "the court's floor, walls and goals keep all their texels"
+    assert forge.picture_size(1e9, 20.0) == 512, "the court's floor, walls and goals: the most a picture is"
     assert forge.picture_size(1e9, 45.0) == 512
-    assert forge.picture_size(1e9, 87.0) == 256, "a cliff 87 m away was 1024 px: the texels a meter fell too slowly with distance"
-    assert forge.picture_size(1e9, 300.0) == 128
+    assert forge.picture_size(1e9, 87.0) == 512, "a cliff 87 m away was 1024 px: the texels a meter fell too slowly with distance"
+    assert forge.picture_size(100.0, 87.0) == 256
+    assert forge.picture_size(100.0, 300.0) == 128
     assert forge.picture_size(4.0, 300.0) == 64
+
+
+@pytest.mark.parametrize("area, distance, size", [
+    (4.0e6, 600.0, 512), (2.0e4, 250.0, 512), (2500.0, 200.0, 256), (900.0, 200.0, 128), (400.0, 250.0, 128), (2.0e4, 1500.0, 128), (2.0e4, 700.0, 128), (2.0e4, 400.0, 256)])
+def test_a_huge_surface_far_off_still_fills_a_view_so_it_has_the_texels_that_takes_up_to_512(area, distance, size):
+    assert forge.picture_size(area, distance) == size
+
+
+def test_a_surface_is_baked_larger_than_it_is_kept_so_that_no_texel_is_left_unpainted():
+    assert forge.bake_side(100.0, 300.0) == 128 * 4, "its natural 512 px, scaled to the budget's 128"
+    assert forge.bake_side(100.0, 0.0) == 512, "nothing to scale"
+    assert forge.bake_side(1e9, 300.0) == 1024, "at most four times what is kept, and no more than the natural side"
+    assert forge.bake_side(4.0, 300.0) == 64
 
 
 def test_a_picture_that_near_and_far_objects_share_has_the_budget_of_the_nearest_of_them():
@@ -68,9 +83,11 @@ def test_a_picture_that_near_and_far_objects_share_has_the_budget_of_the_nearest
 
     assert forge.nearest(shared.instances) == 52.0
     assert forge.bake_plan([shared]) == (1, 512 * 512)
+    shared.instances = [{"distance": 400.0}, {"distance": 90.0}]
+    assert forge.bake_plan([shared]) == (1, 512 * 512), "a huge one far off is the exception, up to 512"
 
 
-@pytest.mark.parametrize("side, distance, size", [(512, 10.0, 512), (1024, 10.0, 1024), (1024, 50.0, 512), (512, 100.0, 256), (1024, 400.0, 128), (64, 400.0, 64)])
+@pytest.mark.parametrize("side, distance, size", [(512, 10.0, 512), (1024, 10.0, 512), (1024, 50.0, 512), (512, 100.0, 256), (1024, 400.0, 128), (64, 400.0, 64)])
 def test_a_tiled_picture_is_no_larger_than_the_budget_of_the_nearest_object_that_repeats_it(side, distance, size):
     assert forge.tile_side(side, distance) == size
 
@@ -438,7 +455,7 @@ def test_the_log_names_the_pictures_that_are_thinnest_on_their_surface():
 
     lines = forge.coarsest([named("post", 4.0), named("ring", 4.0e6), named("hill", 10000.0, 600.0), named("none", 0.0)], count=2)
 
-    assert lines == ["Coarse picture: ring 4000000 m2 in 1024 px, 0.51 texels a meter", "Coarse picture: hill 10000 m2 in 128 px, 1.28 texels a meter"]
+    assert lines == ["Coarse picture: ring 4000000 m2 in 512 px, 0.26 texels a meter", "Coarse picture: hill 10000 m2 in 128 px, 1.28 texels a meter"]
 
 
 class Files:

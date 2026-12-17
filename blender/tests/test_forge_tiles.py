@@ -65,7 +65,7 @@ def test_a_surface_too_large_for_a_picture_repeats_its_material_and_every_other_
     assert not forge.thin(far), "a picture made smaller because it is far away is no reason"
     assert forge.tiled_skins(skins) == [ring], "not one without pictures to repeat, nor one whose slots repeat them differently"
     assert forge.baked_skins(skins) == [hill, far, bare, mixed]
-    assert forge.bake_plan(skins) == (4, 3 * 1024 * 1024 + 128 * 128), "what is not baked takes no picture"
+    assert forge.bake_plan(skins) == (4, 3 * 512 * 512 + 128 * 128), "what is not baked takes no picture"
     assert all("ring" not in line for line in forge.coarsest(skins))
 
 

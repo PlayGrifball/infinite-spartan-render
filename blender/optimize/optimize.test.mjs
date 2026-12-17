@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -23,7 +23,12 @@ function court(rocksAt, { rockScale = [1, 1, 1] } = {}) {
       -half, -half, half, half, -half, half, half, half, half, -half, half, half]));
     const indices = document.createAccessor().setType('SCALAR').setBuffer(buffer).setArray(new Uint16Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0]));
     const uv = document.createAccessor().setType('VEC2').setBuffer(buffer).setArray(new Float32Array(16).map((_, i) => (i % 5) / 5));
-    const material = document.createMaterial(name + '-material');
+    // a picture's header says its size; nothing here decodes it
+    const header = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
+    header.writeUInt32BE(128, 16);
+    header.writeUInt32BE(64, 20);
+    const material = document.createMaterial(name + '-material').setBaseColorTexture(document.createTexture(name).setMimeType('image/png').setImage(header));
     return document.createMesh(name).addPrimitive(document.createPrimitive().setAttribute('POSITION', position).setAttribute('TEXCOORD_0', uv).setIndices(indices).setMaterial(material));
   };
   const wall = cube('wall', 2), rock = cube('rock', 5);
@@ -72,7 +77,9 @@ test('instancing keeps every placement: translation, rotation and scale of each,
   const rock = document.getRoot().listNodes().find((n) => n.getName() === 'rock-1');
   rock.setRotation([0, Math.SQRT1_2, 0, Math.SQRT1_2]).setScale([2, 3, 4]);
   const made = instanceFar(document, [0, 0], 150);
-  assert.deepEqual(made, { groups: 1, instances: 2 });
+  assert.equal(made.groups, 1);
+  assert.equal(made.instances, 2);
+  assert.ok(made.nearest > 150);
   const instanced = document.getRoot().listNodes().find((n) => n.getExtension('EXT_mesh_gpu_instancing'));
   const batch = instanced.getExtension('EXT_mesh_gpu_instancing');
   assert.deepEqual(Array.from(batch.getAttribute('TRANSLATION').getArray()), [200, 0, 0, 0, 0, 300]);
@@ -92,6 +99,7 @@ test('the optimised file carries the three extensions, reads back with the mesho
   const back = await client.readBinary(glb);
   const used = back.getRoot().listExtensionsUsed().map((e) => e.extensionName).sort();
   assert.deepEqual(used, ['EXT_mesh_gpu_instancing', 'EXT_meshopt_compression', 'KHR_mesh_quantization']);
+  assert.deepEqual(back.getRoot().listExtensionsRequired().map((e) => e.extensionName).sort(), used, 'all three are required');
   assert.deepEqual(back.getRoot().listScenes()[0].getExtras(), { environment: { sun: { direction: [0, -1, 0] } } });
   assert.equal(back.getRoot().listMeshes().length, 3, 'floor, wall, rock, and nothing lost');
   const position = back.getRoot().listMeshes().find((m) => m.getName() === 'floor').listPrimitives()[0].getAttribute('POSITION');
@@ -100,11 +108,12 @@ test('the optimised file carries the three extensions, reads back with the mesho
 
 test('the command line writes the file, says what it did, and fails without writing when it cannot read the input', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'optimize-'));
-  const source = join(dir, 'in.glb'), target = join(dir, 'out.glb');
+  const source = join(dir, 'in.glb'), target = join(dir, 'out.glb.optimized');
   writeFileSync(source, await io().writeBinary(court([[200, 0], [0, 300]])));
   const said = execFileSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--far', '150'], { encoding: 'utf8' });
-  assert.match(said, /^ISR_COURT_OPTIMIZED nodes 5->4 draw_calls 5->4 instanced_meshes 1 instances 2\n$/);
-  assert.equal((await io().read(target)).getRoot().listMeshes().length, 3);
+  assert.match(said, /^ISR_COURT_PICTURES \{"128":3\} count 3 rgba8_mips_mb 0.1\nISR_COURT_OPTIMIZED nodes 5->4 draw_calls 5->4 instanced_meshes 1 instances 2 nearest_instance_m 19\d\.\d largest_picture 128\n$/);
+  assert.equal((await io().readBinary(readFileSync(target))).getRoot().listMeshes().length, 3, 'a GLB whatever the target is called');
+  assert.deepEqual(readdirSync(dir).sort(), ['in.glb', 'out.glb.optimized'], 'and nothing beside it');
 
   const broken = join(dir, 'broken.glb');
   writeFileSync(broken, 'not a glb');

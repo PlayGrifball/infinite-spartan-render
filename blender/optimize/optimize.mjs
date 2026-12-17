@@ -6,6 +6,7 @@
 //    and a player, by mesh.
 // 2. Meshes are quantized (KHR_mesh_quantization) and compressed (EXT_meshopt_compression).
 // Prints "ISR_COURT_OPTIMIZED ..." with what it did; exits non-zero (and writes nothing) when it could not.
+import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Logger, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshGPUInstancing } from '@gltf-transform/extensions';
@@ -100,11 +101,12 @@ export function farGroups(document, centre, far = FAR_METERS) {
     if (!mesh || node.listChildren().length || node.getExtension('EXT_mesh_gpu_instancing')) continue;
     if (!boxes.has(mesh)) boxes.set(mesh, meshBox(mesh));
     const world = node.getWorldMatrix();
-    if (groundDistance(boxCorners(boxes.get(mesh), world), centre) <= far) continue;
+    const distance = groundDistance(boxCorners(boxes.get(mesh), world), centre);
+    if (distance <= far) continue;
     const parts = decompose(world);
     if (!parts) continue;
     if (!groups.has(mesh)) groups.set(mesh, []);
-    groups.get(mesh).push({ node, parts });
+    groups.get(mesh).push({ node, parts, distance });
   }
   for (const [mesh, nodes] of groups) if (nodes.length < 2) groups.delete(mesh);
   return groups;
@@ -113,11 +115,11 @@ export function farGroups(document, centre, far = FAR_METERS) {
 /** Replaces each far group's nodes with one instanced node. Returns {groups, instances}. */
 export function instanceFar(document, centre, far = FAR_METERS) {
   const groups = farGroups(document, centre, far);
-  if (!groups.size) return { groups: 0, instances: 0 };
+  if (!groups.size) return { groups: 0, instances: 0, nearest: null };
   const extension = document.createExtension(EXTMeshGPUInstancing).setRequired(true);
   const buffer = document.getRoot().listBuffers()[0] ?? document.createBuffer();
   const scene = document.getRoot().getDefaultScene() ?? document.getRoot().listScenes()[0];
-  let instances = 0;
+  let instances = 0, nearest = Infinity;
   const attribute = (type, values) => document.createAccessor().setType(type).setArray(new Float32Array(values.flat())).setBuffer(buffer);
   for (const [mesh, members] of groups) {
     const batch = extension.createInstancedMesh()
@@ -126,9 +128,34 @@ export function instanceFar(document, centre, far = FAR_METERS) {
       .setAttribute('SCALE', attribute('VEC3', members.map((m) => m.parts.scale)));
     scene.addChild(document.createNode(members[0].node.getName() || mesh.getName() || 'far').setMesh(mesh).setExtension('EXT_mesh_gpu_instancing', batch));
     instances += members.length;
+    for (const { distance } of members) nearest = Math.min(nearest, distance);
     for (const { node } of members) node.dispose();
   }
-  return { groups: groups.size, instances };
+  return { groups: groups.size, instances, nearest };
+}
+
+/** A picture's width and height from its PNG or JPEG header. */
+export function pictureSize(bytes) {
+  if (bytes[0] === 0x89) return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  for (let i = 2; i + 9 < bytes.length;) {
+    if (bytes[i] !== 0xff) { i++; continue; }
+    const marker = bytes[i + 1];
+    if (marker >= 0xc0 && marker <= 0xc2) return [bytes.readUInt16BE(i + 7), bytes.readUInt16BE(i + 5)];
+    i += 2 + bytes.readUInt16BE(i + 2);
+  }
+  return [0, 0];
+}
+
+/** The file's pictures: how many there are of each side (the longer one) and what they take decoded (RGBA8 with mips, MB). */
+export function pictures(document) {
+  const sides = {};
+  let texels = 0;
+  for (const texture of document.getRoot().listTextures()) {
+    const [w, h] = pictureSize(Buffer.from(texture.getImage()));
+    sides[Math.max(w, h)] = (sides[Math.max(w, h)] ?? 0) + 1;
+    texels += w * h;
+  }
+  return { count: Object.values(sides).reduce((a, b) => a + b, 0), sides, megabytes: Math.round(texels * 4 * (4 / 3) / 1e5) / 10 };
 }
 
 /** What a viewer draws if it draws everything: mesh nodes (an instanced one counts once) and their primitives. */
@@ -155,7 +182,7 @@ export async function optimize(document, { centre, far = FAR_METERS }) {
   const instanced = instanceFar(document, centre, far);
   // positions to 16 bits of their mesh's box (a millimeter for a floor 60 m across), the rest as meshopt's high level asks
   await document.transform(meshopt({ encoder: MeshoptEncoder, level: 'high', quantizePosition: 16, quantizeTexcoord: 14 }));
-  return { before, after: drawCalls(document), ...instanced };
+  return { before, after: drawCalls(document), pictures: pictures(document), ...instanced };
 }
 
 async function main(argv) {
@@ -170,8 +197,10 @@ async function main(argv) {
   const document = await client.read(source);
   document.setLogger(new Logger(Logger.Verbosity.ERROR));
   const result = await optimize(document, { centre, far });
-  await client.write(target, document);
-  console.log(`ISR_COURT_OPTIMIZED nodes ${result.before.nodes}->${result.after.nodes} draw_calls ${result.before.calls}->${result.after.calls} instanced_meshes ${result.groups} instances ${result.instances}`);
+  // always a GLB, whatever the target's name: NodeIO writes a .gltf and its files beside it for any other extension
+  await writeFile(target, await client.writeBinary(document));
+  console.log(`ISR_COURT_PICTURES ${JSON.stringify(result.pictures.sides)} count ${result.pictures.count} rgba8_mips_mb ${result.pictures.megabytes}`);
+  console.log(`ISR_COURT_OPTIMIZED nodes ${result.before.nodes}->${result.after.nodes} draw_calls ${result.before.calls}->${result.after.calls} instanced_meshes ${result.groups} instances ${result.instances} nearest_instance_m ${result.nearest === null ? 'none' : result.nearest.toFixed(1)} largest_picture ${Math.max(0, ...Object.keys(result.pictures.sides).map(Number))}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

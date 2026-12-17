@@ -312,9 +312,10 @@ def graph_material(graph):
 unwrapped = set()
 
 
-def bake_pass(mesh, kind, space, side):
-    """One bake of a mesh's materials into a new picture, through its bake coordinates."""
-    image = bpy.data.images.new(f"{mesh.name} {kind}", side, side, alpha=False)
+def bake_pass(mesh, kind, space, side, work):
+    """One bake of a mesh's materials into a new picture of `work` px a side, through its bake coordinates, scaled
+    down to `side`: texels no island of a small picture covers are not left black."""
+    image = bpy.data.images.new(f"{mesh.name} {kind}", work, work, alpha=False)
     image.colorspace_settings.name = space
     trees = [slot.material.node_tree for slot in mesh.material_slots]
     targets = []
@@ -331,6 +332,8 @@ def bake_pass(mesh, kind, space, side):
         restore()
         for tree, node in targets:
             tree.nodes.remove(node)
+    if work != side:
+        image.scale(side, side)
     phase("bake")
     return image
 
@@ -341,7 +344,7 @@ def lit(image):
     return bool(pixels.reshape(-1, 4)[:, :3].any())
 
 
-def bake(mesh, slots, side, glow):
+def bake(mesh, slots, side, glow, work=None):
     """The pictures of a mesh whose slots {slot: forge.Graph} show Ekur's graphs: its colours and, when it gives off
     light, its emission, by the Principled input each feeds. The mesh gets its bake coordinates the first time."""
     data = mesh.data
@@ -359,10 +362,10 @@ def bake(mesh, slots, side, glow):
         slot.material = graph_material(slots[index]) if index in slots else blank
     select_only(mesh)
     pictures = {}
-    rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({COLOUR: bake_pass(mesh, "DIFFUSE", "sRGB", side)}))
+    rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({COLOUR: bake_pass(mesh, "DIFFUSE", "sRGB", side, work or side)}))
     if glow:
         emission = []
-        rig.bake_alone(bpy.data.objects, mesh, lambda: emission.append(bake_pass(mesh, "EMIT", "sRGB", side)))
+        rig.bake_alone(bpy.data.objects, mesh, lambda: emission.append(bake_pass(mesh, "EMIT", "sRGB", side, work or side)))
         if lit(emission[0]):
             pictures[EMISSION] = emission[0]
         else:
@@ -503,6 +506,7 @@ def optimize(path):
     """The exported GLB, made lighter by Node (optimize/optimize.mjs): instances for what only stands far from the court,
     quantized and compressed meshes. Never fails the court (forge.optimize_court): the plain GLB stays when it does."""
     target = path + ".optimized"
+    print("ISR_COURT_CENTRE %.2f %.2f" % forge.ground_of(court.centre), flush=True)
     files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
     run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=forge.OPTIMIZE_SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
     for line in forge.optimize_court(run, forge.optimize_command(NODE, OPTIMIZE, path, target, forge.ground_of(court.centre)), target, files,
@@ -512,7 +516,7 @@ def optimize(path):
 
 optimize(out)
 phase("optimize")
-print("ISR_COURT_PICTURES " + json.dumps(forge.picture_counts(max(image.size) for image in bpy.data.images if image.users and image.size[0] and image.type == "IMAGE")), flush=True)
+print("ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(skin.area, forge.nearest(skin.instances)) for skin in forge.baked_skins(materials.skins.values()))), flush=True)
 for line in materials.notes() + materials.report():
     print(line, flush=True)
 print(f"Materials: {len(materials.made)} baked: {baked}", flush=True)
