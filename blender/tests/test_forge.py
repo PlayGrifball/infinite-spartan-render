@@ -1173,3 +1173,51 @@ def test_tiled_coordinates_are_the_meshs_own_repeated_or_a_flat_surfaces_x_and_y
 
     assert forge.tile_coordinates(forge.Tiles(scale=(3.0, 3.0)), (9.0, 9.0, 9.0), own, flat) == pytest.approx(numpy.array([[0.0, 1.0], [1.5, -0.5]]))
     assert forge.tile_coordinates(forge.Tiles(source=forge.FLAT, scale=(0.5, 0.25)), (10.0, 20.0, 1.0), own, flat) == pytest.approx(numpy.array([[-5.0, 5.0], [5.0, -5.0]]))
+
+
+BALL_CATEGORIES = [
+    {"name": "Weapons", "objects": [{"id": 1, "name": "Radar Ball", "default_variant": 5, "representations": [{"name": "Radar Ball", "model": "9", "is_rtgo": False}]}]},
+    {"name": "Gameplay", "sub_categories": [{"name": "Objectives", "objects": [
+        {"id": -516993125, "name": "Generic Ball", "default_variant": -710149251, "representations": [
+            {"name": "Generic Ball", "name_int": -710149251, "model": "359243980", "is_rtgo": False}, {"name": "Skull", "name_int": 1, "model": "7", "is_rtgo": True}]}]}]},
+    {"name": "Other", "objects": [{"id": 3, "name": "Generic Ball", "default_variant": 0, "representations": [{"name": "Generic Ball", "model": "8", "is_rtgo": False}]}]},
+]
+
+
+# What a map can place, by the id a map names it by: not the ids of the category lists
+BALL_DEFINITIONS = {
+    "7": {"id": 7, "default_variant": 5, "representations": [{"name": "Radar Ball", "model": "9", "is_rtgo": False}]},
+    "-2013147197": {"id": -2013147197, "default_variant": -710149251, "representations": [{"name": "Generic Ball", "model": "359243980", "is_rtgo": False}, {"name": "Skull", "model": "7", "is_rtgo": True}]},
+    "-721267272": {"id": -721267272, "default_variant": -710149251, "representations": [{"name": "Generic Ball", "model": "852918845", "is_rtgo": False}]},
+    "55": {"id": 55, "default_variant": 0, "representations": [{"name": "Skull", "model": "359243980", "is_rtgo": True}]},
+}
+
+
+def test_a_ball_job_asks_for_the_ball_alone():
+    assert forge.read_ball(json.dumps({"Ball": True})) is True
+    assert forge.read_ball(json.dumps({"Map": "m", "Radius": 30})) is False
+    assert forge.read_ball(json.dumps({"Ball": None})) is False
+
+
+def test_the_ball_is_the_first_object_a_map_can_place_that_shows_the_model_forge_lists_under_its_name_standing_at_the_origin():
+    item = forge.ball_item(BALL_CATEGORIES, BALL_DEFINITIONS)
+
+    assert (item.global_id, item.variant) == (-2013147197, -710149251), "by the id a map names it by, the lowest"
+    assert item.position == (0.0, 0.0, 0.0) and item.scale == (1.0, 1.0, 1.0)
+    assert (item.rotation_forward, item.rotation_up) == ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)), "upright"
+    assert forge.usable(item)
+
+
+def test_an_entry_of_the_name_with_no_model_is_not_the_ball_and_no_entry_is_no_ball():
+    only_geometry = [{"objects": [{"id": 4, "name": "Generic Ball", "representations": [{"name": "Skull", "model": "7", "is_rtgo": True}]}]}]
+
+    assert forge.ball_item(BALL_CATEGORIES, {"4": only_geometry[0]["objects"][0]}) is None
+    assert forge.ball_item([], BALL_DEFINITIONS) is None and forge.ball_item(None, BALL_DEFINITIONS) is None
+    assert forge.ball_item(BALL_CATEGORIES, {}) is None and forge.ball_item(BALL_CATEGORIES, None) is None
+    assert forge.ball_item(BALL_CATEGORIES, BALL_DEFINITIONS, "Radar Ball").global_id == 7
+
+
+def test_the_ball_is_baked_as_large_as_a_tile_of_the_light_model():
+    import lite
+
+    assert forge.BALL_PICTURE == lite.TILE

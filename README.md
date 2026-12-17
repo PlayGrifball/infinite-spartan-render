@@ -87,6 +87,24 @@ degree from the game's pose). The file is made in the render queue (never beside
 `<cache>/animations/<weaponClass>[-crouch]-<key>.glb`, the key covering the script and the game data. The game's aim
 overlays (additive poses by pitch and yaw) are not exported yet.
 
+The ball of a ball game (Forge's Generic Ball, the Grifball ball) is a model of its own, for a viewer that draws it where the film has it:
+
+```
+GET /objects/ball
+-> 200 model/gltf-binary
+-> 503 { "error" } with Retry-After while the file is being made (once; ask again), or when the queue is full
+-> 503 { "error" } without Retry-After when the data folder has no Forge object list; 500 when making it failed
+```
+
+The GLB is the game's own ball model (3,920 triangles, one mesh of three primitives, about 165 KB) with its materials baked into
+256 px textures (the light model's tile size) as the courts' are, plain glTF with JPEG textures. The scene has a node `court`
+(it carries the game's unit, 3.048, and the turn into y-up) whose one child is the node `ball`: `scene.getObjectByName("ball")`.
+The ball is about 0.30 m across, centred on its origin, its band along the equator (y up). It is made by the court script told to
+export the ball alone (`blender/court.py`, a job `{ "Ball": true }`: the ball placed at the origin as a map would place it, then
+the court's own materials and export), in the render queue with the animation files (first in line, as they are) and kept as
+`<cache>/objects/object-ball-<key>.glb`, the key covering the court script, `forge.py`, `rig.py` and the game data. A court
+leaves the map's ball out, as before.
+
 `GET /catalog` lists what a loadout may name:
 
 ```
@@ -133,7 +151,7 @@ a weapon is in the catalog once its model is in the data folder.
 
 A `glb` (or a set's GLB) can carry more clips: `extraPoses` lists stance ids from the catalog's `poses` (`blender/poses.json`), and each
 clip is named after its pose and holds that pose's weapon, in the coating `weaponCoatings` (weapon name to coating id) gives it, else its
-default. Each weapon is baked once per coating and reused. Every clip is a whole animation, so each extra pose
+default. The light model (below) carries those weapons too, hidden, but not the clips. Each weapon is baked once per coating and reused. Every clip is a whole animation, so each extra pose
 adds time to a model even with its weapon baked: with the stance and seven extra poses, keying and exporting take about
 a minute.
 
@@ -145,16 +163,34 @@ a minute.
 
 The light model (`"output": "glb", "size": "lite"`, and a set's `glb-lite` item) is the same Spartan for a viewer that shows
 several at once, where the model's 100,000 and more triangles, dozens of skinned meshes and around a hundred textures each
-are too much: about 22,000 triangles (19,000 for the Spartan, 3,000 for the weapon in its hands), 2 to 3 MB. Each part
+are too much: about 19,000 triangles for the Spartan and, for each weapon it carries, about 3,000 (an energy sword's blade is outside that budget: about 8,000 with its hilt), so 22,000 to 34,000 triangles and 2 to 3.5 MB; the hammer and the sword together add about 1 MB to a model that holds a rifle (2.25 to 3.25 MB, 22,400 to 33,700 triangles). Each part
 is welded and decimated (`blender/lite.py`: inside its UV islands first, across their borders only for what is still over
-its budget; no part of the Spartan goes below 150 triangles, none of the weapon below 60; an energy sword's blade keeps half
+its budget; no part of the Spartan goes below 150 triangles, none of a weapon below 60; an energy sword's blade keeps half
 of its own, outside the budget), the Spartan's parts are joined into one
-skinned mesh named `Spartan` and the weapon's into one named after the weapon, on the same grip bone; both wear one
+skinned mesh named `Spartan` and each weapon's into one named after the weapon; all wear one
 material whose textures are one 1024 px atlas a map (colour, roughness and metal, normals, and light when a part glows),
 each part's baked textures scaled to a square of at most 256 px in it, the black a bake leaves between UV islands filled
 from its surroundings. The skeleton is the model's, bone for bone, in
 the same place and scale, and the only clip is `stance` (the neutral stance when none was chosen), holding the weapon and
 keyed every second frame (15 a second).
+
+*Weapons.* The light model carries the weapon of its stance and every weapon the pose list `extraPoses` names (a request's
+`extraPoses` and `weaponCoatings` are the model's: Grifball's hammer and sword are the poses that hold them), each in the
+coating the request gives it, as one node under the right-hand grip bone `b_r_grip`:
+
+| | |
+|---|---|
+| node name | `weapon:<weapon name>`, e.g. `weapon:Gravity Hammer`, `weapon:Energy Sword` (a loader may rewrite a node's name: three.js turns it into `weaponGravity_Hammer`) |
+| `extras` (three.js: `node.userData`) | `{ "weapon": "<weapon name>" }`: the name as the catalog's `weapons` gives it. **Find a weapon by this**, `scene.traverse(o => o.userData.weapon === "Gravity Hammer")`, never by node name |
+| children | the weapon's mesh (named after the weapon) and, for an energy sword, its blade mesh with the `PLAYGRIFBALL_energy_sword` extension |
+| at rest | scale 0: hidden. Its translation and rotation are where the hand holds it, the same as in the full model's clip for that pose |
+| shown | scale (1, 1, 1): a viewer hides a weapon with `node.visible = false` and shows one with `node.visible = true; node.scale.set(1, 1, 1)`. The weapon of the stance is shown (scale 1) by the `stance` clip as before, so a viewer that wants none of the weapons hides it the same way (`visible = false`) |
+
+A viewer that shows one weapon at a time (the hammer or the sword the film names, none for the ball carrier) hides every
+node whose `userData.weapon` is set, then shows the one it wants. The weapons of `extraPoses` are in the file whether or not the
+stance holds one; `extraPoses` and `weaponCoatings` are part of the light model's id, so a Spartan asked for with other poses or
+coatings is another file. Each weapon's textures share the atlas (a weapon's tiles are the same size as the Spartan's parts').
+
 It is plain glTF 2.0 with JPEG textures: no mesh or texture compression to decode. An energy sword's blade stays its own
 mesh with the model's `PLAYGRIFBALL_energy_sword` extension. From a few metres it reads as the model; up close its
 silhouette is coarser (most on a weapon's thin parts) and its textures softer. It is a job like any other, with its own
@@ -391,7 +427,7 @@ geometry no material at all: the game takes their material from the palette the 
 dump does not carry. `forge.OWN` lists those materials for the two water planes and every rock in its default
 variant, read from the game's tags.
 
-The map's ball (Forge's Generic Ball) is left out: a viewer draws the ball where the film has it.
+The map's ball (Forge's Generic Ball) is left out: a viewer draws the ball where the film has it (the ball's own model is `GET /objects/ball`).
 
 What is **not** the game's look is a neutral grey (`court-808080-r80-m00`), see-through (`-a25`, `alphaMode: BLEND`)
 when the data says the material blends, and the export's log lists every material of the court with the surface it

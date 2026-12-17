@@ -29,6 +29,30 @@ def read_job(text):
     return str(job["Map"]), radius, bool(job.get("Draco"))
 
 
+def read_ball(text):
+    """Whether the job asks for the ball alone (the model GET /objects/ball serves) instead of a map's court."""
+    return bool(json.loads(text).get("Ball"))
+
+
+# The node the ball is in its own file
+BALL_NODE = "ball"
+# The side of the ball's picture, the light model's tile (lite.TILE): the court's own rule would give a surface that small 64 px
+BALL_PICTURE = 256
+
+
+def ball_item(categories, definitions, name=None):
+    """The ball as a map object standing at the origin, upright at its own size: of the objects a map can place
+    (forge_objects.json's `definitions`, by the id a map names them by) the first, by id, whose model is one of the
+    objects Forge lists under the ball's name (BALL), at its default variant. None when there is none."""
+    models = named_models(categories, name or BALL)
+    for key in sorted(definitions or {}, key=int):
+        entry = definitions[key]
+        if any(not rep.get("is_rtgo") and str(rep.get("model")) in models for rep in entry.get("representations") or []):
+            return SimpleNamespace(global_id=int(key), variant=entry.get("default_variant", 0), position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0),
+                                   rotation_forward=(1.0, 0.0, 0.0), rotation_up=(0.0, 0.0, 1.0))
+    return None
+
+
 def to_viewer(engine):
     """Where an engine position is in the GLB: the root, then the exporter's y-up."""
     x, y, z = (sum(row[i] * engine[i] for i in range(3)) for row in ROOT)

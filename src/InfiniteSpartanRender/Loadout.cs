@@ -65,8 +65,8 @@ public sealed record Loadout : BodyOptions
 
     public const string Lite = "lite";
 
-    // This Spartan's light model: one clip (its stance, holding its weapon), so no extra poses and none of their weapons.
-    public Loadout AsLite() => this with { Output = "glb", Size = Lite, Framing = "body", ExtraPoses = null, WeaponCoatings = null };
+    // This Spartan's light model: one clip (its stance, holding its weapon) and, hidden, the weapons of its extra poses (in their coatings).
+    public Loadout AsLite() => this with { Output = "glb", Size = Lite, Framing = "body" };
 
     public string? Validate(IReadOnlyCollection<string> cores, IReadOnlyCollection<string>? visors = null, IReadOnlyCollection<CatalogWeapon>? weapons = null,
         IReadOnlyCollection<CatalogPose>? poses = null)
@@ -97,7 +97,6 @@ public sealed record Loadout : BodyOptions
     {
         if (!HasExtraPoses) return null;
         if (Output != "glb") return "extra poses need output glb";
-        if (Size == Lite) return "extra poses need size small or full: the light model has the stance clip only";
         if (ExtraPoses!.Count > MaxExtraPoses) return $"extra poses has at most {MaxExtraPoses} entries";
         if (poses is null) return null;
         var chosen = ExtraPoses.Select(s => poses.FirstOrDefault(p => p.Stance == s)).ToList();

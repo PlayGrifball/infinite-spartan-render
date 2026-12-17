@@ -235,6 +235,21 @@ public class ClientTests
     }
 
     [Test]
+    public async Task TheBall_IsAskedForAgainWhileTheApiMakesIt_ThenDownloaded()
+    {
+        var asked = 0;
+        var stub = new Stub((_, _) => ++asked < 2 ? BeingMade(0) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([3, 4]) });
+
+        var file = await ClientFor(stub).GetBallAsync();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(file, Is.EqualTo(new byte[] { 3, 4 }));
+            Assert.That(stub.Requests.Select(r => (r.Method, r.Path)), Is.EqualTo(Enumerable.Repeat((HttpMethod.Get, "/objects/ball"), 2)));
+        }
+    }
+
+    [Test]
     public async Task SpartanAnimations_WithTheCrouchedClips_AreAskedForByTheQuery()
     {
         var stub = new Stub((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1]) });

@@ -291,6 +291,35 @@ public class IntegrationTests
     private static readonly string[] StanceOnly = ["stance"];
     private static readonly string[] SpartanAndRifle = ["Spartan", "VK78 Commando Rifle"];
 
+    private static readonly string[] HammerAndSword = ["Energy Sword", "Gravity Hammer"];
+
+    [Test]
+    public async Task ALightModel_CarriesTheHammerAndTheSword_HiddenOnTheGripBone_FoundByTheirExtras()
+    {
+        var light = Path.Combine(_work, "light-weapons.glb");
+        // The sword pose and the hammer pose (poses.json), the weapons Grifball's players hold
+        var loadout = new Loadout { Core = "Mark VII", Output = "glb", Stance = 1756613951, Weapon = "VK78 Commando Rifle", ExtraPoses = [-1420523120, -1887947697] };
+
+        await _runner.RunAsync(loadout.AsLite(), light, CancellationToken.None);
+
+        Keep(light);
+        var lite = GlbJson(await File.ReadAllBytesAsync(light));
+        var nodes = lite.GetProperty("nodes").EnumerateArray().ToList();
+        var weapons = nodes.Where(n => n.TryGetProperty("extras", out var e) && e.TryGetProperty("weapon", out _)).ToList();
+        var grip = nodes.First(n => n.TryGetProperty("name", out var name) && name.GetString() == "b_r_grip");
+        var gripChildren = grip.GetProperty("children").EnumerateArray().Select(c => c.GetInt32()).ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(weapons.Select(n => n.GetProperty("extras").GetProperty("weapon").GetString()), Is.EquivalentTo(HammerAndSword.Append("VK78 Commando Rifle")));
+            Assert.That(weapons.All(n => n.GetProperty("name").GetString()!.StartsWith("weapon:", StringComparison.Ordinal)), Is.True);
+            Assert.That(weapons.All(n => n.GetProperty("scale").EnumerateArray().All(s => s.GetDouble() == 0)), Is.True, "hidden at rest");
+            Assert.That(weapons.All(n => gripChildren.Contains(nodes.IndexOf(n))), Is.True, "under the grip bone");
+            Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
+            Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.GreaterThanOrEqualTo(1));
+            Assert.That(new FileInfo(light).Length, Is.LessThan(5_000_000));
+        }
+    }
+
     [Test]
     public async Task AGlbsRun_AlsoWritesItsLightModel_OneSkinnedMeshOnTheSameRigWithTheStanceClip()
     {
