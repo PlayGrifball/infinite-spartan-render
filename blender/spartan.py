@@ -314,28 +314,32 @@ if unknown:
 keep = list(dict.fromkeys(keep))
 
 
+def first_person_wanted(worn, names):
+    # What the first-person model should show for what the third-person loadout wears (fparms.wanted_pieces), and each
+    # region's default piece of the core for a piece the first-person model lacks: {region: permutation}
+    pad_of = {key: region for region, key in fparms.PADS.items()}
+    pads, fallbacks = {}, {}
+    for col in (c for c in bpy.data.collections if c.name.startswith("[REGION]")):
+        objs = sorted((x for x in col.objects if x.type == "MESH"), key=lambda x: x.name)
+        if not objs:
+            continue
+        region, standby = pad_of.get(region_key(col)), default_permutation(objs, core)
+        if region is None or prop_id(standby, "region_name") == region:
+            fallbacks[prop_id(standby, "region_name")] = prop_id(standby, "permutation_name")
+            continue
+        # Attachment pads (placeholder ids): by their names
+        pads.update({region: fparms.pad_name(x.name, region) for x in worn if x in objs})
+        by_name = fparms.pad_permutation(region, fparms.pad_name(standby.name, region), names)
+        if by_name is not None:
+            fallbacks[region] = by_name
+    return fparms.wanted_pieces([(prop_id(x, "region_name"), prop_id(x, "permutation_name")) for x in worn], pads, names), fallbacks
+
+
 def first_person_arms(worn):
     # The first-person model's pieces for what the third-person loadout wears (fparms.choose), linked into the scene,
     # and the first-person rig. A pad or another piece the first-person model lacks takes the core's default, or none.
     names = {(int(r), int(p)): title for (r, p), title in piece_names().items() if as_id(r) is not None and as_id(p) is not None}
-    regions = [c for c in bpy.data.collections if c.name.startswith("[REGION]")]
-    pad_of = {key: region for region, key in fparms.PADS.items()}
-    pads, fallbacks = {}, {}
-    for col in regions:
-        objs = sorted((x for x in col.objects if x.type == "MESH"), key=lambda x: x.name)
-        region = pad_of.get(region_key(col))
-        if not objs:
-            continue
-        standby = default_permutation(objs, core)
-        if region is not None and prop_id(standby, "region_name") != region:
-            # Attachment pads (placeholder ids): by their names
-            pads.update({region: fparms.pad_name(x.name, region) for x in worn if x in objs})
-            by_name = fparms.pad_permutation(region, fparms.pad_name(standby.name, region), names)
-            if by_name is not None:
-                fallbacks[region] = by_name
-        else:
-            fallbacks[prop_id(standby, "region_name")] = prop_id(standby, "permutation_name")
-    wanted = fparms.wanted_pieces([(prop_id(x, "region_name"), prop_id(x, "permutation_name")) for x in worn], pads, names)
+    wanted, fallbacks = first_person_wanted(worn, names)
     importer = importlib.import_module(MOD + ".src.model.importer.model_importer").ModelImporter()
     meshes = [x for x in importer.start_import(str(Path(DATA) / "models" / f"{fparms.MODEL}.ekur"), bones=True) if x.type == "MESH"]
     available = {(prop_id(x, "region_name"), prop_id(x, "permutation_name")): x for x in meshes}

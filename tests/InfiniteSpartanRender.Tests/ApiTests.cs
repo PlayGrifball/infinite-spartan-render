@@ -1167,8 +1167,11 @@ public class LoadoutTests
     {
         var arms = new SpartanSetRequest { Core = "x", Stance = 7, Weapon = "VK78 Commando Rifle", WeaponCoating = "5" }.Items().Single(i => i.Name == "fp-arms").Loadout;
 
-        Assert.That(arms.WeaponCoatings, Is.Empty);
-        Assert.That(arms.Id(), Is.EqualTo(new Loadout { Core = "x", Output = "glb", Size = "fp" }.Id()));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(arms.WeaponCoatings, Is.Empty);
+            Assert.That(arms.Id(), Is.EqualTo(new Loadout { Core = "x", Output = "glb", Size = "fp" }.Id()));
+        }
     }
 
     [Test]
