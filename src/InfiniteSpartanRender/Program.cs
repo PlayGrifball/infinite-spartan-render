@@ -90,6 +90,15 @@ app.MapPost("/spartans", (Loadout loadout, RenderService service, IOptions<Rende
     .Produces(StatusCodes.Status429TooManyRequests)
     .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
+// The ball of a ball game (the Grifball ball): its model as a small textured GLB, built once like the animation files.
+app.MapGet("/objects/ball", (RenderService service, HttpResponse response)
+    => Exported(service.Ball(), response, "ball.glb", RenderService.BallFailureMessage, "The data folder has no Forge object list (forge_objects.json), so the ball cannot be found.", "The ball is being made; ask again shortly."))
+    .WithName("GetBall")
+    .WithSummary("The ball of a ball game as a GLB: one node named ball, textured, centred on its origin")
+    .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
+    .Produces<ErrorResponse>(StatusCodes.Status500InternalServerError)
+    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
 // What a loadout may name. A core still importing is in pendingCores and joins when its import is done.
 app.MapGet("/catalog", (RenderService service) => Results.Ok(service.Catalog()))
     .WithName("GetCatalog")
@@ -154,18 +163,8 @@ app.MapGet("/spartan-animations/{weaponClass}", (string weaponClass, bool? crouc
 {
     if (!SpartanAnimations.WeaponClasses.Contains(weaponClass))
         return Results.NotFound(new ErrorResponse($"No such weapon class; there are: {string.Join(", ", SpartanAnimations.WeaponClasses)}."));
-    var answer = service.Animations(weaponClass, crouch ?? false);
-    if (answer.State == AnimationsState.Ready)
-        return Results.File(answer.Path!, "model/gltf-binary", $"spartan-animations-{weaponClass}{(crouch ?? false ? "-crouch" : "")}.glb");
-    if (answer.State == AnimationsState.Failed)
-        return Results.Json(new ErrorResponse(RenderService.AnimationsFailureMessage), statusCode: StatusCodes.Status500InternalServerError);
-    if (answer.RetryAfter is { } seconds) response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
-    return Results.Json(new ErrorResponse(answer.State switch
-    {
-        AnimationsState.NoData => "The data folder has no Spartan animations (anims/spartan_armor), so none can be exported.",
-        AnimationsState.QueueFull => "The render queue is full; try again later.",
-        _ => "The animations are being made; ask again shortly.",
-    }), statusCode: StatusCodes.Status503ServiceUnavailable);
+    return Exported(service.Animations(weaponClass, crouch ?? false), response, $"spartan-animations-{weaponClass}{(crouch ?? false ? "-crouch" : "")}.glb", RenderService.AnimationsFailureMessage,
+        "The data folder has no Spartan animations (anims/spartan_armor), so none can be exported.", "The animations are being made; ask again shortly.");
 })
     .WithName("GetSpartanAnimations")
     .WithSummary("The game's own Spartan clips for a weapon class (hammer, sword, ball) as an animation-only GLB")
@@ -234,6 +233,20 @@ app.MapGet("/courts/{id}/file", (string id, RenderService service) =>
     .WithSummary("The finished GLB")
     .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
     .Produces(StatusCodes.Status404NotFound);
+
+// A file made once in the render queue (animations, the ball): the file, or why it is not there yet and when to ask again.
+static IResult Exported(AnimationsAnswer answer, HttpResponse response, string fileName, string failed, string noData, string building)
+{
+    if (answer.State == AnimationsState.Ready) return Results.File(answer.Path!, "model/gltf-binary", fileName);
+    if (answer.State == AnimationsState.Failed) return Results.Json(new ErrorResponse(failed), statusCode: StatusCodes.Status500InternalServerError);
+    if (answer.RetryAfter is { } seconds) response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    return Results.Json(new ErrorResponse(answer.State switch
+    {
+        AnimationsState.NoData => noData,
+        AnimationsState.QueueFull => "The render queue is full; try again later.",
+        _ => building,
+    }), statusCode: StatusCodes.Status503ServiceUnavailable);
+}
 
 static SetResponse ToResponse(SpartanSetStatus set) => new(set.Id, set.State,
     set.Items.Select(i => new SetItemResponse(i.Name, i.Status.State.ToString().ToLowerInvariant(), i.Output, $"/spartans/{i.Id}/file")).ToList());

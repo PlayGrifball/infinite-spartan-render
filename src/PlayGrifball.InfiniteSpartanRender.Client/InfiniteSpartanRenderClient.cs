@@ -98,9 +98,18 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
     /// the skeleton every Spartan model shares and the clips under their game names, to play on any Spartan model by bone name.
     /// The API makes the file once; while it does, this waits and asks again, for at most <paramref name="wait"/> (five minutes when not given).
     /// </summary>
-    public async Task<byte[]> GetSpartanAnimationsAsync(string weaponClass, bool crouch = false, TimeSpan? wait = null, CancellationToken cancellationToken = default)
+    public Task<byte[]> GetSpartanAnimationsAsync(string weaponClass, bool crouch = false, TimeSpan? wait = null, CancellationToken cancellationToken = default)
+        => GetMadeFileAsync($"spartan-animations/{Uri.EscapeDataString(weaponClass)}{(crouch ? "?crouch=true" : "")}", wait, cancellationToken);
+
+    /// <summary>
+    /// The ball of a ball game as a small textured GLB with one node named "ball", centred on its origin (the model the game gives the ball; a viewer scales and moves it).
+    /// The API makes the file once; while it does, this waits and asks again, for at most <paramref name="wait"/> (five minutes when not given).
+    /// </summary>
+    public Task<byte[]> GetBallAsync(TimeSpan? wait = null, CancellationToken cancellationToken = default)
+        => GetMadeFileAsync("objects/ball", wait, cancellationToken);
+
+    private async Task<byte[]> GetMadeFileAsync(string path, TimeSpan? wait, CancellationToken cancellationToken)
     {
-        var path = $"spartan-animations/{Uri.EscapeDataString(weaponClass)}{(crouch ? "?crouch=true" : "")}";
         var until = DateTimeOffset.UtcNow + (wait ?? TimeSpan.FromMinutes(5));
         while (true)
         {

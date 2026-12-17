@@ -40,8 +40,12 @@ foreach (var item in set.Items) File.WriteAllBytes($"{item.Name}.{item.Output}",
 // The API makes it once; the call waits while it does (five minutes at most unless told otherwise).
 var clips = await client.GetSpartanAnimationsAsync("hammer");
 
-// The light model alone, for a viewer that shows several Spartans at once: a few MB, the stance clip only
+// The light model alone, for a viewer that shows several Spartans at once: a few MB, the stance clip only, and its weapons (the stance's and
+// those of ExtraPoses, hidden: each a node whose extras say which weapon it is)
 var lite = await client.RenderAsync(new SpartanLoadout { Core = "Mark VII", Output = "glb", Size = SpartanLoadout.Lite, Stance = 39388885 });
+
+// The ball of a ball game as a small textured GLB (one node named "ball"); the API makes it once
+var ball = await client.GetBallAsync();
 
 // A Forge map as a GLB (meters, y up, the court at the origin), from the map file's bytes; Radius = 30 for only that far around the court
 var court = await client.WaitAsync(await client.SubmitCourtAsync(new ForgeCourtRequest { Map = mapBytes }));

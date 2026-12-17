@@ -375,8 +375,10 @@ def bake(mesh, slots, side, glow, work=None):
 
 job_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
 # NOSONAR below: the job file is the service's own, written for this run and given by its path
-map_path, radius, draco = forge.read_job(Path(job_path).read_text())  # NOSONAR
 limits = forge.read_limits(Path(job_path).read_text())  # NOSONAR
+# The ball alone (GET /objects/ball): one object at the origin, no map, so no court around it
+ball_only = forge.read_ball(Path(job_path).read_text())  # NOSONAR
+map_path, radius, draco = ("", float("inf"), False) if ball_only else forge.read_job(Path(job_path).read_text())  # NOSONAR
 objects_path = Path(DATA, "forge_objects.json")
 if not objects_path.is_file():
     refuse("The data folder has no forge_objects.json: it holds no Forge data.", lasting=False)
@@ -393,7 +395,7 @@ options = importlib.import_module(src + ".ui.material_options").get_material_opt
 
 try:
     with within(forge.MAP_SECONDS):
-        level = reader.get_forge_map("", "", map_path)
+        level = SimpleNamespace(objects=[], materials=[]) if ball_only else reader.get_forge_map("", "", map_path)
 except TimeoutError:
     # Not the map's own for sure (a real one is read in about a second): a failure, which may be asked again
     refuse("The map file took too long to read as a Forge map.", lasting=False)
@@ -402,6 +404,12 @@ except Exception as e:  # Ekur's reader raises whatever the bytes made it trip o
     refuse("The map file could not be read as a Forge map.")
 catalog = json.loads(objects_path.read_text())
 definitions = catalog["objects"]
+if ball_only:
+    ball = forge.ball_item(catalog.get("root_categories"), definitions)
+    if ball is None:
+        refuse("The data folder lists no ball.", lasting=False)
+    level.objects = [ball]
+    forge.SMALLEST_PICTURE = forge.BALL_PICTURE
 whole = radius == float("inf")
 # Before any model is read: a map with more placed around its origin than a court may have is refused at once (the
 # objects that reach in from beyond are counted as they are added, and stop the export the same way)
@@ -431,9 +439,11 @@ court = forge.Court(DATA, definitions, SimpleNamespace(
     new_object=bpy.data.objects.new, masters=masters, court=collection, box=box, measures=forge.load_measures(MEASURES),
     blockers=constants.BLOCKER_MATERIAL, incorrect=constants.INCORRECT_RTGOS,
     quaternion=lambda rows: Matrix(rows).to_quaternion(), moved=moved, size=size), materials,
-    forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY) | forge.named_models(catalog.get("root_categories"), forge.BALL),
+    forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY) | (set() if ball_only else forge.named_models(catalog.get("root_categories"), forge.BALL)),
     marks=(forge.named_models(catalog.get("root_categories"), forge.BALL), forge.category_models(catalog.get("root_categories"), forge.SPAWN_CATEGORY)))
 tally = court.add(level.objects, radius, limits.objects)
+for placed in collection.objects if ball_only else ():
+    placed.name = forge.BALL_NODE  # the one node a viewer looks for in the ball's file
 phase("import")
 
 # Before any refusal: what was measured is kept whatever becomes of this export
@@ -483,19 +493,20 @@ phase("scene")
 
 bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
 sky = None
-try:
-    # the level the map is made on and the hour it sets: a map without an environment in the data folder has none in its file
-    with open(map_path, "rb") as map_file:  # NOSONAR
-        settings = importlib.import_module(src + ".madeleine.madeleine").get_base_struct(map_file).get_by_id(1)
-    kept = settings.get_by_id(0).get_by_id(0)
-    hour = settings.get_by_id(46)
-    sky = environment.with_map(environment.read_environment(DATA, kept.value), hour.value if hour else None)
-    if sky:
-        # NOSONAR below: the export's own output path, given by the service
-        exported = Path(out).read_bytes()  # NOSONAR
-        Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
-except Exception as e:  # the environment is a nicety: a court without it is still a court
-    print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)
+if not ball_only:
+    try:
+        # the level the map is made on and the hour it sets: a map without an environment in the data folder has none in its file
+        with open(map_path, "rb") as map_file:  # NOSONAR
+            settings = importlib.import_module(src + ".madeleine.madeleine").get_base_struct(map_file).get_by_id(1)
+        kept = settings.get_by_id(0).get_by_id(0)
+        hour = settings.get_by_id(46)
+        sky = environment.with_map(environment.read_environment(DATA, kept.value), hour.value if hour else None)
+        if sky:
+            # NOSONAR below: the export's own output path, given by the service
+            exported = Path(out).read_bytes()  # NOSONAR
+            Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
+    except Exception as e:  # the environment is a nicety: a court without it is still a court
+        print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)
 print("Environment: " + ("sun " + str(sky["sun"]["direction"]) if sky and "sun" in sky else "none"), flush=True)
 phase("export")
 OPTIMIZE = Path(__file__).resolve().parent / "optimize" / "optimize.mjs"
@@ -514,7 +525,8 @@ def optimize(path):
         print(line, flush=True)
 
 
-optimize(out)
+if not ball_only:
+    optimize(out)
 phase("optimize")
 print("ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(skin.area, forge.nearest(skin.instances)) for skin in forge.baked_skins(materials.skins.values()))), flush=True)
 for line in materials.notes() + materials.report():

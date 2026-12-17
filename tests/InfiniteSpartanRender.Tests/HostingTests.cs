@@ -92,6 +92,7 @@ public class HostingTests
         "get /courts/{id} GetCourtJob: The state of a court: queued, running, done (with what was placed) or failed",
         "get /courts/{id}/file GetCourtFile: The finished GLB",
         "get /spartan-animations/{weaponClass} GetSpartanAnimations: The game's own Spartan clips for a weapon class (hammer, sword, ball) as an animation-only GLB",
+        "get /objects/ball GetBall: The ball of a ball game as a GLB: one node named ball, textured, centred on its origin",
     ];
 
     // Each schema's properties: T[] a list, {T} a dictionary, ? may be null

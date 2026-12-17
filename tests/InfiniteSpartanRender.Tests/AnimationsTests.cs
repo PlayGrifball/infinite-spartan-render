@@ -13,6 +13,7 @@ public class AnimationsTests
     private sealed class FakeRunner : IBlenderRunner
     {
         public readonly ConcurrentQueue<AnimationsJob> Asked = new();
+        public int Balls;
         public bool Fail;
         public Task? Gate;
 
@@ -25,6 +26,14 @@ public class AnimationsTests
             if (Gate is not null) await Gate.WaitAsync(cancellationToken);
             if (Fail) throw new InvalidOperationException("blender broke");
             await File.WriteAllTextAsync(outputPath, $"clips of {animations.WeaponClass}{(animations.Crouch ? " crouched" : "")}", cancellationToken);
+        }
+
+        public async Task RunBallAsync(string outputPath, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Balls);
+            if (Gate is not null) await Gate.WaitAsync(cancellationToken);
+            if (Fail) throw new InvalidOperationException("blender broke");
+            await File.WriteAllTextAsync(outputPath, "a ball", cancellationToken);
         }
     }
 
@@ -41,13 +50,14 @@ public class AnimationsTests
         Start(withClips: true);
     }
 
-    private void Start(bool withClips, int maxQueued = 20)
+    private void Start(bool withClips, int maxQueued = 20, bool withForge = true)
     {
         _client?.Dispose();
         _factory?.Dispose();
         _cache = Path.Combine(_dir, "cache-" + Guid.NewGuid().ToString("N"));
         var data = Directory.CreateDirectory(Path.Combine(_dir, "data-" + Guid.NewGuid().ToString("N"))).FullName;
         if (withClips) Directory.CreateDirectory(Path.Combine(data, "anims", "spartan_armor", "base"));
+        if (withForge) File.WriteAllText(Path.Combine(data, "forge_objects.json"), "{}");
         _runner = new FakeRunner();
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
@@ -253,6 +263,130 @@ public class AnimationsTests
         using var done = await Finished("/spartan-animations/hammer");
 
         Assert.That(whileExporting, Is.EqualTo("queued"));
+    }
+
+    [Test]
+    public async Task TheBall_IsMadeOnce_ServedAsAGlb_AndKeptInItsOwnFolderUnderItsScriptAndDataKey()
+    {
+        using var first = await _client.GetAsync("/objects/ball");
+        using var done = await Finished("/objects/ball");
+        using var again = await _client.GetAsync("/objects/ball");
+
+        var files = Directory.GetFiles(Path.Combine(_cache, "objects")).Select(Path.GetFileName).ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(first.Headers.RetryAfter?.Delta, Is.EqualTo(TimeSpan.FromSeconds(5)));
+            Assert.That(await Error(first), Does.Contain("being made"));
+            Assert.That(done.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(done.Content.Headers.ContentType?.MediaType, Is.EqualTo("model/gltf-binary"));
+            Assert.That(done.Content.Headers.ContentDisposition?.FileNameStar ?? done.Content.Headers.ContentDisposition?.FileName, Is.EqualTo("ball.glb"));
+            Assert.That(await done.Content.ReadAsStringAsync(), Is.EqualTo("a ball"));
+            Assert.That(again.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(_runner.Balls, Is.EqualTo(1));
+            Assert.That(_runner.Asked, Is.Empty, "no animation export");
+            Assert.That(files, Has.Count.EqualTo(1));
+            Assert.That(files[0], Does.Match("^object-ball-[0-9A-F]{12}\\.glb$"));
+        }
+    }
+
+    [Test]
+    public async Task WithoutForgeDataInTheDataFolder_TheBallIsUnavailable_AndNothingIsMade()
+    {
+        Start(withClips: true, withForge: false);
+
+        using var response = await _client.GetAsync("/objects/ball");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(response.Headers.RetryAfter, Is.Null);
+            Assert.That(await Error(response), Does.Contain("forge_objects.json"));
+            Assert.That(_runner.Balls, Is.Zero);
+        }
+    }
+
+    [Test]
+    public async Task AsksWhileTheBallIsBeingMade_JoinTheOneRun_AndAFailedRunIsAnsweredAsAnError()
+    {
+        var gate = new TaskCompletionSource();
+        _runner.Gate = gate.Task;
+        _runner.Fail = true;
+
+        using var first = await _client.GetAsync("/objects/ball");
+        await Until(() => _runner.Balls > 0);
+        using var second = await _client.GetAsync("/objects/ball");
+        gate.SetResult();
+        using var failed = await Finished("/objects/ball");
+        using var again = await _client.GetAsync("/objects/ball");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(failed.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
+            Assert.That(await Error(failed), Is.EqualTo(RenderService.BallFailureMessage));
+            Assert.That(again.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
+            Assert.That(_runner.Balls, Is.EqualTo(1));
+            Assert.That(Directory.GetFiles(Path.Combine(_cache, "objects")), Is.Empty);
+        }
+    }
+
+    [Test]
+    public async Task TheBallWaitsInTheSameQueueAsTheAnimationFiles_WhichCanFillIt()
+    {
+        Start(withClips: true, maxQueued: 1);
+        var gate = new TaskCompletionSource();
+        _runner.Gate = gate.Task;
+
+        using var running = await _client.GetAsync("/spartan-animations/hammer");
+        await Until(() => !_runner.Asked.IsEmpty);
+        using var waiting = await _client.GetAsync("/spartan-animations/sword");
+        using var refused = await _client.GetAsync("/objects/ball");
+        gate.SetResult();
+        using var done = await Finished("/objects/ball");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(refused.Headers.RetryAfter?.Delta, Is.EqualTo(TimeSpan.FromSeconds(60)));
+            Assert.That(done.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+    }
+
+    [Test]
+    public void ARunnerThatExportsNoBall_SaysSo()
+    {
+        IBlenderRunner runner = new RendersOnly();
+
+        Assert.That(() => runner.RunBallAsync("out.glb", CancellationToken.None), Throws.TypeOf<NotSupportedException>());
+    }
+
+    [Test]
+    public async Task Blender_RunsTheCourtScript_ToldToExportTheBallAlone()
+    {
+        var blender = Path.Combine(_dir, "blender");
+        await File.WriteAllTextAsync(blender, "#!/bin/sh\nfor last; do :; done\necho \"$5\" > \"$last\"\ncat \"$7\" >> \"$last\"\n");
+#pragma warning disable CA1416 // The stand-in Blender is a shell script: these tests run on Linux only, as the service does
+        File.SetUnixFileMode(blender, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+#pragma warning restore CA1416
+        var options = Microsoft.Extensions.Options.Options.Create(new RenderOptions
+        {
+            BlenderPath = blender,
+            CourtScriptPath = "/scripts/court.py",
+            DataDirectory = Directory.CreateDirectory(Path.Combine(_dir, "empty")).FullName,
+            WorkDirectory = Path.Combine(_dir, "work"),
+        });
+        var output = Path.Combine(_dir, "ball.glb");
+
+        await new BlenderRunner(options, new GameData(options)).RunBallAsync(output, CancellationToken.None);
+
+        var lines = await File.ReadAllLinesAsync(output);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lines[0], Is.EqualTo("/scripts/court.py"));
+            Assert.That(lines[1], Is.EqualTo("""{"Ball":true}"""));
+            Assert.That(Directory.GetDirectories(Path.Combine(_dir, "work")), Is.Empty);
+        }
     }
 
     [Test]

@@ -20,6 +20,10 @@ public interface IBlenderRunner
     // animations throws.
     Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
         => throw new NotSupportedException("This runner exports no animations.");
+
+    // Writes the ball's model (a GLB, GET /objects/ball) to outputPath. A runner that exports no ball throws.
+    Task RunBallAsync(string outputPath, CancellationToken cancellationToken)
+        => throw new NotSupportedException("This runner exports no ball.");
     // Writes the court of the job's map file to outputPath (a GLB) and answers what it placed; throws
     // CourtRefusedException when the map can never give one, and CourtFailedException when the export failed for a
     // reason the caller is told (the data folder, the time it took). A runner that exports no courts throws.
@@ -142,6 +146,12 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
 
     public Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
         => RunBlenderAsync(options.Value.AnimationsScriptPath, "animations.json", JsonSerializer.Serialize(animations), outputPath, null, "animations", null, options.Value.TimeoutSeconds, cancellationToken);
+
+    // The court script told to export the ball alone: its own model, at the origin
+    public Task RunBallAsync(string outputPath, CancellationToken cancellationToken)
+        => RunBlenderAsync(options.Value.CourtScriptPath, "ball.json", BallJob, outputPath, null, "ball", null, Math.Max(1, options.Value.CourtTimeoutSeconds), cancellationToken);
+
+    private const string BallJob = """{"Ball":true}""";
 
     // One Blender run of a script: the job (a loadout, a court, or what animations to export) is written to a file in a work
     // folder of its own, and the script writes outputPath. `output` labels its phases; `said` is given every line that is not a phase.

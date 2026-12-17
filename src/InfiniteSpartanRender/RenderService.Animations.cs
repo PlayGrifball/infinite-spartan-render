@@ -3,19 +3,22 @@ using System.Diagnostics;
 
 namespace InfiniteSpartanRender;
 
-// An animation export waiting for a slot.
-public sealed record QueuedAnimations(string Id, AnimationsJob Animations, ActivityContext Parent, string? Caller) : QueuedWork(Id, Parent, Caller);
+// An animation export waiting for a slot; with no job it is the ball (GET /objects/ball), which waits and is kept the same way.
+public sealed record QueuedAnimations(string Id, AnimationsJob? Animations, ActivityContext Parent, string? Caller) : QueuedWork(Id, Parent, Caller);
 
 // The game's own clips for a weapon class (GET /spartan-animations/{weaponClass}): made once, in the same queue and
 // slots as the renders, and kept in the cache under the same sweep.
+// The ball (GET /objects/ball) is made and kept the same way: it is one more file of the same kind.
 public sealed partial class RenderService
 {
     public const string AnimationsFailureMessage = "Making the animations failed; ask again in a minute, and report it if it keeps failing.";
+    public const string BallFailureMessage = "Making the ball failed; ask again in a minute, and report it if it keeps failing.";
 
     // How long a failed export stands before asking again tries once more
     private static readonly TimeSpan AnimationsRetry = TimeSpan.FromMinutes(1);
 
     private static readonly KeyValuePair<string, object?> AnimationsKind = new("kind", "animations");
+    private static readonly KeyValuePair<string, object?> BallKind = new("kind", "ball");
 
     private readonly ConcurrentDictionary<string, JobStatus> _animations = new();
 
@@ -27,26 +30,50 @@ public sealed partial class RenderService
         return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "vecmath.py")), data.Version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
+    // The ball is made by the court script (court.py, with forge.py and rig.py beside it) and the game data.
+    private readonly Lazy<string> _ballRenderer = new(() =>
+    {
+        var script = options.Value.CourtScriptPath;
+        var folder = Path.GetDirectoryName(script) ?? "";
+        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py")), data.Version);
+    }, LazyThreadSafetyMode.PublicationOnly);
+
+    // The ball's file name starts with this (not "ball-": those are the animations of the ball weapon class) and it is kept in a folder of its own.
+    private const string BallPrefix = "object-ball-";
+
     // A folder of their own in the cache, so no render id answers for one.
     private string AnimationsFolder => Path.Combine(options.Value.CacheDirectory, "animations");
 
-    private string AnimationsPath(string id) => Path.Combine(AnimationsFolder, id + ".glb");
+    private string ObjectsFolder => Path.Combine(options.Value.CacheDirectory, "objects");
+
+    private string FolderOf(string id) => id.StartsWith(BallPrefix, StringComparison.Ordinal) ? ObjectsFolder : AnimationsFolder;
+
+    private string AnimationsPath(string id) => Path.Combine(FolderOf(id), id + ".glb");
 
     // Without the Spartan's clips in the data folder none can be exported.
     public bool HasAnimationData => Directory.Exists(Path.Combine(options.Value.DataDirectory, "anims", "spartan_armor"));
 
+    // Without Forge's object list the ball's model cannot be found.
+    public bool HasBallData => File.Exists(Path.Combine(options.Value.DataDirectory, "forge_objects.json"));
+
     // The file when it is in the cache; otherwise the export is queued (once, however many ask) and the caller asks again.
     public AnimationsAnswer Animations(string weaponClass, bool crouch)
+        => Exported($"{weaponClass}{(crouch ? "-crouch" : "")}-{_animationsRenderer.Value}", HasAnimationData, new AnimationsJob(weaponClass, crouch));
+
+    // The ball's model (GET /objects/ball), the same way.
+    public AnimationsAnswer Ball() => Exported($"{BallPrefix}{_ballRenderer.Value}", HasBallData, null);
+
+    private AnimationsAnswer Exported(string id, bool hasData, AnimationsJob? job)
     {
-        var id = $"{weaponClass}{(crouch ? "-crouch" : "")}-{_animationsRenderer.Value}";
+        var kind = job is null ? BallKind : AnimationsKind;
         var caller = Activity.Current?.GetTagItem(CallerKeys.SpanTag) as string;
-        void Count(string outcome) => RenderTelemetry.Jobs.Add(1, new KeyValuePair<string, object?>("outcome", outcome), Caller(caller), AnimationsKind);
+        void Count(string outcome) => RenderTelemetry.Jobs.Add(1, new KeyValuePair<string, object?>("outcome", outcome), Caller(caller), kind);
         if (File.Exists(AnimationsPath(id)))
         {
             Count("cached");
             return new(AnimationsState.Ready, AnimationsPath(id));
         }
-        if (!HasAnimationData) return new(AnimationsState.NoData);
+        if (!hasData) return new(AnimationsState.NoData);
 
         var now = DateTimeOffset.UtcNow;
         var queued = new JobStatus(id, JobState.Queued, null, now);
@@ -57,7 +84,7 @@ public sealed partial class RenderService
             Count("joined");
             return new(AnimationsState.Building, RetryAfter: 5);
         }
-        if (_work.TryAdd(new QueuedAnimations(id, new AnimationsJob(weaponClass, crouch), Activity.Current?.Context ?? default, caller), WorkClass.Animations, MostRenders))
+        if (_work.TryAdd(new QueuedAnimations(id, job, Activity.Current?.Context ?? default, caller), WorkClass.Animations, MostRenders))
             return new(AnimationsState.Building, RetryAfter: 5);
         _animations.TryRemove(id, out _);
         Count("rejected");
@@ -76,23 +103,25 @@ public sealed partial class RenderService
     private async Task RunAnimations(QueuedAnimations job, CancellationToken cancellationToken)
     {
         var (id, animations, parent, caller) = job;
-        var partial = Path.Combine(AnimationsFolder, id + ".partial.glb");
+        var folder = FolderOf(id);
+        var (kind, failure) = animations is null ? (BallKind, BallFailureMessage) : (AnimationsKind, AnimationsFailureMessage);
+        var partial = Path.Combine(folder, id + ".partial.glb");
         _animations[id] = new JobStatus(id, JobState.Running, null, DateTimeOffset.UtcNow);
-        using var activity = RenderTelemetry.Source.StartActivity("animations", ActivityKind.Internal, parent);
+        using var activity = RenderTelemetry.Source.StartActivity(animations is null ? "ball" : "animations", ActivityKind.Internal, parent);
         if (caller is not null) activity?.SetTag(CallerKeys.SpanTag, caller);
         activity?.SetTag("render.id", id);
-        activity?.SetTag("render.output", "animations");
+        activity?.SetTag("render.output", animations is null ? "ball" : "animations");
         var started = Stopwatch.GetTimestamp();
         void Record(string outcome)
         {
-            RenderTelemetry.Jobs.Add(1, new KeyValuePair<string, object?>("outcome", outcome), Caller(caller), AnimationsKind);
-            RenderTelemetry.Duration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds, new KeyValuePair<string, object?>("outcome", outcome), Caller(caller), AnimationsKind);
+            RenderTelemetry.Jobs.Add(1, new KeyValuePair<string, object?>("outcome", outcome), Caller(caller), kind);
+            RenderTelemetry.Duration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds, new KeyValuePair<string, object?>("outcome", outcome), Caller(caller), kind);
             activity?.SetTag("render.outcome", outcome);
         }
         try
         {
-            Directory.CreateDirectory(AnimationsFolder);
-            await runner.RunAnimationsAsync(animations, partial, cancellationToken);
+            Directory.CreateDirectory(folder);
+            await (animations is null ? runner.RunBallAsync(partial, cancellationToken) : runner.RunAnimationsAsync(animations, partial, cancellationToken));
             File.Move(partial, AnimationsPath(id), overwrite: true);
             Record("done");
             _animations[id] = new JobStatus(id, JobState.Done, null, DateTimeOffset.UtcNow);
@@ -105,11 +134,11 @@ public sealed partial class RenderService
         }
         catch (Exception e)
         {
-            logger.LogError(e, "Animations {Id} failed", id);
+            logger.LogError(e, "Export {Id} failed", id);
             activity?.SetStatus(ActivityStatusCode.Error);
             Record("failed");
             File.Delete(partial);
-            _animations[id] = new JobStatus(id, JobState.Failed, AnimationsFailureMessage, DateTimeOffset.UtcNow);
+            _animations[id] = new JobStatus(id, JobState.Failed, failure, DateTimeOffset.UtcNow);
         }
     }
 }
