@@ -697,16 +697,95 @@ SMALLEST_PICTURE, LARGEST_PICTURE = 64, 1024
 # out as many fewer as it is further: at twice as far half along a meter, which is what a viewer at the court sees of it.
 CLOSE_METERS = 150.0
 
+# A picture's size budget by how far from the court's centre the nearest object that shows it stands (ground meters,
+# to the object's nearest corner): the court itself (what stands within COURT_METERS: floor, walls, goals, lines) keeps
+# all it needs, up to LARGEST_PICTURE; what is looked at closely, within NEAR_METERS, has at most NEAR_PICTURE; up to
+# CLOSE_METERS at most MIDDLE_PICTURE; beyond, at most FAR_PICTURE, and FAR_TINY_PICTURE for a surface under TINY_AREA
+# m2. A picture that several objects share has the budget of the nearest of them.
+COURT_METERS, NEAR_METERS = 30.0, 60.0
+NEAR_PICTURE, MIDDLE_PICTURE, FAR_PICTURE, FAR_TINY_PICTURE = 512, 256, 128, 64
+TINY_AREA = 25.0
+
+
+def picture_budget(distance, area=None):
+    """The largest side (px) a picture may have, for the nearest object that shows it `distance` meters from the
+    court's centre; `area` (m2) is the surface it shows, where known."""
+    if distance <= COURT_METERS:
+        return LARGEST_PICTURE
+    if distance <= NEAR_METERS:
+        return NEAR_PICTURE
+    if distance <= CLOSE_METERS:
+        return MIDDLE_PICTURE
+    return FAR_TINY_PICTURE if area is not None and area < TINY_AREA else FAR_PICTURE
+
 
 def picture_size(area, distance=0.0):
     """The side of the picture a surface of that many m2 is baked into, for the nearest object that shows it
-    `distance` meters from the court's centre on the ground: a power of two, and never above the largest, so a
-    court's pictures stay a few MB however large its objects are."""
+    `distance` meters from the court's centre on the ground: a power of two, never above the largest or the budget of
+    that distance (picture_budget), so a court's pictures stay a few MB however large its objects are."""
     texels = TEXELS_A_METER * min(1.0, CLOSE_METERS / distance) if distance > 0 else TEXELS_A_METER
     size = SMALLEST_PICTURE
     while size < LARGEST_PICTURE and size < math.sqrt(max(area, 0.0)) * texels:
         size *= 2
-    return size
+    return min(size, picture_budget(distance, area))
+
+
+def tile_side(side, distance):
+    """The side of a tiled picture whose usual side is `side`, for the nearest object that repeats it: at most the
+    budget of that distance."""
+    return min(side, picture_budget(distance))
+
+
+def picture_counts(sides):
+    """How many pictures there are of each side, for the export's log."""
+    counts = {}
+    for side in sides:
+        counts[side] = counts.get(side, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+# The post-export step (optimize/optimize.mjs, run by Node in the same image): what it may take, and the objects it may
+# draw as instances are those further than CLOSE_METERS from the court's centre.
+OPTIMIZE_SECONDS = 180
+
+
+def optimize_command(node, script, source, target, centre):
+    """The command that optimises the GLB `source` into `target` around `centre` (x, z of the GLB's ground)."""
+    return [str(node), str(script), str(source), str(target), "--centre", f"{centre[0]:.4f}", f"{centre[1]:.4f}", "--far", f"{CLOSE_METERS:g}"]
+
+
+def optimize_failed(reason):
+    """The line the export's log gets when the optimisation failed and the plain GLB is kept: one line, whatever the
+    reason's text."""
+    return "ISR_COURT_OPTIMIZE_FAILED " + " ".join(str(reason).split())[:300]
+
+
+def optimize_court(run, command, target, files, skip=None):
+    """Runs the optimisation (`run(command)` gives the finished process: returncode, stdout, stderr) and puts its
+    output `target` in the plain GLB's place (`files`: exists, replace, remove). It never fails the court: whatever
+    goes wrong (`skip`: a reason not to try at all; Node missing; a timeout; a file it could not read) the plain GLB
+    stays and the lines say ISR_COURT_OPTIMIZE_FAILED and why. Returns the lines for the export's log."""
+    try:
+        if skip:
+            raise RuntimeError(skip)
+        done = run(command)
+        if done.returncode != 0 or not files.exists(target):
+            raise RuntimeError(f"exit {done.returncode}: {(done.stderr or done.stdout or '').strip()[-300:]}")
+        lines = [line for line in (done.stdout or "").splitlines() if line.startswith("ISR_COURT_OPTIMIZED")]
+        files.replace(target)
+        return lines
+    except Exception as e:  # noqa: BLE001 a missing Node, a timeout, a file it could not read: the plain GLB is still the court
+        try:
+            files.remove(target)
+        except Exception:  # noqa: BLE001 nothing half-written to remove
+            pass
+        return [optimize_failed(f"{type(e).__name__}: {e}")]
+
+
+def ground_of(engine):
+    """Where an engine position (x, y) is on the GLB's ground: its x and z, in meters."""
+    x, _, z = to_viewer((engine[0], engine[1], 0.0))
+    return (x, z)
 
 
 def nearest(instances):
@@ -1159,16 +1238,17 @@ class Materials:
             self.paints[key] = self.decide(*key)
         return self.paints[key]
 
-    def material(self, look, pictures=None, skin=None, tiles=None):
+    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0):
         """The Blender material of a look: one for each look, shared by everything that looks so; a baked one is its
-        skin's alone, and a tiled one is shared by everything that repeats the same pictures the same way."""
+        skin's alone, and a tiled one is shared by everything that repeats the same pictures the same way. A tiled one
+        is made for the first that asks, whose `distance` from the court (the nearest it stands) sizes its pictures."""
         name = look.name()
         if tiles is not None:
             name += f"-p{self.tiled.setdefault(tiles, len(self.tiled))}"
         elif skin is not None:
             name += f"-t{skin}"
         if name not in self.made:
-            self.made[name] = self.blender.new_material(name, look, pictures) if tiles is None else self.blender.new_tiled(name, look, tiles)
+            self.made[name] = self.blender.new_material(name, look, pictures) if tiles is None else self.blender.new_tiled(name, look, tiles, distance)
         return self.made[name]
 
     def own_paint(self, own, style, material_id):
@@ -1237,11 +1317,13 @@ class Materials:
     def bake(self):
         """Bakes each skin's picture, as large as the largest surface an object shows of it needs, and paints the
         objects that wear it. How many pictures were baked."""
-        for skin in tiled_skins(self.skins.values()):
+        # The nearest first: a material that skins share is made for the first, so its pictures have the nearest one's budget
+        for skin in sorted(tiled_skins(self.skins.values()), key=lambda skin: nearest(skin.instances)):
+            distance = nearest(skin.instances)
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.tile(instance, paint.tiles, instance.scale)
-                    self.blender.paint(instance, slot, self.material(paint.look, tiles=paint.tiles))
+                    self.blender.paint(instance, slot, self.material(paint.look, tiles=paint.tiles, distance=distance))
             self.repeating.append(f"Too large to bake, its material repeated instead: {skin.mesh.name} {skin.area:.0f} m2")
         for number, skin in enumerate(baked_skins(self.skins.values())):
             graphs = {slot: paint.graph for slot, paint in skin.paints.items()}

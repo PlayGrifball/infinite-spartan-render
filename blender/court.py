@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import contextlib
 import signal
+import subprocess
 
 import addon_utils
 import bpy
@@ -170,11 +171,13 @@ def channels(path, side=TILE_SIDE):
         bpy.data.images.remove(image)
 
 
-def tile_picture(kind, spec):
+def tile_picture(kind, spec, distance=0.0):
     """One of a tiled material's pictures (forge.Tiles), made once from the game's own: its colours, its normals
-    or its roughness and metal."""
+    or its roughness and metal. Its side is the budget of the nearest object that repeats it (`distance`, the first
+    to ask: forge.Materials asks the nearest first)."""
     if (kind, spec) not in tile_pictures:
-        made = forge.tile_texels(kind, spec, channels(spec[0], CUT_SIDE if forge.cut_out(kind, spec) else TILE_SIDE), numpy)
+        side = forge.tile_side(CUT_SIDE if forge.cut_out(kind, spec) else TILE_SIDE, distance)
+        made = forge.tile_texels(kind, spec, channels(spec[0], side), numpy)
         cut = made.shape[2] == 4  # a cut-out says how solid each texel is: the file carries it as a PNG's alpha
         image = bpy.data.images.new(f"tile {kind} {len(tile_pictures)}", made.shape[1], made.shape[0], alpha=cut)
         image.colorspace_settings.name = "sRGB" if kind == forge.COLOUR_TILE else "Non-Color"
@@ -186,7 +189,7 @@ def tile_picture(kind, spec):
     return tile_pictures[(kind, spec)]
 
 
-def new_tiled(name, look, tiles):
+def new_tiled(name, look, tiles, distance=0.0):
     """A material that repeats pictures over its surface (forge.Tiles), read through the mesh's tile coordinates."""
     material = new_material(name, look)
     tree = material.node_tree
@@ -196,7 +199,7 @@ def new_tiled(name, look, tiles):
 
     def read(kind, spec, output="Color"):
         picture = tree.nodes.new("ShaderNodeTexImage")
-        picture.image = tile_picture(kind, spec)
+        picture.image = tile_picture(kind, spec, distance)
         tree.links.new(coordinates.outputs["UV"], picture.inputs["Vector"])
         return picture.outputs[output], picture
 
@@ -492,6 +495,24 @@ except Exception as e:  # the environment is a nicety: a court without it is sti
     print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)
 print("Environment: " + ("sun " + str(sky["sun"]["direction"]) if sky and "sun" in sky else "none"), flush=True)
 phase("export")
+OPTIMIZE = Path(__file__).resolve().parent / "optimize" / "optimize.mjs"
+NODE = os.environ.get("ISR_NODE", "node")
+
+
+def optimize(path):
+    """The exported GLB, made lighter by Node (optimize/optimize.mjs): instances for what only stands far from the court,
+    quantized and compressed meshes. Never fails the court (forge.optimize_court): the plain GLB stays when it does."""
+    target = path + ".optimized"
+    files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
+    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=forge.OPTIMIZE_SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
+    for line in forge.optimize_court(run, forge.optimize_command(NODE, OPTIMIZE, path, target, forge.ground_of(court.centre)), target, files,
+                                     skip="the meshes are Draco-compressed already" if draco else None):
+        print(line, flush=True)
+
+
+optimize(out)
+phase("optimize")
+print("ISR_COURT_PICTURES " + json.dumps(forge.picture_counts(max(image.size) for image in bpy.data.images if image.users and image.size[0] and image.type == "IMAGE")), flush=True)
 for line in materials.notes() + materials.report():
     print(line, flush=True)
 print(f"Materials: {len(materials.made)} baked: {baked}", flush=True)

@@ -28,6 +28,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/py"
           "$RUNNER_TEMP/py/bin/pip" install --quiet pytest==8.4.2 numpy==1.26.4
           "$RUNNER_TEMP/py/bin/pytest" blender/tests
+      # The court GLB's post-export step, on a small synthetic court: the modules are the lockfile's, as in the image
+      - run: |
+          cd blender/optimize
+          npm ci --ignore-scripts
+          node --test
 
   # Real Blender and Ekur renders on the in-cluster runner, which mounts the same trimmed game data the service
   # uses at /data (homelab arc-infinite-spartan-render). Never for pull requests from forks: the data is private.

@@ -2,6 +2,7 @@
 picture, and leaves cut out of their cards."""
 from types import SimpleNamespace
 
+import math
 import numpy
 import pytest
 
@@ -64,7 +65,7 @@ def test_a_surface_too_large_for_a_picture_repeats_its_material_and_every_other_
     assert not forge.thin(far), "a picture made smaller because it is far away is no reason"
     assert forge.tiled_skins(skins) == [ring], "not one without pictures to repeat, nor one whose slots repeat them differently"
     assert forge.baked_skins(skins) == [hill, far, bare, mixed]
-    assert forge.bake_plan(skins) == (4, 3 * 1024 * 1024 + 512 * 512), "what is not baked takes no picture"
+    assert forge.bake_plan(skins) == (4, 3 * 1024 * 1024 + 128 * 128), "what is not baked takes no picture"
     assert all("ring" not in line for line in forge.coarsest(skins))
 
 
@@ -89,6 +90,21 @@ def test_a_backdrop_too_large_to_bake_is_given_its_repeated_material_and_is_not_
     assert [(instance, used, scale) for instance, used, scale in paints.tiled] == [(ring[0], tiles, (1.0, 1.0, 1.0)), (ring[1], tiles, (2.0, 2.0, 2.0))]
     assert [(material.name, material.tiles) for instance, _, material in paints.painted if instance in ring] == [("court-ffffff-r40-m00-p0", tiles)] * 2
     assert materials.notes() == ["Too large to bake, its material repeated instead: ring 600000000 m2"]
+
+
+def test_a_material_that_surfaces_far_and_near_share_is_made_for_the_nearest_so_its_pictures_have_the_nearest_ones_budget(tmp_path):
+    data, _ = swatched(tmp_path)
+    paints = Paints(surface={"far": [3.0e8], "near": [3.0e8]})
+    materials = forge.Materials(data, None, None, paints)
+    meshes = {"f": [Thing("far", materials=["5"])], "n": [Thing("near", materials=["5"])]}
+    court, _, _ = court_for(tmp_path, meshes, {"1": {"representations": [rep("f")]}, "2": {"representations": [rep("n")]}}, materials=materials)
+    court.add([item(1, (400.0, 0.0, 0.0)), item(2, (30.0, 0.0, 0.0))], math.inf)
+
+    assert materials.bake() == 0
+
+    assert len(paints.made) == 1, "one material for both"
+    assert [m.distance for _, _, m in paints.painted] == pytest.approx([30.0 * 3.048 - 0.0] * 2, abs=40.0), "made for the nearer of the two"
+    assert all(m.distance < 150 for _, _, m in paints.painted)
 
 
 SOURCE = numpy.array([[[0.0, 0.5, 0.25, 1.0], [1.0, 0.5, 0.75, 0.0]]], dtype=numpy.float32)

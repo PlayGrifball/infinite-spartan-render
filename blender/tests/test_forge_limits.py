@@ -38,12 +38,58 @@ def test_what_a_bake_takes_is_known_before_it_a_picture_a_skin_and_another_for_o
     assert forge.bake_plan([]) == (0, 0)
     assert forge.bake_plan([skin(4.0)]) == (1, 64 * 64)
     assert forge.bake_plan([skin(4.0), skin(1e9, slots=3), skin(100.0, glow=True, slots=2)]) == (4, 64 * 64 + 1024 * 1024 + 2 * 512 * 512)
+    assert forge.bake_plan([skin(1e9, distance=100.0), skin(100.0, glow=True, distance=400.0)]) == (3, 256 * 256 + 2 * 128 * 128), "by distance"
 
 
-@pytest.mark.parametrize("distance, size", [(0.0, 512), (150.0, 512), (180.0, 512), (300.0, 256), (1200.0, 64), (1e6, 64)])
-def test_a_picture_far_from_the_court_has_as_many_fewer_texels_as_it_is_further(distance, size):
+@pytest.mark.parametrize("distance, size", [(0.0, 512), (30.0, 512), (60.0, 512), (60.5, 256), (150.0, 256), (180.0, 128), (300.0, 128), (1200.0, 64), (1e6, 64)])
+def test_a_picture_far_from_the_court_has_as_many_fewer_texels_as_it_is_further_and_never_more_than_its_distances_budget(distance, size):
     assert forge.picture_size(100.0, distance) == size
-    assert forge.picture_size(1e9, 300.0) == 1024, "a surface large enough still gets the largest picture"
+
+
+@pytest.mark.parametrize("distance, area, budget", [
+    (0.0, 1e9, 1024), (30.0, 1e9, 1024), (30.1, 1e9, 512), (60.0, 1e9, 512), (60.1, 1e9, 256), (150.0, 1e9, 256),
+    (150.1, 1e9, 128), (900.0, 1e9, 128), (150.1, 24.9, 64), (150.1, 25.0, 128), (20.0, 1.0, 1024), (100.0, 1.0, 256)])
+def test_the_budget_of_a_picture_falls_with_the_distance_of_the_nearest_object_that_shows_it(distance, area, budget):
+    assert forge.picture_budget(distance, area) == budget
+    assert forge.picture_budget(1000.0) == 128, "a surface of unknown size is not tiny"
+
+
+def test_a_surface_large_enough_gets_as_large_a_picture_as_its_distance_allows_the_courts_own_the_largest():
+    assert forge.picture_size(1e9, 20.0) == 1024, "the court's floor, walls and goals keep all their texels"
+    assert forge.picture_size(1e9, 45.0) == 512
+    assert forge.picture_size(1e9, 87.0) == 256, "a cliff 87 m away was 1024 px: the texels a meter fell too slowly with distance"
+    assert forge.picture_size(1e9, 300.0) == 128
+    assert forge.picture_size(4.0, 300.0) == 64
+
+
+def test_a_picture_that_near_and_far_objects_share_has_the_budget_of_the_nearest_of_them():
+    shared = skin(1e9)
+    shared.instances = [{"distance": 400.0}, {"distance": 52.0}, {"distance": 900.0}]
+
+    assert forge.nearest(shared.instances) == 52.0
+    assert forge.bake_plan([shared]) == (1, 512 * 512)
+
+
+@pytest.mark.parametrize("side, distance, size", [(512, 10.0, 512), (1024, 10.0, 1024), (1024, 50.0, 512), (512, 100.0, 256), (1024, 400.0, 128), (64, 400.0, 64)])
+def test_a_tiled_picture_is_no_larger_than_the_budget_of_the_nearest_object_that_repeats_it(side, distance, size):
+    assert forge.tile_side(side, distance) == size
+
+
+def test_the_pictures_of_a_court_are_counted_by_side_for_the_log():
+    assert forge.picture_counts([128, 64, 128, 1024, 64, 64]) == {64: 3, 128: 2, 1024: 1}
+    assert forge.picture_counts([]) == {}
+
+
+def test_the_courts_centre_is_found_on_the_files_ground_and_the_optimisation_is_asked_around_it():
+    x, z = forge.ground_of((100.0, 50.0))
+    assert (x, z) == pytest.approx((-50 * 3.048, -100 * 3.048)), "film x = -y, z = -film y = -x, in meters"
+    command = forge.optimize_command("node", "/app/blender/optimize/optimize.mjs", "a.glb", "b.glb", (x, z))
+    assert command == ["node", "/app/blender/optimize/optimize.mjs", "a.glb", "b.glb", "--centre", "-152.4000", "-304.8000", "--far", "150"]
+
+
+def test_a_failed_optimisation_is_one_line_in_the_log_with_its_reason():
+    assert forge.optimize_failed("exit 1:\n  Error: no\n  at x") == "ISR_COURT_OPTIMIZE_FAILED exit 1: Error: no at x"
+    assert len(forge.optimize_failed("x" * 1000)) < 340
 
 
 def test_a_skin_is_as_far_as_the_nearest_object_that_wears_it_and_objects_say_how_far_they_stand(tmp_path):
@@ -54,7 +100,7 @@ def test_a_skin_is_as_far_as_the_nearest_object_that_wears_it_and_objects_say_ho
     placed = court.blender.court.objects.items
     assert [p["distance"] for p in placed] == pytest.approx([0.0, 100 * 3.048, 95 * 3.048]), "to the nearest of what it shows, on the ground; over the origin is 0"
     assert forge.nearest(placed[1:]) == pytest.approx(95 * 3.048) and forge.nearest(placed) == 0 and forge.nearest([]) == 0
-    assert forge.bake_plan([skin(100.0, distance=300.0)]) == (1, 256 * 256)
+    assert forge.bake_plan([skin(100.0, distance=300.0)]) == (1, 128 * 128)
 
 
 def test_a_court_as_large_as_the_largest_radius_can_make_it_is_refused_before_it_is_baked():
@@ -392,4 +438,52 @@ def test_the_log_names_the_pictures_that_are_thinnest_on_their_surface():
 
     lines = forge.coarsest([named("post", 4.0), named("ring", 4.0e6), named("hill", 10000.0, 600.0), named("none", 0.0)], count=2)
 
-    assert lines == ["Coarse picture: ring 4000000 m2 in 1024 px, 0.51 texels a meter", "Coarse picture: hill 10000 m2 in 1024 px, 10.24 texels a meter"]
+    assert lines == ["Coarse picture: ring 4000000 m2 in 1024 px, 0.51 texels a meter", "Coarse picture: hill 10000 m2 in 128 px, 1.28 texels a meter"]
+
+
+class Files:
+    def __init__(self, made=True):
+        self.made, self.done = made, []
+
+    def exists(self, path):
+        return self.made
+
+    def replace(self, path):
+        self.done.append(("replace", path))
+
+    def remove(self, path):
+        self.done.append(("remove", path))
+
+
+def process(code, out="", err=""):
+    return SimpleNamespace(returncode=code, stdout=out, stderr=err)
+
+
+def test_an_optimised_file_takes_the_plain_ones_place_and_the_log_says_what_was_done():
+    files = Files()
+    lines = forge.optimize_court(lambda command: process(0, "noise\nISR_COURT_OPTIMIZED nodes 5->4 draw_calls 5->4 instanced_meshes 1 instances 2\n"), ["node"], "a.glb.optimized", files)
+
+    assert lines == ["ISR_COURT_OPTIMIZED nodes 5->4 draw_calls 5->4 instanced_meshes 1 instances 2"]
+    assert files.done == [("replace", "a.glb.optimized")]
+
+
+@pytest.mark.parametrize("run, made, reason", [
+    (lambda command: process(1, "", "Error: bad glb\n  at x"), False, "RuntimeError: exit 1: Error: bad glb at x"),
+    (lambda command: process(0, "fine"), False, "RuntimeError: exit 0: fine"),
+    (lambda command: (_ for _ in ()).throw(FileNotFoundError("node")), False, "FileNotFoundError: node"),
+    (lambda command: (_ for _ in ()).throw(TimeoutError("took 180 s")), False, "TimeoutError: took 180 s"),
+])
+def test_an_optimisation_that_fails_leaves_the_plain_glb_and_says_so_without_failing_the_court(run, made, reason):
+    files = Files(made)
+
+    lines = forge.optimize_court(run, ["node"], "a.glb.optimized", files)
+
+    assert lines == ["ISR_COURT_OPTIMIZE_FAILED " + reason]
+    assert files.done == [("remove", "a.glb.optimized")], "never the plain file, and nothing half-written is left"
+
+
+def test_a_court_that_is_draco_compressed_is_not_optimised_and_says_why():
+    ran = []
+    lines = forge.optimize_court(ran.append, ["node"], "t", Files(), skip="the meshes are Draco-compressed already")
+
+    assert ran == [] and lines == ["ISR_COURT_OPTIMIZE_FAILED RuntimeError: the meshes are Draco-compressed already"]

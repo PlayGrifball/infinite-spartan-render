@@ -641,9 +641,9 @@ class Paints:
         self.read.append(Path(path).name)
         return self.means.get(Path(path).name)
 
-    def new_tiled(self, name, look, tiles):
+    def new_tiled(self, name, look, tiles, distance=0.0):
         self.made.append(name)
-        return SimpleNamespace(name=name, look=look, tiles=tiles)
+        return SimpleNamespace(name=name, look=look, tiles=tiles, distance=distance)
 
     def tile(self, instance, tiles, scale):
         self.tiled.append((instance, tiles, scale))
