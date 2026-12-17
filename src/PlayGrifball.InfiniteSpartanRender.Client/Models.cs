@@ -57,6 +57,13 @@ public sealed record SpartanLoadout : SpartanBodyOptions
     /// <summary>The <see cref="Size"/> of the light model.</summary>
     public const string Lite = "lite";
 
+    /// <summary>
+    /// The <see cref="Size"/> of the first-person arms (a <c>glb</c>): the loadout's own arm pieces on the game's first-person rig, holding its
+    /// Gravity Hammer and Energy Sword (hidden; coloured by <c>WeaponCoatings</c>), for the clips of the first-person animations. No stance,
+    /// weapon or extra poses.
+    /// </summary>
+    public const string FirstPerson = "fp";
+
     /// <summary><c>body</c> or <c>head</c> (the head frames the helmet).</summary>
     public string Framing { get; init; } = "body";
 
@@ -133,16 +140,19 @@ public sealed record SpartanSetRequest : SpartanBodyOptions
 }
 
 /// <summary>
-/// One of the six files of a set: <see cref="Name"/> is glb, glb-lite (<see cref="LiteModel"/>: the GLB's light model, itself a GLB),
-/// stance-body, stance-head, neutral-body or neutral-head.
+/// One of the seven files of a set: <see cref="Name"/> is glb, glb-lite (<see cref="LiteModel"/>: the GLB's light model, itself a GLB),
+/// fp-arms (<see cref="FirstPersonArms"/>: the first-person arms, a GLB), stance-body, stance-head, neutral-body or neutral-head.
 /// </summary>
 public sealed record SpartanSetItem(string Name, string State, string Output, string Url)
 {
     /// <summary>The <see cref="Name"/> of a set's light model. A service older than the light model has no such item.</summary>
     public const string LiteModel = "glb-lite";
+
+    /// <summary>The <see cref="Name"/> of a set's first-person arms. A service older than the arms has no such item.</summary>
+    public const string FirstPersonArms = "fp-arms";
 }
 
-/// <summary>A set's state is the worst of its six items: failed, else done when all are, else running or queued.</summary>
+/// <summary>A set's state is the worst of its items: failed, else done when all are, else running or queued.</summary>
 public sealed record SpartanSet(string Id, string State, IReadOnlyList<SpartanSetItem> Items)
 {
     public bool IsDone => State == "done";

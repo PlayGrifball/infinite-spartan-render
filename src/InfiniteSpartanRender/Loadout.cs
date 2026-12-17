@@ -64,9 +64,27 @@ public sealed record Loadout : BodyOptions
     public bool HasExtraPoses => ExtraPoses is { Count: > 0 };
 
     public const string Lite = "lite";
+    // The first-person arms (blender/fparms.py): the player's own arm pieces on the first-person rig, holding their hammer and sword
+    public const string FirstPerson = "fp";
+    // The weapons the first-person arms carry, each in the coating WeaponCoatings names (Grifball's two)
+    public static readonly IReadOnlyList<string> FirstPersonWeapons = ["Gravity Hammer", "Energy Sword"];
 
     // This Spartan's light model: one clip (its stance, holding its weapon) and, hidden, the weapons of its extra poses (in their coatings).
     public Loadout AsLite() => this with { Output = "glb", Size = Lite, Framing = "body" };
+
+    // This Spartan's first-person arms: no stance, held weapon, extra poses or visor (none of them shows); the hammer and the
+    // sword in their coatings, from WeaponCoatings or, for the held weapon, WeaponCoating.
+    public Loadout AsFirstPerson()
+    {
+        var coatings = new Dictionary<string, string>();
+        foreach (var name in FirstPersonWeapons)
+        {
+            var coating = WeaponCoatings?.GetValueOrDefault(name);
+            if (string.IsNullOrEmpty(coating) && name == Weapon) coating = WeaponCoating;
+            if (!string.IsNullOrEmpty(coating)) coatings[name] = coating;
+        }
+        return this with { Output = "glb", Size = FirstPerson, Framing = "body", Stance = null, Weapon = null, WeaponCoating = null, ExtraPoses = null, Visor = null, WeaponCoatings = coatings };
+    }
 
     public string? Validate(IReadOnlyCollection<string> cores, IReadOnlyCollection<string>? visors = null, IReadOnlyCollection<CatalogWeapon>? weapons = null,
         IReadOnlyCollection<CatalogPose>? poses = null)
@@ -88,9 +106,19 @@ public sealed record Loadout : BodyOptions
     {
         if (Output is not ("png" or "glb")) return "output must be png or glb";
         if (!string.IsNullOrEmpty(Priority) && Priority is not (AskedPriority or BackgroundPriority)) return "priority must be asked or background";
-        if (Size is not ("small" or "full" or Lite)) return "size must be small, full or lite";
-        if (Size == Lite && Output != "glb") return "size lite needs output glb";
+        if (Size is not ("small" or "full" or Lite or FirstPerson)) return "size must be small, full, lite or fp";
+        if ((Size is Lite or FirstPerson) && Output != "glb") return $"size {Size} needs output glb";
+        if (FirstPersonProblem() is { } firstPerson) return firstPerson;
         return Framing is not ("body" or "head") ? "framing must be body or head" : null;
+    }
+
+    private string? FirstPersonProblem()
+    {
+        if (Size != FirstPerson) return null;
+        if (Stance is not null || !string.IsNullOrEmpty(Weapon) || HasExtraPoses)
+            return "size fp is the first-person arms: no stance, weapon or extra poses (weaponCoatings colour its hammer and sword)";
+        return WeaponCoatings is not null && WeaponCoatings.Keys.Any(k => !FirstPersonWeapons.Contains(k))
+            ? $"size fp carries only these weapons: {string.Join(", ", FirstPersonWeapons)}" : null;
     }
 
     private string? PosesProblem(IReadOnlyCollection<CatalogPose>? poses, IReadOnlyCollection<CatalogWeapon>? weapons)
@@ -190,8 +218,8 @@ public sealed record Loadout : BodyOptions
             weapon = string.IsNullOrEmpty(Weapon) ? "" : Weapon,
             weaponCoating = string.IsNullOrEmpty(WeaponCoating) ? "" : WeaponCoating,
             extraPoses = (ExtraPoses ?? []).Distinct().Order(),
-            // Only a model with extra poses shows other weapons; an empty coating is the default
-            weaponCoatings = (HasExtraPoses ? WeaponCoatings ?? new() : new()).Where(w => !string.IsNullOrEmpty(w.Value)).OrderBy(w => w.Key, StringComparer.Ordinal).Select(w => new[] { w.Key, w.Value }),
+            // Only a model with extra poses, and the first-person arms, show other weapons; an empty coating is the default
+            weaponCoatings = (HasExtraPoses || Size == FirstPerson ? WeaponCoatings ?? new() : new()).Where(w => !string.IsNullOrEmpty(w.Value)).OrderBy(w => w.Key, StringComparer.Ordinal).Select(w => new[] { w.Key, w.Value }),
         });
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..32].ToLowerInvariant();
     }

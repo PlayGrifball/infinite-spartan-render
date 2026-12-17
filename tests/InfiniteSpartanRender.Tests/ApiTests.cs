@@ -193,7 +193,7 @@ public class ApiTests
         throw new TimeoutException("the set never finished");
     }
 
-    private static readonly string[] SetItems = ["glb", "glb-lite", "stance-body", "stance-head", "neutral-body", "neutral-head"];
+    private static readonly string[] SetItems = ["glb", "glb-lite", "fp-arms", "stance-body", "stance-head", "neutral-body", "neutral-head"];
 
     [Test]
     public async Task ASet_RendersOneGlbItsLightModelAndFourPngs_InTheStanceAndTheNeutralPose()
@@ -209,7 +209,7 @@ public class ApiTests
         {
             Assert.That(set.GetProperty("state").GetString(), Is.EqualTo("done"));
             Assert.That(items.Keys, Is.EquivalentTo(SetItems));
-            Assert.That(items.Values.Select(i => i.GetProperty("url").GetString()).Distinct().Count(), Is.EqualTo(6));
+            Assert.That(items.Values.Select(i => i.GetProperty("url").GetString()).Distinct().Count(), Is.EqualTo(7));
         }
         foreach (var item in items.Values)
             Assert.That((await _client.GetAsync(item.GetProperty("url").GetString())).StatusCode, Is.EqualTo(HttpStatusCode.OK));
@@ -221,7 +221,7 @@ public class ApiTests
             Assert.That(await lite.Content.ReadAsStringAsync(), Is.EqualTo("glblite"), "the light model is its own file");
             Assert.That(await _client.GetStringAsync(items["glb"].GetProperty("url").GetString()), Is.EqualTo("glbsmall"), "the model is as it was");
         }
-        Assert.That(_runner.Calls, Is.EqualTo(6));
+        Assert.That(_runner.Calls, Is.EqualTo(7));
     }
 
     [Test]
@@ -250,9 +250,10 @@ public class ApiTests
         var id = (await (await _client.PostAsJsonAsync("/spartan-sets", SetBody(5))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         await SetWhenDone(id);
 
-        Assert.That(_runner.Loadouts.Count(l => l.Stance is null), Is.EqualTo(2));
+        Assert.That(_runner.Loadouts.Count(l => l.Stance is null), Is.EqualTo(3), "the neutral pictures and the first-person arms");
         Assert.That(_runner.Loadouts.Count(l => l.Stance == 5), Is.EqualTo(4));
-        Assert.That(_runner.Loadouts.Count(l => l.Output == "glb"), Is.EqualTo(2));
+        Assert.That(_runner.Loadouts.Count(l => l.Output == "glb"), Is.EqualTo(3));
+        Assert.That(_runner.Loadouts.Count(l => l.Size == "fp"), Is.EqualTo(1));
         Assert.That(_runner.Loadouts.Count(l => l.Size == "lite"), Is.EqualTo(1));
         Assert.That(_runner.Loadouts.Count(l => l.Framing == "head"), Is.EqualTo(2));
     }
@@ -267,7 +268,7 @@ public class ApiTests
 
         Assert.That(again.GetProperty("id").GetString(), Is.EqualTo(id));
         Assert.That(again.GetProperty("state").GetString(), Is.EqualTo("done"));
-        Assert.That(_runner.Calls, Is.EqualTo(6));
+        Assert.That(_runner.Calls, Is.EqualTo(7));
     }
 
     [Test]
@@ -632,7 +633,7 @@ public class ApiTests
     }
 
     [Test]
-    public async Task ASetsBody_ReachesAllSixRenders()
+    public async Task ASetsBody_ReachesAllSevenRenders()
     {
         _settings["Render:BodiesPath"] = await BodiesFile();
         Start();
@@ -641,7 +642,7 @@ public class ApiTests
         var id = (await (await _client.PostAsJsonAsync("/spartan-sets", body)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         await SetWhenDone(id);
 
-        Assert.That(_runner.Loadouts.Where(l => l.Output is "png" or "glb").Select(l => (l.BodyType, l.LeftArm)), Has.Exactly(6).EqualTo(("Small", "Full")));
+        Assert.That(_runner.Loadouts.Where(l => l.Output is "png" or "glb").Select(l => (l.BodyType, l.LeftArm)), Has.Exactly(7).EqualTo(("Small", "Full")));
     }
 
     private string Scratch()
@@ -1038,13 +1039,15 @@ public class LoadoutTests
     }
 
     [Test]
-    public void ASetPassesItsVisorToEverySixItems_AndChecksItAgainstTheCatalog()
+    public void ASetPassesItsVisorToEveryItemButTheFirstPersonArms_AndChecksItAgainstTheCatalog()
     {
         var set = new SpartanSetRequest { Core = "x", Stance = 7, Visor = "Alpha" };
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(set.Items().Select(i => i.Loadout.Visor), Has.All.EqualTo("Alpha"));
+            // No visor shows in the first person
+            Assert.That(set.Items().Where(i => i.Name != "fp-arms").Select(i => i.Loadout.Visor), Has.All.EqualTo("Alpha"));
+            Assert.That(set.Items().Single(i => i.Name == "fp-arms").Loadout.Visor, Is.Null);
             Assert.That(set.Validate(OnlyX, JustAlpha), Is.Null);
             Assert.That(set.Validate(OnlyX, JustBeta), Does.Contain("visor"));
             Assert.That(set.Id(), Is.Not.EqualTo((set with { Visor = "Beta" }).Id()));
@@ -1127,6 +1130,69 @@ public class LoadoutTests
         }
     }
 
+    private static readonly CatalogWeapon[] HammerAndSword = [new("Gravity Hammer", "WeaponGravityHammer", [32486], ["1", "2"]), new("Energy Sword", null, [44604], ["9"])];
+
+    [Test]
+    public void ASetsFirstPersonArms_AreItsArmorWithoutStanceOrVisor_HoldingTheHammerAndTheSwordInTheirCoatings()
+    {
+        var set = new SpartanSetRequest
+        {
+            Core = "x", Armor = new() { ["glove"] = "G" }, Coating = "3", Visor = "V", BodyType = "Small", RightArm = "Full", Stance = 7, Size = "full",
+            Weapon = "Gravity Hammer", WeaponCoating = "2", ExtraPoses = SwordPose, WeaponCoatings = new() { ["Energy Sword"] = "9", ["VK78 Commando Rifle"] = "5" },
+        };
+
+        var items = set.Items();
+        var arms = items.Single(i => i.Name == "fp-arms").Loadout;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(items, Has.Count.EqualTo(7));
+            Assert.That(items[^1].Name, Is.EqualTo("glb-lite"));
+            Assert.That((arms.Output, arms.Size, arms.Framing), Is.EqualTo(("glb", "fp", "body")));
+            Assert.That((arms.Core, arms.Armor, arms.Coating, arms.BodyType, arms.RightArm), Is.EqualTo(("x", set.Armor, "3", "Small", "Full")));
+            Assert.That((arms.Stance, arms.Weapon, arms.WeaponCoating, arms.ExtraPoses, arms.Visor), Is.EqualTo(((int?)null, (string?)null, (string?)null, (List<int>?)null, (string?)null)));
+            // The held hammer's coating, the sword's from the list; no other weapon
+            Assert.That(arms.WeaponCoatings, Is.EquivalentTo(new Dictionary<string, string> { ["Gravity Hammer"] = "2", ["Energy Sword"] = "9" }));
+            Assert.That(arms.Validate(OnlyX, null, HammerAndSword), Is.Null);
+            // Neither the stance, the visor nor another weapon's coating makes other arms
+            Assert.That((set with { Stance = 8, Visor = null, ExtraPoses = null }).Items().Single(i => i.Name == "fp-arms").Loadout.Id(), Is.EqualTo(arms.Id()));
+            Assert.That((set with { WeaponCoatings = new() { ["Energy Sword"] = "8" } }).Items().Single(i => i.Name == "fp-arms").Loadout.Id(), Is.Not.EqualTo(arms.Id()));
+            Assert.That((set with { WeaponCoating = "1" }).Items().Single(i => i.Name == "fp-arms").Loadout.Id(), Is.Not.EqualTo(arms.Id()));
+            Assert.That((set with { Coating = "4" }).Items().Single(i => i.Name == "fp-arms").Loadout.Id(), Is.Not.EqualTo(arms.Id()));
+        }
+    }
+
+    [Test]
+    public void ASetWithoutWeaponCoatings_GivesItsArmsTheDefaultHammerAndSword()
+    {
+        var arms = new SpartanSetRequest { Core = "x", Stance = 7, Weapon = "VK78 Commando Rifle", WeaponCoating = "5" }.Items().Single(i => i.Name == "fp-arms").Loadout;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(arms.WeaponCoatings, Is.Empty);
+            Assert.That(arms.Id(), Is.EqualTo(new Loadout { Core = "x", Output = "glb", Size = "fp" }.Id()));
+        }
+    }
+
+    [Test]
+    public void SizeFp_IsAModel_WithNoStanceWeaponOrExtraPoses_AndOnlyTheHammersAndTheSwordsCoatings()
+    {
+        var arms = new Loadout { Core = "x", Output = "glb", Size = "fp", WeaponCoatings = new() { ["Energy Sword"] = "9" } };
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(arms.Validate(OnlyX, null, HammerAndSword), Is.Null);
+            Assert.That((arms with { Output = "png" }).Validate(OnlyX), Is.EqualTo("size fp needs output glb"));
+            Assert.That((arms with { Stance = 1 }).Validate(OnlyX), Does.StartWith("size fp is the first-person arms"));
+            Assert.That((arms with { Weapon = "Gravity Hammer" }).Validate(OnlyX, null, HammerAndSword), Does.StartWith("size fp is the first-person arms"));
+            Assert.That((arms with { ExtraPoses = [11] }).Validate(OnlyX), Does.StartWith("size fp is the first-person arms"));
+            Assert.That((arms with { WeaponCoatings = new() { ["VK78 Commando Rifle"] = "5" } }).Validate(OnlyX), Is.EqualTo("size fp carries only these weapons: Gravity Hammer, Energy Sword"));
+            Assert.That((arms with { WeaponCoatings = new() { ["Energy Sword"] = "1" } }).Validate(OnlyX, null, HammerAndSword), Does.Contain("one of that weapon's coatings"));
+            // The arms' coatings are part of the id, as a model's with extra poses are
+            Assert.That(arms.Id(), Is.Not.EqualTo((arms with { WeaponCoatings = null }).Id()));
+        }
+    }
+
     [Test]
     public void SizeLite_IsForAModel_AndMayHaveExtraPoses()
     {
@@ -1139,7 +1205,7 @@ public class LoadoutTests
             Assert.That((lite with { ExtraPoses = [11] }).Validate(OnlyX), Is.Null);
             Assert.That((lite with { ExtraPoses = [11] }).Validate(OnlyX, null, CommandoAndSword, TwoPoses), Is.Null);
             Assert.That((lite with { ExtraPoses = [13] }).Validate(OnlyX, null, CommandoAndSword, TwoPoses), Does.Contain("extra poses must be stances"));
-            Assert.That((lite with { Size = "tiny" }).Validate(OnlyX), Is.EqualTo("size must be small, full or lite"));
+            Assert.That((lite with { Size = "tiny" }).Validate(OnlyX), Is.EqualTo("size must be small, full, lite or fp"));
             Assert.That((lite with { Size = "full", Framing = "head" }).AsLite(), Is.EqualTo(lite));
             var posed = lite with { ExtraPoses = [11], WeaponCoatings = new() { ["A"] = "1" } };
             Assert.That((posed with { Size = "full", Framing = "head" }).AsLite(), Is.EqualTo(posed), "it keeps the poses and the coatings");

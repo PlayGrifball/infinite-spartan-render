@@ -276,11 +276,11 @@ def part_tiles(np, textures, size):
     return tiles
 
 
-def build_atlas(bpy, np, parts, images, extent_of, body_height):
+def build_atlas(bpy, np, parts, images, extent_of, body_height, atlas=ATLAS):
     """One atlas a map for all the parts, and each part's UVs moved into its square of it: {map: image}. The emit atlas
-    only when a part glows."""
+    only when a part glows. `atlas`: the most the atlas's side may be before the parts' squares are made smaller."""
     limits = [min(images[x]["color"].size) for x in parts]
-    sizes = tile_sizes([extent_of(x) / body_height if body_height else 1.0 for x in parts], limits)
+    sizes = tile_sizes([extent_of(x) / body_height if body_height else 1.0 for x in parts], limits, atlas)
     side, places = pack_tiles(sizes)
     maps = [m for m in MAPS if m != "emit" or any("emit" in images[x] for x in parts)]
     atlases = {m: np.empty((side, side, 4), dtype=np.float32) for m in maps}

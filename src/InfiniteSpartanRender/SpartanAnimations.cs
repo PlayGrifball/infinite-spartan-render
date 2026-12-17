@@ -1,11 +1,15 @@
+using System.Text.Json.Serialization;
+
 namespace InfiniteSpartanRender;
 
-// What gameplay.py is asked for: the clips of one weapon class, with or without the crouched ones.
-public sealed record AnimationsJob(string WeaponClass, bool Crouch);
+// What gameplay.py is asked for: the clips of one weapon class, with or without the crouched ones; or, FirstPerson, the
+// first-person clips of the class (firstperson.py), which have no crouched set of their own.
+public sealed record AnimationsJob(string WeaponClass, bool Crouch,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FirstPerson = false);
 
 public static class SpartanAnimations
 {
-    // The weapon classes gameplay.py knows the clips of (its WEAPON_CLASSES).
+    // The weapon classes gameplay.py knows the clips of (its WEAPON_CLASSES; firstperson.py's GRAPHS has the same).
     public static readonly IReadOnlyList<string> WeaponClasses = ["hammer", "sword", "ball"];
 }
 

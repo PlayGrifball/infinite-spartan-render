@@ -3,13 +3,14 @@ using System.Text;
 
 namespace InfiniteSpartanRender;
 
-// One Spartan: a body PNG and a headshot PNG in a chosen stance and in the neutral one, one GLB with the game rig and both poses as animation clips (neutral, stance),
-// and that GLB's light model (the stance clip only). The body (BodyOptions) is the same in all six renders.
+// One Spartan: a body PNG and a headshot PNG in a chosen stance and in the neutral one, its first-person arms (a GLB), one GLB with the game rig and both poses as animation clips (neutral, stance),
+// and that GLB's light model (the stance clip only). The body (BodyOptions) is the same in all seven renders.
 public sealed record SpartanSetRequest : BodyOptions
 {
     public const int NeutralStance = -1258174396;
     public const string Model = "glb";
     public const string LiteModel = "glb-lite";
+    public const string FirstPersonArms = "fp-arms";
 
     public string Core { get; init; } = "";
     public Dictionary<string, string>? Armor { get; init; } = new();
@@ -26,10 +27,11 @@ public sealed record SpartanSetRequest : BodyOptions
     public List<int>? ExtraPoses { get; init; }
     public Dictionary<string, string>? WeaponCoatings { get; init; }
     public string Size { get; init; } = "small";
-    // asked | background (or left out), as Loadout.Priority: each of an asked set's six renders is taken before the court exports.
+    // asked | background (or left out), as Loadout.Priority: each of an asked set's seven renders is taken before the court exports.
     public string? Priority { get; init; }
 
-    // The six renders: body and head by pose, the one GLB, and its light model (after it: the GLB's run writes both).
+    // The seven renders: body and head by pose, the first-person arms, the one GLB, and its light model (after it: the
+    // GLB's run writes both).
     // A chosen stance equal to the neutral one is the neutral one.
     public IReadOnlyList<(string Name, Loadout Loadout)> Items()
     {
@@ -43,6 +45,8 @@ public sealed record SpartanSetRequest : BodyOptions
             items.Add(($"{pose}-body", basis with { Output = "png", Framing = "body" }));
             items.Add(($"{pose}-head", basis with { Output = "png", Framing = "head" }));
         }
+        // The arms take the set's weapon coatings and, when the stance holds the hammer or the sword, its coating
+        items.Add((FirstPersonArms, (shared with { Weapon = Weapon, WeaponCoating = WeaponCoating, WeaponCoatings = WeaponCoatings }).AsFirstPerson()));
         var withPoses = armed with { ExtraPoses = ExtraPoses, WeaponCoatings = WeaponCoatings };
         items.Add((Model, withPoses with { Output = "glb" }));
         items.Add((LiteModel, withPoses.AsLite()));

@@ -356,9 +356,9 @@ def _rounded(values):
     return [round(x, 7) + 0.0 for x in values]
 
 
-def skeleton_nodes(skeleton):
+def skeleton_nodes(skeleton, armature=ARMATURE):
     """The armature and its bones as nodes at the rest pose: the armature first, each bone at its index plus one."""
-    nodes = [{"name": ARMATURE, "scale": [UNIT] * 3, "children": [i + 1 for i, p in enumerate(skeleton.parents) if p < 0]}]
+    nodes = [{"name": armature, "scale": [UNIT] * 3, "children": [i + 1 for i, p in enumerate(skeleton.parents) if p < 0]}]
     for i, (name, parent, pose) in enumerate(zip(skeleton.names, skeleton.parents, skeleton.rest)):
         pose = upright(pose) if parent < 0 else pose
         node = {"name": name, "translation": _rounded(pose[0:3]), "rotation": _rounded(_xyzw(q_unit(pose[3:7])))}
@@ -409,26 +409,33 @@ def build(data, weapon_class, crouch=False, read=lambda path: Path(path).read_by
     skeleton = next((clip for *_, clip in clips if clip.rest is not None), None)
     if skeleton is None:
         raise NoClips(f"The data folder has no {weapon_class} clips with a rest pose under anims/spartan_armor")
+    animations = [animation(name, layer, loops, clip, skeleton) for name, layer, loops, clip in clips]
+    extras = {
+        "weaponClass": weapon_class,
+        "crouch": crouch,
+        "frameRate": FRAME_RATE,
+        "lowerBodyBones": [name for name in skeleton.names if is_lower(name)],
+        "missing": missing,
+    }
+    return document(skeleton, animations, extras), missing
+
+
+def document(skeleton, animations, extras, armature=ARMATURE):
+    """The GLB of a skeleton (at rest, under the armature) and its clips (Animation), the scene's extras saying what it is."""
     buffers = Buffers()
-    animations = [animation_json(animation(name, layer, loops, clip, skeleton), skeleton, buffers) for name, layer, loops, clip in clips]
+    clips = [animation_json(found, skeleton, buffers) for found in animations]
     views, binary = buffers.views()
     doc = {
         "asset": {"version": "2.0", "generator": "infinite-spartan-render gameplay.py"},
         "scene": 0,
-        "scenes": [{"name": "Scene", "nodes": [0], "extras": {
-            "weaponClass": weapon_class,
-            "crouch": crouch,
-            "frameRate": FRAME_RATE,
-            "lowerBodyBones": [name for name in skeleton.names if is_lower(name)],
-            "missing": missing,
-        }}],
-        "nodes": skeleton_nodes(skeleton),
-        "animations": animations,
+        "scenes": [{"name": "Scene", "nodes": [0], "extras": extras}],
+        "nodes": skeleton_nodes(skeleton, armature),
+        "animations": clips,
         "accessors": buffers.accessors,
         "bufferViews": views,
         "buffers": [{"byteLength": len(binary)}],
     }
-    return glb(doc, binary), missing
+    return glb(doc, binary)
 
 
 def main(argv, data=None):
@@ -439,9 +446,16 @@ def main(argv, data=None):
     weapon_class = job.get("WeaponClass")
     if weapon_class not in WEAPON_CLASSES:
         sys.exit(f"No such weapon class: {weapon_class}")
+    data = data or os.environ.get("ISR_DATA", "/data")
+    # The first-person clips (firstperson.py, beside this script). It imports this file as the module gameplay, which
+    # is not this run's __main__: its NoClips is another class.
+    import firstperson
     try:
-        built, missing = build(data or os.environ.get("ISR_DATA", "/data"), weapon_class, bool(job.get("Crouch")))
-    except NoClips as e:
+        if job.get("FirstPerson"):
+            built, missing = firstperson.build(data, weapon_class)
+        else:
+            built, missing = build(data, weapon_class, bool(job.get("Crouch")))
+    except (NoClips, firstperson.gameplay.NoClips) as e:
         sys.exit(str(e))
     part = Path(f"{out}.{os.getpid()}.part")
     part.write_bytes(built)  # NOSONAR

@@ -42,10 +42,10 @@ POST /spartan-sets
 { "core": "Mark VII", "armor": {}, "coating": "1120495519", "stance": 39388885, "weapon": "VK78 Commando Rifle", "size": "small" }   // stance is required
 -> 202 { "id", "state", "items": [ { "name", "state", "output", "url" } ] }
 
-GET /spartan-sets/{id}    -> the same; state is the worst of the six: failed, else done when all are, else running or queued
+GET /spartan-sets/{id}    -> the same; state is the worst of the seven: failed, else done when all are, else running or queued
 ```
 
-The six items are `glb`, `glb-lite`, `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and our own, scripted here: `Floss` (`blender/floss.py`) and `Dab`, `Salute` (held still), `Wave`, `Teabag`, `Twerk`, `Nod`, `Clap` and `Impatient` (`blender/clips.py`, a table of key poses each), so anyone can pose it or add their own animations; each
+The seven items are `glb`, `glb-lite`, `fp-arms` (the first-person arms, see First person), `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and our own, scripted here: `Floss` (`blender/floss.py`) and `Dab`, `Salute` (held still), `Wave`, `Teabag`, `Twerk`, `Nod`, `Clap` and `Impatient` (`blender/clips.py`, a table of key poses each), so anyone can pose it or add their own animations; each
 `url` is a `/spartans/{id}/file`. They are ordinary jobs (the same cache, queue and limits), so a set whose pieces were
 rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not survive a restart: post again.
 
@@ -133,7 +133,7 @@ entry per region; it wins over `armor` for that region, and a part that matches 
 default piece; `coating` left out gets the default coating; `visor` left out gets the core's default visor, and a title not in the catalog's `visors` is refused.
 
 A body type and the prosthetics are Halo's own options (the names its customization gives a player's `SpartanBody`), and a set
-gives them to all six renders. Each core's theme says which pieces each option puts in place of the base body (Medium, no
+gives them to all seven renders. Each core's theme says which pieces each option puts in place of the base body (Medium, no
 prosthetics): `blender/bodies.json`, taken from the nine themes' `CoreRegionData` (`BodyTypeSmallOverrides`,
 `BodyTypeLargeOverrides`, `Prosthetic{Left,Right}{Arm,Leg}Overrides`; the themes are named in each entry). The body type goes first,
 then each limb, so a prosthetic wins a region both name (a full arm takes the shoulder) and replaces the glove; permutation 0 empties a
@@ -198,6 +198,110 @@ id and file; a model's run writes its waiting light model too (the scene is buil
 which is how a set makes it, and asked for alone it reuses the model's baked textures.
 
 A PNG has a transparent background (RGBA); the scene is still lit by the grey world.
+
+
+## First person
+
+A replay's first-person view, as the game's theater shows it: the watched player's own arms (their gloves, lower and
+upper arms, shoulders and pads in their coating), their Gravity Hammer or Energy Sword in those hands, and the game's
+own first-person animations. Two files: the clips, one a weapon class, and the arms, one a player (a set's `fp-arms`).
+
+```
+GET /first-person-animations/{weaponClass}     // hammer | sword | ball
+-> 200 model/gltf-binary
+-> 503 { "error" } with Retry-After while the file is being made (once; ask again), or when the queue is full
+-> 503 { "error" } without Retry-After when the data folder has no first-person animations; 404 for another weapon class; 500 when making it failed
+```
+
+Made and kept like `/spartan-animations` (the render queue's first class, `<cache>/animations/fp-<weaponClass>-<key>.glb`,
+the key covering `gameplay.py`, `firstperson.py`, `vecmath.py` and the game data). Hammer 628 KB, sword 625 KB, ball 370 KB.
+
+**The skeleton.** No mesh: the node `spartan_fp_Armature` (scale 3.048, Halo units to metres) and the 80 bones of the game's
+first-person model `spartan_fp` (`b_pedestal` the root, `b_base`, the arms and fingers, `b_camera_control`, `b_aim_pitch`,
+`b_aim_yaw`) plus the weapon's root `b_c_root` under `b_r_hand`: the same names, hierarchy, rest pose and scale as the
+`fp-arms` model, so `new AnimationMixer(arms.scene).clipAction(clip)` plays a clip on any player's arms. The files name
+the weapon's root by the hash of its name only (439055045, MurmurHash3 of `b_c_root`). The clips also key the weapon's
+own bones under it, but never move them (each stays at its parent): they are the weapon's business, so they are left out
+and each weapon hangs from `b_c_root` at its model's own origin. The root faces +X with +Y up, as the third-person file.
+
+**The camera.** `b_camera_control` is the eye: put the camera at its world position and turn it so the camera looks along
+the bone's +X with the bone's +Z up (three.js: `camera.quaternion = boneWorldQuaternion * q`, `q` the rotation whose
+matrix has the columns (0, -1, 0), (0, 0, 1), (-1, 0, 0)), and place the arms' root where the player's eye is, turned to
+where they look. The clips move the bone a little (a strike's shake, a landing's dip): following it is the game's camera
+motion. The data has no first-person field of view; the pictures use 78 degrees across, the game's default field of view.
+
+**The clips**, each named by its action (the game's name is `first_person:<action>`, its file
+`anims/spartan_fp/<base|overlay>/anim_<hash>_<graph>.ekuranim`), with `extras` (three.js `clip.userData`): `layer`
+(`base`: a whole pose; `overlay`: added over a base clip; `rest`), `loop`, `duration` (seconds; 30 frames a second):
+
+| clip | layer | what for |
+|---|---|---|
+| `rest` | rest | every bone at its rest pose, one key each: the reference an overlay is added to, `AnimationUtils.makeClipAdditive(overlay, 0, rest)`, then played with `blendMode = AdditiveAnimationBlendMode` |
+| `hold` | base, loop | standing with the weapon: the last pose of `ready`, held (one key a bone). **Ours, not a game clip**: every strike, lunge, dash, evade, clamber and slide starts and ends at this pose, while the game's `idle` of the hammer and the ball is a fidget at a raised pose. `extras.from` is `ready`. Crossfade (about 0.15 s) between it and an action |
+| `idle` | base, loop | the game's idle loop: the sword's is its stance (at the `hold` pose); the hammer's holds the hammer high across the face and the ball's raises the ball (both fidgets, 9 s and 6.7 s) |
+| `moving`, `crouch` | overlay, loop | walking, crouching |
+| `sprint_enter`, `sprint_loop` (loop), `sprint_exit` | base | sprint |
+| `slide_enter`, `slide_loop` (loop), `slide_exit` | base | slide |
+| `evade_front`, `evade_back`, `evade_left`, `evade_right` | base | thruster |
+| `clamber` | base | mantling a ledge |
+| `land_soft`, `land_hard` | overlay | landing |
+| `melee_strike_1`, `melee_strike_2` | base | a strike (the hammer's swing; the ball's punch) |
+| `melee_lunge`, `melee_lunge_airborne`, `melee_lunge_unaimed`, `melee_lunge_unaimed_airborne` | base | a melee lunge at a target, in the air, without one |
+| `melee_dash`, `melee_dash_airborne` | base | the dash before a lunge |
+| `melee_clang` | base | two melee weapons meeting |
+| `ready`, `ready_initial` | base | drawing the weapon; at spawn |
+| `put_away` | base | lowering it |
+| `throw_weapon` | base | throwing the ball |
+
+The scene's `extras` have `weaponClass`, `firstPerson` (true), `graph`, `frameRate` (30), `camera` (`b_camera_control`),
+`weaponRoot` (`b_c_root`) and `missing`: the hammer and the sword have no `throw_weapon`; the ball has no
+`melee_strike_2`, lunges, dashes, `melee_clang` or `ready_initial`. Left out: `throw_grenade` (no grenades in Grifball),
+`look` (the aim, which the camera gives), `weapon_empty`, and the clips whose names are unknown (55 of the hammer's 85,
+51 of the sword's 81, 49 of the ball's 70; among them loops at the `hold` pose and the strikes' recoveries). The hammer's
+strikes and lunges move alike (one swing); a strike ends near `hold`, a viewer crossfades back.
+
+**Which clips a class plays.** Each weapon has a first-person animation graph (`firstperson.GRAPHS`): the hammer
+`storm_fp_gravity_hammer` (-1925568172), the sword `storm_fp_energy_sword` (-308155202), and the ball the oddball's
+`storm_fp_skull` (-2077786621). The ball's is read from the game: the oddball weapon tag (`objects\weapons\multiplayer\odd_ball`)
+depends on that graph, and Forge's Generic Ball (the ball a Grifball map places) has the oddball's looks as its variants
+(`Default` and `Skull`). That Grifball's carried ball is the oddball weapon is inferred from that, not read from the
+game variant (which is not in the data); the clip set fits a carry (idle, sprint, strike, throw), and the third-person
+`ball` class is the oddball's as well. Other graphs (`storm_fp_carriable`, a flag's) carry other objects.
+
+**The arms.** A set's `fp-arms` item, or `POST /spartans` with `"output": "glb", "size": "fp"` (no stance, weapon or extra
+poses; `weaponCoatings` names the hammer's and the sword's coatings, nothing else). A set gives its arms its core, armor,
+parts, coating, body type and prosthetics, and the hammer's and the sword's coatings from `weaponCoatings` (or, when the
+stance holds one of them, `weaponCoating`); no visor or stance, so a player's arms are one file whatever their stance.
+
+- *Pieces.* The loadout's pieces are chosen as for its third-person model, then each region the first-person model has
+  (`l_hand`, `r_hand` (the gloves), `l_lower_arm`, `r_lower_arm`, the upper arms, `l_shoulder`, `r_shoulder`,
+  `l_shoulder_pad`, `r_shoulder_pad`, and a prosthetic's own joints) shows the first-person piece with the same region
+  and permutation ids (`blender/fparms.py`). A pad that is an attachment (Mark VII's) is matched by its name. The
+  first-person model lacks some pieces: it has every Mark VII glove and lower arm and those of the other cores, but
+  only 24 left and 22 right shoulder pads (some cores' own and the kits'), none of Mark VII's attachment pads. **Rule**:
+  a piece it lacks shows the core's default piece of that region, and when it lacks that too, nothing (the log says
+  `FP no piece`); a Mark VII, Yoroi or Mark V [B] wears no pads in first person.
+- *Look.* The pieces take the loadout's coating through Ekur's material pipeline as the armor does, are baked and joined
+  into one skinned mesh named `Arms` on one atlas a map (colour, roughness and metal, normals, light), each piece's square
+  at most 256 px (the light model's tile size).
+- *Weapons.* The Gravity Hammer and the Energy Sword, in their coatings, each one node under `b_c_root`, named and marked
+  as in the light model (`weapon:Gravity Hammer` with `extras: { "weapon": "Gravity Hammer" }`; find it by
+  `userData.weapon`), scale 0 at rest, shown with `visible = true; scale.set(1, 1, 1)`. The node is at the weapon's origin,
+  so when a clip moves `b_c_root` the weapon swings in the hands. A weapon keeps up to 12,000 triangles (the hammer
+  12,000, the sword's handle 4,900) and the sword's two blade meshes half of their own (5,100, `PLAYGRIFBALL_energy_sword`,
+  as in the other models); the arms keep every triangle up to 60,000. The ball is not
+  in the file: a viewer hangs the ball's model (`GET /objects/ball`, centred on its origin) from `b_c_root` the same way;
+  that its centre belongs at the root is unverified (Ekur cannot import the oddball weapon's own model to compare).
+- *Size.* Mark VII with Capaxx gloves 2.8 MB (44,300 triangles), Yoroi 2.7 MB (38,300), Mark V [B] 3.1 MB (47,800), of
+  which the arms are 16,300 to 25,800 triangles, the hammer 12,000 and the sword 10,000; the textures (about 850 KB) are
+  a 1024 px atlas a map and the blade's pictures. A run takes about 100 s with the core imported (four minutes with its import).
+
+```js
+const arms = await loader.loadAsync(setItem("fp-arms").url), clips = await loader.loadAsync("/first-person-animations/hammer");
+const mixer = new THREE.AnimationMixer(arms.scene), clip = name => clips.animations.find(a => a.name === name);
+arms.scene.traverse(o => { if (o.userData.weapon) { const on = o.userData.weapon === "Gravity Hammer"; o.visible = on; o.scale.setScalar(on ? 1 : 0); } });
+mixer.clipAction(clip("hold")).play();   // then crossfade to clip("melee_strike_1") when the film says the player struck
+```
 
 ## Courts
 

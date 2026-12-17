@@ -153,7 +153,7 @@ app.MapGet("/spartan-sets/{id}", (string id, RenderService service) =>
         ? Results.Ok(ToResponse(set))
         : Results.NotFound(new ErrorResponse("No such set. Sets do not survive a restart: POST the request again.")))
     .WithName("GetSpartanSet")
-    .WithSummary("The state of a set and the url of each of its six files")
+    .WithSummary("The state of a set and the url of each of its seven files")
     .Produces<SetResponse>()
     .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
 
@@ -168,6 +168,22 @@ app.MapGet("/spartan-animations/{weaponClass}", (string weaponClass, bool? crouc
 })
     .WithName("GetSpartanAnimations")
     .WithSummary("The game's own Spartan clips for a weapon class (hammer, sword, ball) as an animation-only GLB")
+    .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
+    .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
+    .Produces<ErrorResponse>(StatusCodes.Status500InternalServerError)
+    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+// The game's own first-person clips for a weapon class: the arms' skeleton (as a set's fp-arms model has it) and one clip
+// an action, for the first-person view of a replay. Made and kept like the third-person file.
+app.MapGet("/first-person-animations/{weaponClass}", (string weaponClass, RenderService service, HttpResponse response) =>
+{
+    if (!SpartanAnimations.WeaponClasses.Contains(weaponClass))
+        return Results.NotFound(new ErrorResponse($"No such weapon class; there are: {string.Join(", ", SpartanAnimations.WeaponClasses)}."));
+    return Exported(service.Animations(weaponClass, crouch: false, firstPerson: true), response, $"first-person-animations-{weaponClass}.glb", RenderService.AnimationsFailureMessage,
+        "The data folder has no first-person animations (anims/spartan_fp), so none can be exported.", "The animations are being made; ask again shortly.");
+})
+    .WithName("GetFirstPersonAnimations")
+    .WithSummary("The game's own first-person clips for a weapon class (hammer, sword, ball) as an animation-only GLB of the first-person arms' skeleton")
     .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
     .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
     .Produces<ErrorResponse>(StatusCodes.Status500InternalServerError)

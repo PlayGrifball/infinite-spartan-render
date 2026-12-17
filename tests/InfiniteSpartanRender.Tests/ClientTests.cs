@@ -250,6 +250,21 @@ public class ClientTests
     }
 
     [Test]
+    public async Task FirstPersonAnimations_AreAskedForAgainWhileTheApiMakesThem_ThenDownloaded()
+    {
+        var asked = 0;
+        var stub = new Stub((_, _) => ++asked < 2 ? BeingMade(0) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([5]) });
+
+        var file = await ClientFor(stub).GetFirstPersonAnimationsAsync("sword");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(file, Is.EqualTo(new byte[] { 5 }));
+            Assert.That(stub.Requests.Select(r => (r.Method, r.Path)), Is.EqualTo(Enumerable.Repeat((HttpMethod.Get, "/first-person-animations/sword"), 2)));
+        }
+    }
+
+    [Test]
     public async Task SpartanAnimations_WithTheCrouchedClips_AreAskedForByTheQuery()
     {
         var stub = new Stub((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1]) });

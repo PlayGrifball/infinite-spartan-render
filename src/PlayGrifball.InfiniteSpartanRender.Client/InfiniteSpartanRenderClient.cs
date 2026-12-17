@@ -67,7 +67,7 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
         return await ReadAsync<SpartanCatalog>(response, cancellationToken);
     }
 
-    /// <summary>Asks for the six files of a Spartan: body and head in a stance and in the neutral one, one rigged GLB and its light model.</summary>
+    /// <summary>Asks for the seven files of a Spartan: body and head in a stance and in the neutral one, one rigged GLB and its light model, and its first-person arms.</summary>
     public async Task<SpartanSet> SubmitSetAsync(SpartanSetRequest request, CancellationToken cancellationToken = default)
     {
         using var response = await http.PostAsJsonAsync("spartan-sets", request, Json, cancellationToken);
@@ -107,6 +107,14 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
     /// </summary>
     public Task<byte[]> GetBallAsync(TimeSpan? wait = null, CancellationToken cancellationToken = default)
         => GetMadeFileAsync("objects/ball", wait, cancellationToken);
+
+    /// <summary>
+    /// The game's own first-person clips for a weapon class ("hammer", "sword" or "ball") as one animation-only GLB: the
+    /// skeleton of the first-person arms (a set's "fp-arms" model) and one clip an action ("hold", "melee_strike_1", ...),
+    /// to play on any player's arms by bone name. Made once, waited for as <see cref="GetSpartanAnimationsAsync"/> is.
+    /// </summary>
+    public Task<byte[]> GetFirstPersonAnimationsAsync(string weaponClass, TimeSpan? wait = null, CancellationToken cancellationToken = default)
+        => GetMadeFileAsync($"first-person-animations/{Uri.EscapeDataString(weaponClass)}", wait, cancellationToken);
 
     private async Task<byte[]> GetMadeFileAsync(string path, TimeSpan? wait, CancellationToken cancellationToken)
     {
