@@ -641,9 +641,9 @@ class Paints:
         self.read.append(Path(path).name)
         return self.means.get(Path(path).name)
 
-    def new_tiled(self, name, look, tiles):
+    def new_tiled(self, name, look, tiles, distance=0.0):
         self.made.append(name)
-        return SimpleNamespace(name=name, look=look, tiles=tiles)
+        return SimpleNamespace(name=name, look=look, tiles=tiles, distance=distance)
 
     def tile(self, instance, tiles, scale):
         self.tiled.append((instance, tiles, scale))
@@ -658,7 +658,7 @@ class Paints:
     def areas(self, mesh, scale):
         return [area * scale[0] for area in self.surface.get(mesh.name, [1.0] * max(len(mesh.material_slots), 1))]
 
-    def bake(self, mesh, graphs, size, glow):
+    def bake(self, mesh, graphs, size, glow, work=None):
         self.baked.append((mesh.name, graphs, size, glow))
         return f"pictures {len(self.baked)}"
 
@@ -835,7 +835,7 @@ def test_a_water_object_and_a_mesh_without_a_material_are_neutral_and_not_real(t
     assert forge.WATER.look == forge.NO_MATERIAL.look == forge.NEUTRAL and not forge.WATER.real and not forge.NO_MATERIAL.real
 
 
-@pytest.mark.parametrize("area, size", [(0.0, 64), (-1.0, 64), (4.0, 64), (4.1, 128), (100.0, 512), (1024.0, 1024), (1e9, 1024)])
+@pytest.mark.parametrize("area, size", [(0.0, 64), (-1.0, 64), (4.0, 64), (4.1, 128), (100.0, 512), (1024.0, 512), (1e9, 512)])
 def test_a_picture_is_as_large_as_its_surface_needs_within_limits(area, size):
     assert forge.picture_size(area) == size
 

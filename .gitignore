@@ -4,3 +4,5 @@ TestResults/
 *.user
 .vs/
 clip-review/
+node_modules/
+lcov.info

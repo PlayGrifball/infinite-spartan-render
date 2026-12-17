@@ -191,7 +191,7 @@ for it); then a Spartan render a person asked for (`"priority": "asked"` in the 
 nobody is waiting for). Within a class, the one that came first; nothing that runs is interrupted. The priority is no
 part of a render's id: the same loadout asked for both ways is one render and one file, and a render waiting in the
 background that is then asked for with `"priority": "asked"` moves up to the asked ones. Any other value is a 400. The id is a hash of the map's bytes, the radius (or that there is none), `draco`, the court scripts (`blender/court.py`,
-`blender/forge.py`, `blender/rig.py`), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
+`blender/forge.py`, `blender/rig.py`, `blender/optimize/optimize.mjs` and its lockfile), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
 script or data folder exports it again. An export takes minutes (see below).
 
 Without a `radius` every object of the map is exported: `{ "map": "<base64>" }`. The file is then kilometres wide
@@ -224,7 +224,7 @@ again. The limits are settings like the others (see Settings), with these defaul
 | `CourtMaxQueued` | 2 | courts waiting for the slot (the one being exported is not counted); one more gets 503 with `Retry-After` |
 | `CourtMaxUploads` | 2 | maps being read from their requests at once (each is in memory until it is written to the work folder); one more gets 503 with `Retry-After` |
 
-A whole league map has about 2,000 to 2,200 objects, bakes 170 to 180 pictures of 50 megapixels together and takes
+A whole league map has about 2,000 to 2,200 objects, bakes 170 to 180 pictures of 7 megapixels together and takes
 five to seven minutes; its court at radius 30 to 40 has 250 to 360 objects, 35 pictures of 16 megapixels and takes one
 and a half to three minutes. The defaults leave room several times over and still refuse what no map needs. The map file is
 read by Ekur's reader, which may take a minute over it and no longer. The maps of waiting courts are in the work
@@ -270,13 +270,40 @@ So an engine point (x, y, z) is at (−3.048 y, 3.048 z, −3.048 x) in the file
 `court`, a quarter turn about z and a scale of 3.048 (`forge.ROOT`), above the glTF exporter's own z-up to y-up turn;
 every placed object is a child of it, with the map's own position, rotation and scale.
 
+**The GLB is light enough for a phone.** Pictures and geometry are made small for what a viewer at the court sees of them,
+and nothing is left out: every object of the map is in the file.
+
+- *Picture sizes by distance.* A picture has at most 512 px a side within 30 m of the court's centre (the court's own floor,
+  walls, goals and lines; the ball's middle, else the spawn points', else the origin; distance is on the ground, to the
+  nearest corner of the nearest object that shows the picture), 512 px to 60 m, 256 px to 150 m and 128 px beyond (64 px
+  for a surface under 25 m2). A picture several objects share has the budget of the nearest of them; tiled pictures (a
+  repeated material) too. Exception: a huge surface far off, a mountain kilometres across, fills a view however far it
+  is, so beyond 30 m it has the texels that takes to fill a view (1024 across at its distance, rounded down to a power
+  of two) up to 512 px, where the distance alone would give 128. No picture is above 512 px. A picture is baked at up to
+  four times its final side and scaled down, so a small one has no unpainted texels.
+- *Instances.* Objects that stand only beyond 150 m from the court's centre (to their nearest corner) and share a mesh
+  become one node with `EXT_mesh_gpu_instancing` (`TRANSLATION`, `ROTATION`, `SCALE`), at the top of the scene with
+  world transforms and the first object's name. Nearer objects stay separate named nodes, so a viewer can hide single
+  walls and pieces between the camera and a player. A mirrored object (negative scale) is never instanced.
+- *Compressed meshes.* Positions are 16-bit quantized, the rest as meshopt's high level does, and the meshes are
+  compressed (`EXT_meshopt_compression`, only its standard filters). The node transforms carry the quantization's offset and scale.
+- *What a viewer must do.* The file lists `EXT_meshopt_compression`, `KHR_mesh_quantization` and
+  `EXT_mesh_gpu_instancing` as used and required: all three are built into three.js's `GLTFLoader`, but the viewer
+  must call `setMeshoptDecoder(MeshoptDecoder)` on it. `scene.extras.environment` is kept.
+
+This is `blender/optimize/optimize.mjs`, run by `court.py` with Node in the same image after the export (Node and
+`@gltf-transform` are pinned in `blender/optimize/package-lock.json` and installed at image build: nothing is fetched at
+runtime; the script and the lockfile are part of the court id). It takes a second or two. If it fails or times out (180 s),
+the plain GLB stays and the log says `ISR_COURT_OPTIMIZE_FAILED <reason>`; a Draco court is not optimized. The log also
+says `ISR_COURT_PICTURES` (pictures by side, with their decoded size) and `ISR_COURT_OPTIMIZED` (nodes and draw calls before and after).
+
 **The GLB's materials** are the game's own look wherever the data folder describes it, and a plain grey where it does
 not; nothing is given a made-up colour. Ekur builds a shader graph for a layered material (most Forge objects: up to
 seven swatch layers spread by mask pictures), a layered level material and one of a single colour picture.
 `court.py` has Ekur build that graph in the style the object names, repainted by the map's own material for the object
 (its swatches, palette colours, roughness, forced metal, grime and scratches), and bakes its colours into a picture
 (Cycles, one sample, no light): one for each mesh in each set of materials objects show it in, shared by all of
-them. A picture is a JPEG of 64 to 1024 px a side (32 texels a meter of the largest object that shows it), read
+them. A picture is a JPEG of 64 to 512 px a side (32 texels a meter of the largest object that shows it, at most the budget of its distance, see below), read
 through `TEXCOORD_0`, a fresh unwrap of the mesh (the game's own coordinates tile and overlap); a mesh with no baked
 material has no texture coordinates. A material that gives off light also has its emission baked
 (`emissiveTexture`), at the layer's own colour at most: the game's emissive amounts go far above 1, which a picture

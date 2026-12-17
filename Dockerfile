@@ -51,6 +51,14 @@ ENV DOTNET_ROOT=/usr/share/dotnet \
     BLENDER_USER_RESOURCES=/opt/blenderhome/.config/blender/5.0
 USER runner
 
+# The court GLB's post-export step (blender/optimize): Node and the modules package-lock.json pins (npm checks each against
+# its integrity hash), installed here so that nothing is fetched when a court is exported. Docker Hub's image comes
+# through the mirror that carries the same digest.
+FROM mirror.gcr.io/library/node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS optimize
+WORKDIR /opt/optimize
+COPY blender/optimize/package.json blender/optimize/package-lock.json ./
+RUN npm ci --ignore-scripts --omit=dev
+
 FROM mcr.microsoft.com/dotnet/aspnet:11.0
 RUN apt-get update && apt-get install -y --no-install-recommends libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libegl1 libx11-6 libxext6 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
@@ -60,6 +68,8 @@ COPY --from=blender /opt/blenderhome /opt/blenderhome
 WORKDIR /app
 COPY --from=build /out .
 COPY blender/ blender/
+COPY --from=optimize /usr/local/bin/node /usr/local/bin/node
+COPY --from=optimize /opt/optimize/node_modules blender/optimize/node_modules
 # The Ekur commit joins the render ids (RenderService): another Ekur renders everything again
 ARG EKUR_COMMIT
 RUN echo "${EKUR_COMMIT}" > blender/ekur.version
