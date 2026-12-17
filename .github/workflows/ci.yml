@@ -29,6 +29,9 @@ jobs:
           "$RUNNER_TEMP/py/bin/pip" install --quiet pytest==8.4.2 numpy==1.26.4
           "$RUNNER_TEMP/py/bin/pytest" blender/tests
       # The court GLB's post-export step, on a small synthetic court: the modules are the lockfile's, as in the image
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - run: |
           cd blender/optimize
           npm ci --ignore-scripts

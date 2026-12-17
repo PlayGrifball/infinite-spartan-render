@@ -5,3 +5,4 @@ TestResults/
 .vs/
 clip-review/
 node_modules/
+lcov.info

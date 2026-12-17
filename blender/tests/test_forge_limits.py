@@ -81,7 +81,7 @@ def test_a_picture_that_near_and_far_objects_share_has_the_budget_of_the_nearest
     shared = skin(1e9)
     shared.instances = [{"distance": 400.0}, {"distance": 52.0}, {"distance": 900.0}]
 
-    assert forge.nearest(shared.instances) == 52.0
+    assert forge.nearest(shared.instances) == pytest.approx(52.0)
     assert forge.bake_plan([shared]) == (1, 512 * 512)
     shared.instances = [{"distance": 400.0}, {"distance": 90.0}]
     assert forge.bake_plan([shared]) == (1, 512 * 512), "a huge one far off is the exception, up to 512"

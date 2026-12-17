@@ -64,6 +64,7 @@ jobs:
           /d:sonar.host.url=https://sonarcloud.io
           /d:sonar.scanner.scanAll=true
           /d:sonar.python.coverage.reportPaths=coverage.xml
+          /d:sonar.javascript.lcov.reportPaths=blender/optimize/lcov.info
           /d:sonar.cs.opencover.reportsPaths="TestResults/**/coverage.opencover.xml"
 
       - name: Build
@@ -87,6 +88,17 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/py"
           "$RUNNER_TEMP/py/bin/pip" install --quiet pytest==8.4.2 pytest-cov==7.0.0 numpy==1.26.4
           "$RUNNER_TEMP/py/bin/pytest" blender/tests --cov=blender --cov-report=xml:coverage.xml
+
+      # The court GLB's post-export step (Node, the lockfile's modules), with its coverage
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Test the court optimiser
+        continue-on-error: true
+        working-directory: blender/optimize
+        run: |
+          npm ci --ignore-scripts
+          node --test --experimental-test-coverage --test-coverage-exclude='**/*.test.mjs' --test-reporter=lcov --test-reporter-destination=lcov.info
 
       - name: End analysis
         run: dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
