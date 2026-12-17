@@ -2,6 +2,8 @@
 # and decimated, joined into one skinned mesh whose textures are one atlas a map, and it carries the stance clip only.
 # Blender (bpy, bmesh) and numpy are handed in, so the decisions here test without them.
 
+import rig
+
 # About how many triangles the Spartan keeps, and the weapon it holds: a rifle has more triangles than a suit of armor
 # and is a tenth of its size, so each has its own budget
 TRIANGLES = 19000
@@ -344,26 +346,86 @@ def join(bpy, objects, name, material):
     return first
 
 
-def make(bpy, bmesh, np, body, held, armature, extent_of, weapon_name="weapon"):
-    """Turns the baked scene of a model into the light model and returns the objects to export with the armature.
-    body: the Spartan's baked parts; held: the parts of the weapon the stance holds (an energy sword's blade among
-    them stays a mesh of its own with its own material: its look is the viewer's shader). Every other clip goes; the
-    scene is not usable for the full model after this."""
-    only_clip([armature, *body, *held])
+def weapon_node(name):
+    """The name of a weapon's node in the light model (rig.WEAPON_NODE + the weapon's name)."""
+    return rig.WEAPON_NODE + name
+
+
+def frame_of(placed, rigid):
+    """The group transform, on the grip bone, of a weapon one of whose parts is placed at `placed` (its transform on the
+    bone): that placement's translation and rotation alone (`rigid(location, rotation)` builds the matrix), so the group is
+    at scale 1 whatever scale the hand and the model's units give the part."""
+    location, rotation, _ = placed.decompose()
+    return rigid(location, rotation)
+
+
+def local_of(frame, placed):
+    """A part's transform inside its weapon's group: where it is placed (on the bone), seen from the group's frame."""
+    return frame.inverted() @ placed
+
+
+def strip_clips(objects):
+    """Every clip of these objects gone: a weapon's parts stand still inside its group."""
+    for obj in objects:
+        if obj.animation_data:
+            obj.animation_data_clear()
+
+
+def group_weapon(bpy, armature, name, members, grip, rests, bone):
+    """A weapon's node: an empty on the grip bone at `grip` (at scale 1: the exporter works out its parts' own transforms
+    from it, which it cannot at scale 0; rig.add_weapon_extras hides the node in the file) holding the weapon's parts at their
+    own transforms (`rests`)."""
+    group = bpy.data.objects.new(weapon_node(name), None)
+    bpy.context.scene.collection.objects.link(group)
+    group.parent = armature
+    group.parent_type = "BONE"
+    group.parent_bone = bone
+    group.rotation_mode = "QUATERNION"
+    group.matrix_basis = grip
+    for member in members:
+        member.parent = group
+        member.parent_type = "OBJECT"
+        member.parent_bone = ""
+        member.matrix_basis = rests[member]
+    return group
+
+
+def key_stance(groups, shown, key, new_action):
+    """The stance clip shows the weapon the stance holds (its group, keyed at full size for the clip); the other groups have
+    no key. `key` is rig.key_clip. (In the file every group is at scale 0 outside the clip.)"""
+    for name, group in groups.items():
+        if name == shown:
+            key(group, CLIP, True, new_action, tuple(group.scale))
+
+
+def make(bpy, bmesh, np, body, weapons, armature, extent_of, bone):
+    """Turns the baked scene of a model into the light model and returns (the objects to export with the armature, the
+    groups {weapon name: the weapon's node}). body: the Spartan's baked parts; weapons: [(name, parts, grip, rests)],
+    each weapon's baked parts (an energy sword's blade among them stays a mesh of its own with its own material: its
+    look is the viewer's shader), the group's transform on the bone, and each part's own transform. Every clip of the
+    Spartan but the stance goes, and every clip of a weapon; the scene is not usable for the full model after this."""
+    only_clip([armature, *body])
+    strip_clips([x for _, parts, _, _ in weapons for x in parts])
     bpy.context.view_layer.update()
+    held = [x for _, parts, _, _ in weapons for x in parts]
     images = {x: baked_images(x.material_slots[0].material if x.material_slots else None) for x in [*body, *held]}
-    plain = [x for x in held if images[x] is None]
     parts = [x for x in [*body, *held] if images[x] is not None]
     body_height = extent_of([x for x in body if images[x] is not None])
-    for group, total, floor in (([x for x in parts if x in body], TRIANGLES, PART_FLOOR), ([x for x in parts if x in held], WEAPON_TRIANGLES, WEAPON_PART_FLOOR)):
+    groups = [([x for x in body if images[x] is not None], TRIANGLES, PART_FLOOR)]
+    groups += [([x for x in weapon_parts if images[x] is not None], WEAPON_TRIANGLES, WEAPON_PART_FLOOR) for _, weapon_parts, _, _ in weapons]
+    for group, total, floor in groups:
         for obj, ratio in zip(group, keep_ratios([triangles(x.data.polygons) for x in group], total, floor)):
             simplify(bpy, bmesh, obj, ratio)
-    for obj in plain:
+    for obj in [x for x in held if images[x] is None]:
         simplify(bpy, bmesh, obj, BLADE_RATIO)
     layer = parts[0].data.uv_layers.active.name
     material = atlas_material(bpy, build_atlas(bpy, np, parts, images, lambda x: extent_of([x]), body_height), layer)
-    made = [join(bpy, [x for x in body if images[x] is not None], "Spartan", material)]
-    weapon = [x for x in held if images[x] is not None]
-    if weapon:
-        made.append(join(bpy, weapon, weapon_name, material))
-    return made + plain
+    # What stays a mesh of its own is listed before the joins: a part joined into another is gone
+    plain = [[x for x in weapon_parts if images[x] is None] for _, weapon_parts, _, _ in weapons]
+    made = [join(bpy, groups[0][0], "Spartan", material)]
+    nodes = {}
+    for (name, _, grip, rests), (baked, _, _), alone in zip(weapons, groups[1:], plain):
+        members = ([join(bpy, baked, name, material)] if baked else []) + alone
+        nodes[name] = group_weapon(bpy, armature, name, members, grip, rests, bone)
+        made += [nodes[name], *members]
+    return made, nodes

@@ -1506,3 +1506,30 @@ def test_a_loaded_own_clip_leaves_the_rig_as_keying_does():
     bone = SimpleNamespace(rotation_mode="XYZ", matrix_basis="posed")
     rig.keyed_rig_state([bone], "identity")
     assert (bone.rotation_mode, bone.matrix_basis) == ("QUATERNION", "identity")
+
+
+def test_a_weapons_node_is_found_by_its_extras_not_its_name_and_is_hidden():
+    doc = {"asset": {"version": "2.0"}, "nodes": [{"name": "Spartan"}, {"name": "weapon:Gravity Hammer", "scale": [1, 1, 1]}, {"name": "weapon:Energy Sword"}, {"name": "weapon:Gravity Hammer.001"}]}
+
+    out, _ = read_glb(rig.mark_weapons(glb(doc, b"geom"), ["Gravity Hammer", "Energy Sword", "Skewer"]))
+
+    assert out["nodes"][1]["extras"] == {"weapon": "Gravity Hammer"} and out["nodes"][2]["extras"] == {"weapon": "Energy Sword"}
+    assert "extras" not in out["nodes"][0] and "extras" not in out["nodes"][3], "only the node of that exact name"
+    assert out["nodes"][1]["scale"] == out["nodes"][2]["scale"] == [0, 0, 0], "hidden"
+    assert "scale" not in out["nodes"][0] and "scale" not in out["nodes"][3]
+    assert read_glb(rig.mark_weapons(glb(doc, b"geom"), ["Gravity Hammer"]))[1] == b"geom"
+
+
+def test_a_glb_without_weapons_is_unchanged_by_their_extras():
+    data = glb({"asset": {"version": "2.0"}, "nodes": [{"name": "Spartan"}]})
+
+    assert rig.mark_weapons(data, []) == data
+    assert rig.mark_weapons(data, ["Skewer"]) == data
+
+
+def test_each_weapon_is_placed_by_the_first_pose_that_holds_it_unless_one_already_does():
+    poses = [("Captain's Pride", -1, "Energy Sword"), ("Wave", 2, None), ("Clean Cut", 3, "Energy Sword"), ("War Club", 4, "Gravity Hammer"), ("Rifle", 5, "VK78 Commando Rifle")]
+
+    assert rig.placing_poses(poses, {"VK78 Commando Rifle"}) == [("Captain's Pride", -1, "Energy Sword"), ("War Club", 4, "Gravity Hammer")]
+    assert rig.placing_poses(poses, set()) == [poses[0], poses[3], poses[4]]
+    assert rig.placing_poses([], {"x"}) == []

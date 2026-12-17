@@ -48,7 +48,9 @@ public sealed record SpartanLoadout : SpartanBodyOptions
 
     /// <summary>
     /// <c>small</c> or <c>full</c>; a <c>glb</c> can also be <see cref="Lite"/>: the light model, for a viewer that shows several
-    /// Spartans at once (a few MB: about 22,000 triangles in one skinned mesh, one small texture atlas, the <c>stance</c> clip only).
+    /// Spartans at once (a few MB: about 19,000 triangles in one skinned mesh, one small texture atlas, the <c>stance</c> clip only).
+    /// It carries its stance's weapon and the weapons of <c>ExtraPoses</c> (in <c>WeaponCoatings</c>), each a node under the right-hand grip bone whose
+    /// <c>extras</c> (three.js: <c>userData</c>) say <c>{ "weapon": name }</c>, hidden (scale 0) until a viewer shows it.
     /// </summary>
     public string Size { get; init; } = "small";
 

@@ -70,8 +70,8 @@ lite_only = output == "glb" and loadout.get("Size") == "lite"
 lite_path = (out if lite_only else more.get("lite")) if output == "glb" else None
 weapon = loadout.get("Weapon") or ""
 weapon_coating = loadout.get("WeaponCoating") or ""
-# A model can carry more poses of poses.json as clips (by stance id), each holding its weapon in the coating WeaponCoatings names
-extra_poses = set(loadout.get("ExtraPoses") or []) if output == "glb" and not lite_only else set()
+# A model can carry more poses of poses.json as clips (by stance id), each holding its weapon in the coating WeaponCoatings names; the light model carries those weapons, hidden
+extra_poses = set(loadout.get("ExtraPoses") or []) if output == "glb" else set()
 weapon_coatings = loadout.get("WeaponCoatings") or {}
 
 addon_utils.enable(MOD, default_set=True)
@@ -503,6 +503,10 @@ def place_weapon(entry):
         x.matrix_world = hand @ rest
 
 
+# Where each weapon is in the hand, as its parts' transforms on the grip bone: the light model carries every weapon there
+placed = {}
+
+
 # Which weapon each clip holds: the player's in their stance, none in the neutral pose, each listed pose its own
 clip_weapon = {"neutral": None, "stance": weapon or None, **{title: w for title, _, w in pose_list}}
 
@@ -515,6 +519,7 @@ def posed(name):
         shown = clip_weapon.get(name) == wname
         if shown:
             place_weapon(entry)
+            placed.setdefault(wname, {x: x.matrix_basis.copy() for x in entry["rests"]})
         for x, rest in entry["rests"].items():
             rig.key_clip(x, name, shown, bpy.data.actions.new, full=tuple(rest.to_scale()))
 
@@ -535,9 +540,11 @@ if output == "glb":
         x.parent, x.parent_type, x.parent_bone = armature, "BONE", rig.WEAPON_BONE
     bpy.context.view_layer.update()
     rig.set_frame_rate(sc)
-    # The light model carries the stance alone: made on its own, no other clip is keyed
+    # The light model made on its own keys the stance and, to place each other weapon in the hand, the first pose that holds it
     every_clip = [("neutral", neutral_path), ("stance", stance_path), *pose_paths, *[(name, None) for name in OWN_CLIPS]]
-    rig.add_pose_clips(armature, [(lite.CLIP, stance_path)] if lite_only else every_clip, load_clip, posed)
+    placing = {title for title, _, _ in rig.placing_poses(pose_list, {weapon} if weapon else set())}
+    lite_clips = [(lite.CLIP, stance_path), *[(title, path) for title, path in pose_paths if title in placing]]
+    rig.add_pose_clips(armature, lite_clips if lite_only else every_clip, load_clip, posed)
 else:
     load_clip(stance_path, "stance")
     sc.frame_set(1)
@@ -728,14 +735,24 @@ def export_model(path, objects, texture, **options):
 
 def export_lite(path):
     # The baked scene made light, then exported as the model is. It ends the scene's use for the full model, so it
-    # comes last.
-    shown = [x for x in weapon_of if weapon_of[x][0] == weapon]
-    # The weapons of the other poses are in none of its clips
-    lite.only_clip(weapon_of)
+    # comes last. Every weapon the model holds goes in as a group on the grip bone, at the place it has in the hand.
+    lite.strip_clips(weapon_of)
+    weapons = []
+    def rigid(location, rotation):
+        return mathutils.Matrix.LocRotScale(location, rotation, mathutils.Vector((1, 1, 1)))
+
+    for name in held:
+        for x, basis in placed[name].items():
+            x.matrix_basis = basis
+        frame = lite.frame_of(next(iter(placed[name].values())), rigid)
+        weapons.append((name, list(placed[name]), frame, {x: lite.local_of(frame, basis) for x, basis in placed[name].items()}))
     body = [x for x in keep if x not in weapon_of]
-    light = lite.make(bpy, bmesh, numpy, body, shown, armature, extent, weapon or "weapon")
+    light, groups = lite.make(bpy, bmesh, numpy, body, weapons, armature, extent, rig.WEAPON_BONE)
+    lite.key_stance(groups, weapon, rig.key_clip, bpy.data.actions.new)
     rig.select_only(bpy.data.objects, [])
     export_model(path, light, lite.TILE, **lite.EXPORT)
+    glb = Path(path)
+    glb.write_bytes(rig.mark_weapons(glb.read_bytes(), list(groups)))  # NOSONAR - the path the service gave this run, which the exporter just wrote
 
 
 if output == "glb":

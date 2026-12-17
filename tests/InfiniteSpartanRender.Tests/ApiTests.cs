@@ -167,7 +167,6 @@ public class ApiTests
     [TestCase("""{"core":"Mark VII","output":"obj","size":"small"}""")]
     [TestCase("""{"core":"Mark VII","output":"png","size":"huge"}""")]
     [TestCase("""{"core":"Mark VII","output":"png","size":"lite"}""", Description = "the light model is a model")]
-    [TestCase("""{"core":"Mark VII","output":"glb","size":"lite","extraPoses":[1]}""", Description = "the light model has the stance clip only")]
     [TestCase("""{"core":"Mark VII","coating":"1; rm -rf /","output":"png","size":"small"}""")]
     [TestCase("""{"core":"Mark VII","coating":"12345678901234","output":"png","size":"small"}""")]
     [TestCase("""{"core":"Mark VII","framing":"legs"}""")]
@@ -1104,7 +1103,7 @@ public class LoadoutTests
     }
 
     [Test]
-    public void ASetsLightModel_IsItsModelInSizeLite_TheSameWhateverTheSetsSizeOrExtraPoses()
+    public void ASetsLightModel_IsItsModelInSizeLite_TheSameWhateverTheSetsSize_AndCarriesTheModelsExtraPoses()
     {
         var set = new SpartanSetRequest { Core = "x", Stance = 7, Weapon = "VK78 Commando Rifle", Coating = "3", BodyType = "Small", Size = "full" };
 
@@ -1118,13 +1117,18 @@ public class LoadoutTests
             Assert.That(lite, Is.EqualTo(model with { Size = "lite" }));
             Assert.That(lite, Is.EqualTo(model.AsLite()));
             Assert.That(lite.Id(), Is.Not.EqualTo(model.Id()));
-            Assert.That((set with { Size = "small", ExtraPoses = SwordPose }).Items()[^1].Loadout.Id(), Is.EqualTo(lite.Id()));
+            Assert.That((set with { Size = "small" }).Items()[^1].Loadout.Id(), Is.EqualTo(lite.Id()));
+            var posed = (set with { ExtraPoses = SwordPose, WeaponCoatings = new() { ["Energy Sword"] = "9" } }).Items();
+            Assert.That(posed[^1].Loadout.ExtraPoses, Is.EqualTo(SwordPose), "the light model carries the weapons of the extra poses");
+            Assert.That(posed[^1].Loadout.WeaponCoatings, Is.EqualTo(new Dictionary<string, string> { ["Energy Sword"] = "9" }), "in their coatings");
+            Assert.That(posed[^1].Loadout, Is.EqualTo(posed.Single(i => i.Name == "glb").Loadout with { Size = "lite" }));
+            Assert.That(posed[^1].Loadout.Id(), Is.Not.EqualTo(lite.Id()), "a stored light model without them is made again");
             Assert.That(lite.Validate(OnlyX, null, JustCommando), Is.Null);
         }
     }
 
     [Test]
-    public void SizeLite_IsForAModel_WithoutExtraPoses()
+    public void SizeLite_IsForAModel_AndMayHaveExtraPoses()
     {
         var lite = new Loadout { Core = "x", Output = "glb", Size = "lite" };
 
@@ -1132,9 +1136,14 @@ public class LoadoutTests
         {
             Assert.That(lite.Validate(OnlyX), Is.Null);
             Assert.That((lite with { Output = "png" }).Validate(OnlyX), Is.EqualTo("size lite needs output glb"));
-            Assert.That((lite with { ExtraPoses = [11] }).Validate(OnlyX), Does.StartWith("extra poses need size small or full"));
+            Assert.That((lite with { ExtraPoses = [11] }).Validate(OnlyX), Is.Null);
+            Assert.That((lite with { ExtraPoses = [11] }).Validate(OnlyX, null, CommandoAndSword, TwoPoses), Is.Null);
+            Assert.That((lite with { ExtraPoses = [13] }).Validate(OnlyX, null, CommandoAndSword, TwoPoses), Does.Contain("extra poses must be stances"));
             Assert.That((lite with { Size = "tiny" }).Validate(OnlyX), Is.EqualTo("size must be small, full or lite"));
-            Assert.That((lite with { Size = "full", Framing = "head", ExtraPoses = [11], WeaponCoatings = new() { ["A"] = "1" } }).AsLite(), Is.EqualTo(lite));
+            Assert.That((lite with { Size = "full", Framing = "head" }).AsLite(), Is.EqualTo(lite));
+            var posed = lite with { ExtraPoses = [11], WeaponCoatings = new() { ["A"] = "1" } };
+            Assert.That((posed with { Size = "full", Framing = "head" }).AsLite(), Is.EqualTo(posed), "it keeps the poses and the coatings");
+            Assert.That(posed.Id(), Is.Not.EqualTo(lite.Id()));
         }
     }
 
@@ -1179,7 +1188,7 @@ public class LoadoutTests
     }
 
     [Test]
-    public void ASetGivesItsExtraPosesAndTheWeaponCoatingsToItsModelOnly()
+    public void ASetGivesItsExtraPosesAndTheWeaponCoatingsToItsModelAndItsLightModelOnly()
     {
         var set = new SpartanSetRequest { Core = "x", Stance = 7, ExtraPoses = SwordPose, WeaponCoatings = new() { ["Energy Sword"] = "9" } };
 
@@ -1187,8 +1196,9 @@ public class LoadoutTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That((items["glb"].ExtraPoses, items["glb"].WeaponCoatings), Is.EqualTo((set.ExtraPoses, set.WeaponCoatings)));
-            foreach (var name in new[] { "stance-body", "stance-head", "neutral-body", "neutral-head", "glb-lite" })
+            foreach (var name in new[] { "glb", "glb-lite" })
+                Assert.That((items[name].ExtraPoses, items[name].WeaponCoatings), Is.EqualTo((set.ExtraPoses, set.WeaponCoatings)), name);
+            foreach (var name in new[] { "stance-body", "stance-head", "neutral-body", "neutral-head" })
                 Assert.That((items[name].ExtraPoses, items[name].WeaponCoatings), Is.EqualTo(((List<int>?)null, (Dictionary<string, string>?)null)), name);
             Assert.That(set.Validate(OnlyX, null, CommandoAndSword, TwoPoses), Is.Null);
             Assert.That((set with { WeaponCoatings = new() { ["Nope"] = "1" } }).Validate(OnlyX, null, CommandoAndSword, TwoPoses), Does.Contain("weapon coatings"));

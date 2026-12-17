@@ -43,8 +43,9 @@ public sealed record SpartanSetRequest : BodyOptions
             items.Add(($"{pose}-body", basis with { Output = "png", Framing = "body" }));
             items.Add(($"{pose}-head", basis with { Output = "png", Framing = "head" }));
         }
-        items.Add((Model, armed with { Output = "glb", ExtraPoses = ExtraPoses, WeaponCoatings = WeaponCoatings }));
-        items.Add((LiteModel, armed.AsLite()));
+        var withPoses = armed with { ExtraPoses = ExtraPoses, WeaponCoatings = WeaponCoatings };
+        items.Add((Model, withPoses with { Output = "glb" }));
+        items.Add((LiteModel, withPoses.AsLite()));
         return items;
     }
 

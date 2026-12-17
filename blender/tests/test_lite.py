@@ -465,27 +465,133 @@ def test_joined_parts_are_one_object_with_the_one_material():
     assert joined == [{"active_object": first, "object": first, "selected_objects": [first, second], "selected_editable_objects": [first, second]}, "join"]
     assert alone is second and second.name == "weapon", "one part needs no join"
 
+class Matrix:
+    # What a transform needs here: composed with @ and undone with inverted()
+    def __init__(self, *steps):
+        self.steps = steps
 
-def test_the_light_model_is_the_spartan_the_held_weapon_and_a_blade_as_it_is(monkeypatch):
+    def __matmul__(self, other):
+        return Matrix(*self.steps, *other.steps)
+
+    def inverted(self):
+        return Matrix(*[("inverse", s) for s in reversed(self.steps)])
+
+    def decompose(self):
+        return ("location of", self.steps), ("rotation of", self.steps), ("scale of", self.steps)
+
+    def __eq__(self, other):
+        return self.steps == other.steps
+
+
+def test_a_weapons_frame_is_its_placements_translation_and_rotation_without_the_scale():
+    frame = lite.frame_of(Matrix("placed"), lambda location, rotation: Matrix("frame", location, rotation))
+
+    assert frame == Matrix("frame", ("location of", ("placed",)), ("rotation of", ("placed",)))
+
+
+def test_a_part_inside_the_group_is_its_placement_seen_from_the_groups_frame():
+    assert lite.local_of(Matrix("frame"), Matrix("placed")) == Matrix(("inverse", "frame"), "placed")
+
+
+def _scene():
+    made, linked = [], []
+
+    def new(name, data):
+        obj = Part(name=name, data=data, parent=None, parent_type="BONE", parent_bone="b_r_grip", rotation_mode="XYZ", scale=(1, 1, 1), matrix_basis=None)
+        made.append(obj)
+        return obj
+
+    blender = SimpleNamespace(data=SimpleNamespace(objects=SimpleNamespace(new=new)),
+                              context=SimpleNamespace(scene=SimpleNamespace(collection=SimpleNamespace(objects=SimpleNamespace(link=linked.append))),
+                                                      view_layer=SimpleNamespace(update=lambda: None)))
+    return blender, made, linked
+
+
+def test_a_weapon_is_a_hidden_group_on_the_grip_bone_holding_its_parts_at_their_own_transforms():
+    blender, made, linked = _scene()
+    armature = Part(name="armature")
+    mesh = Part(name="Gravity Hammer", parent=armature, parent_type="BONE", parent_bone="b_r_grip", matrix_basis=None)
+    blade = Part(name="blade", parent=armature, parent_type="BONE", parent_bone="b_r_grip", matrix_basis=None)
+
+    group = lite.group_weapon(blender, armature, "Gravity Hammer", [mesh, blade], "grip", {mesh: "rest-mesh", blade: "rest-blade"}, "b_r_grip")
+
+    assert group is made[0] and linked == [group]
+    assert group.name == "weapon:Gravity Hammer" == lite.weapon_node("Gravity Hammer")
+    assert (group.parent, group.parent_type, group.parent_bone) == (armature, "BONE", "b_r_grip")
+    assert group.matrix_basis == "grip" and group.scale == (1, 1, 1) and group.rotation_mode == "QUATERNION"
+    for part, rest in ((mesh, "rest-mesh"), (blade, "rest-blade")):
+        assert (part.parent, part.parent_type, part.parent_bone, part.matrix_basis) == (group, "OBJECT", "", rest)
+
+
+def test_only_the_stance_weapon_is_keyed_in_the_stance_clip():
+    keyed = []
+
+    def key(obj, clip, shown, new_action, full):
+        keyed.append((obj.name, clip, shown, full))
+
+    hammer, sword = Part(name="hammer", scale=(1, 1, 1)), Part(name="sword", scale=(1, 1, 1))
+    lite.key_stance({"Gravity Hammer": hammer, "Energy Sword": sword}, "Energy Sword", key, "new-action")
+
+    assert keyed == [("sword", "stance", True, (1, 1, 1))], "shown at full size, in the clip only"
+
+
+def test_no_weapon_shows_when_the_stance_holds_none():
+    keyed = []
+    lite.key_stance({"Gravity Hammer": Part(name="h", scale=(0, 0, 0))}, "", lambda *a: keyed.append(a), "new-action")
+
+    assert keyed == []
+
+
+class Animated(Part):
+    def animation_data_clear(self):
+        self.animation_data = None
+
+
+def test_the_light_model_is_the_spartan_each_weapon_in_its_group_and_a_blade_as_it_is(monkeypatch):
     def part(name, faces, baked=True):
-        return Part(name=name, baked=baked, animation_data=None, material_slots=[SimpleNamespace(material=name)],
+        return Animated(name=name, baked=baked, animation_data=SimpleNamespace(nla_tracks=Tracks()), material_slots=[SimpleNamespace(material=name)],
                     data=SimpleNamespace(polygons=[SimpleNamespace(vertices=(0, 1, 2))] * faces, uv_layers=SimpleNamespace(active=SimpleNamespace(name="bake"))))
 
-    helmet, chest, hilt, blade = part("helmet", 30000), part("chest", 10000), part("hilt", 6000), part("blade", 800, baked=False)
+    helmet, chest, hilt, blade, head, handle = part("helmet", 30000), part("chest", 10000), part("hilt", 6000), part("blade", 800, baked=False), part("head", 9000), part("handle", 3000)
     armature = SimpleNamespace(animation_data=None)
-    by_material = {p.name: p for p in (helmet, chest, hilt, blade)}
-    simplified, atlased, joins = [], [], []
+    by_material = {p.name: p for p in (helmet, chest, hilt, blade, head, handle)}
+    simplified, atlased, joins, grouped = [], [], [], []
     monkeypatch.setattr(lite, "baked_images", lambda material: {"color": material} if by_material[material].baked else None)
     monkeypatch.setattr(lite, "simplify", lambda bpy, bmesh, obj, ratio: simplified.append((obj.name, ratio)))
     monkeypatch.setattr(lite, "build_atlas", lambda bpy, np, parts, images, extent_of, height: atlased.append(([p.name for p in parts], extent_of(parts[0]), height)) or "atlases")
     monkeypatch.setattr(lite, "atlas_material", lambda bpy, atlases, layer: (atlases, layer))
     monkeypatch.setattr(lite, "join", lambda bpy, objects, name, material: joins.append(([o.name for o in objects], name, material)) or objects[0])
+    monkeypatch.setattr(lite, "group_weapon", lambda bpy, arm, name, members, grip, rests, bone: grouped.append((name, [m.name for m in members], grip, bone)) or f"group {name}")
     blender = SimpleNamespace(context=SimpleNamespace(view_layer=SimpleNamespace(update=lambda: None)))
+    weapons = [("Energy Sword", [hilt, blade], "sword-grip", {}), ("Gravity Hammer", [head, handle], "hammer-grip", {})]
 
-    made = lite.make(blender, "bmesh", "np", [helmet, chest], [hilt, blade], armature, lambda objs: float(len(objs)), "Energy Sword")
+    made, groups = lite.make(blender, "bmesh", "np", [helmet, chest], weapons, armature, lambda objs: float(len(objs)), "b_r_grip")
 
     assert simplified == [("helmet", pytest.approx(lite.TRIANGLES / 40000)), ("chest", pytest.approx(lite.TRIANGLES / 40000)),
-                          ("hilt", pytest.approx(lite.WEAPON_TRIANGLES / 6000)), ("blade", lite.BLADE_RATIO)]
-    assert atlased == [(["helmet", "chest", "hilt"], 1.0, 2.0)]
-    assert joins == [(["helmet", "chest"], "Spartan", ("atlases", "bake")), (["hilt"], "Energy Sword", ("atlases", "bake"))]
-    assert made == [helmet, hilt, blade]
+                          ("hilt", pytest.approx(0.5)), ("head", pytest.approx(0.25)), ("handle", pytest.approx(0.25)), ("blade", lite.BLADE_RATIO)]
+    assert atlased == [(["helmet", "chest", "hilt", "head", "handle"], 1.0, 2.0)]
+    assert joins == [(["helmet", "chest"], "Spartan", ("atlases", "bake")), (["hilt"], "Energy Sword", ("atlases", "bake")), (["head", "handle"], "Gravity Hammer", ("atlases", "bake"))]
+    assert grouped == [("Energy Sword", ["hilt", "blade"], "sword-grip", "b_r_grip"), ("Gravity Hammer", ["head"], "hammer-grip", "b_r_grip")]
+    assert groups == {"Energy Sword": "group Energy Sword", "Gravity Hammer": "group Gravity Hammer"}
+    assert made == [helmet, "group Energy Sword", hilt, blade, "group Gravity Hammer", head]
+    assert all(x.animation_data is None for x in (hilt, blade, head, handle)), "a weapon's clips go: its group has the stance clip"
+
+
+def test_each_weapon_has_a_triangle_budget_of_its_own(monkeypatch):
+    def part(name, faces):
+        return Part(name=name, animation_data=None, material_slots=[SimpleNamespace(material=name)],
+                    data=SimpleNamespace(polygons=[SimpleNamespace(vertices=(0, 1, 2))] * faces, uv_layers=SimpleNamespace(active=SimpleNamespace(name="bake"))))
+
+    body, big, small = part("body", 30000), part("big", 12000), part("small", 6000)
+    simplified = []
+    monkeypatch.setattr(lite, "baked_images", lambda material: {"color": material})
+    monkeypatch.setattr(lite, "simplify", lambda bpy, bmesh, obj, ratio: simplified.append((obj.name, ratio)))
+    monkeypatch.setattr(lite, "build_atlas", lambda *a: "atlases")
+    monkeypatch.setattr(lite, "atlas_material", lambda *a: "material")
+    monkeypatch.setattr(lite, "join", lambda bpy, objects, name, material: objects[0])
+    monkeypatch.setattr(lite, "group_weapon", lambda *a: "group")
+    blender = SimpleNamespace(context=SimpleNamespace(view_layer=SimpleNamespace(update=lambda: None)))
+
+    lite.make(blender, "bmesh", "np", [body], [("A", [big], 1, {}), ("B", [small], 2, {})], SimpleNamespace(animation_data=None), lambda objs: 1.0, "bone")
+
+    assert simplified == [("body", pytest.approx(lite.TRIANGLES / 30000)), ("big", pytest.approx(lite.WEAPON_TRIANGLES / 12000)), ("small", pytest.approx(lite.WEAPON_TRIANGLES / 6000))]

@@ -832,6 +832,35 @@ def pose_clips(poses, weapons):
     return [(p["pose"], p["stance"], by_tag.get(p["weaponTag"])) for p in poses]
 
 
+def placing_poses(poses, placed):
+    """The poses that place the weapons of a light model: each weapon's first pose (title, stance, weapon from
+    pose_clips) in the list, but not a weapon in `placed` (the stance's weapon is placed by the stance)."""
+    first = {}
+    for pose in poses:
+        if pose[2] and pose[2] not in placed:
+            first.setdefault(pose[2], pose)
+    return list(first.values())
+
+
+# The node of a weapon in the light model is named WEAPON_NODE + the weapon's name; its extras say which weapon it is
+# (a viewer's loader may rename a node, extras stay as they are)
+WEAPON_NODE = "weapon:"
+
+
+def mark_weapons(data, names):
+    """The GLB with `extras: {"weapon": name}` on the node WEAPON_NODE + name of each weapon in `names`, and each of those nodes
+    hidden: at scale 0 (a clip that shows one scales it up)."""
+    doc, binary = _glb_chunks(data)
+    found = False
+    for node in doc.get("nodes", []):
+        name = node.get("name", "")
+        if name.startswith(WEAPON_NODE) and name[len(WEAPON_NODE):] in names:
+            node["extras"] = {"weapon": name[len(WEAPON_NODE):]}
+            node["scale"] = [0, 0, 0]
+            found = True
+    return _glb(doc, binary) if found else data
+
+
 ENERGY_SWORD_EXTENSION = "PLAYGRIFBALL_energy_sword"
 # The blade samples its palette and its reveal gradient clamped, its masks and flowing layers repeated
 _CLAMPED = {"Palette", "RevealGradient"}
