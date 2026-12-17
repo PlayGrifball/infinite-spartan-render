@@ -46,7 +46,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         var version = data.Version;
         var script = options.Value.ScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        var renderer = File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "lite.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), version) : "";
+        var renderer = File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "lite.py"), Path.Combine(folder, "fparms.py"), Path.Combine(folder, "firstperson.py"), Path.Combine(folder, "gameplay.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), version) : "";
         return new(renderer, version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
@@ -65,7 +65,8 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
     {
         loadout = loadout.WithBodyOf(catalog.BodyOf(loadout.Core));
         var renderer = string.IsNullOrEmpty(loadout.Weapon) ? _generation.Value.Renderer : $"{_generation.Value.Renderer}|{catalog.WeaponIdentity(loadout.Weapon)}";
-        return loadout.Id(loadout.HasExtraPoses ? $"{renderer}|poses {_poses.Value}" : renderer);
+        // The first-person arms hold the hammer and the sword: the weapon list joins their renderer too
+        return loadout.Id(loadout.HasExtraPoses || loadout.Size == Loadout.FirstPerson ? $"{renderer}|poses {_poses.Value}" : renderer);
     }
 
     // Done when the file is in the cache (survives restarts); otherwise whatever this process knows about the job.
@@ -298,7 +299,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
     // A model's run can write its light model: the scene is built and baked already.
     internal static IEnumerable<(string Name, Loadout Loadout)> MorePictures(Loadout loadout)
     {
-        if (loadout.Output == "glb" && loadout.Size != Loadout.Lite) yield return ("lite", loadout.AsLite());
+        if (loadout.Output == "glb" && loadout.Size is not (Loadout.Lite or Loadout.FirstPerson)) yield return ("lite", loadout.AsLite());
         if (loadout.Output != "png") yield break;
         yield return (loadout.Framing == "head" ? "body" : "head", loadout with { Framing = loadout.Framing == "head" ? "body" : "head" });
         // The neutral stance by its id is the neutral pose, as a set takes it

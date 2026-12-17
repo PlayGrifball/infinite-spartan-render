@@ -19,6 +19,7 @@ import numpy
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import clips  # noqa: E402
 import floss  # noqa: E402
+import fparms  # noqa: E402
 import lite  # noqa: E402
 import rig  # noqa: E402
 
@@ -73,6 +74,8 @@ weapon_coating = loadout.get("WeaponCoating") or ""
 # A model can carry more poses of poses.json as clips (by stance id), each holding its weapon in the coating WeaponCoatings names; the light model carries those weapons, hidden
 extra_poses = set(loadout.get("ExtraPoses") or []) if output == "glb" else set()
 weapon_coatings = loadout.get("WeaponCoatings") or {}
+# The first-person arms (blender/fparms.py): the loadout's arm pieces on the game's first-person model, holding the hammer and the sword
+first_person = output == "glb" and loadout.get("Size") == fparms.SIZE
 
 addon_utils.enable(MOD, default_set=True)
 bpy.context.preferences.addons[MOD].preferences.data_folder = DATA
@@ -309,6 +312,50 @@ if unknown:
     sys.exit(f"Unknown regions: {sorted(unknown)}")
 
 keep = list(dict.fromkeys(keep))
+
+
+def first_person_arms(worn):
+    # The first-person model's pieces for what the third-person loadout wears (fparms.choose), linked into the scene,
+    # and the first-person rig. A pad or another piece the first-person model lacks takes the core's default, or none.
+    names = {(int(r), int(p)): title for (r, p), title in piece_names().items() if as_id(r) is not None and as_id(p) is not None}
+    regions = [c for c in bpy.data.collections if c.name.startswith("[REGION]")]
+    pad_of = {key: region for region, key in fparms.PADS.items()}
+    pads, fallbacks = {}, {}
+    for col in regions:
+        objs = sorted((x for x in col.objects if x.type == "MESH"), key=lambda x: x.name)
+        region = pad_of.get(region_key(col))
+        if not objs:
+            continue
+        standby = default_permutation(objs, core)
+        if region is not None and prop_id(standby, "region_name") != region:
+            # Attachment pads (placeholder ids): by their names
+            pads.update({region: fparms.pad_name(x.name, region) for x in worn if x in objs})
+            by_name = fparms.pad_permutation(region, fparms.pad_name(standby.name, region), names)
+            if by_name is not None:
+                fallbacks[region] = by_name
+        else:
+            fallbacks[prop_id(standby, "region_name")] = prop_id(standby, "permutation_name")
+    wanted = fparms.wanted_pieces([(prop_id(x, "region_name"), prop_id(x, "permutation_name")) for x in worn], pads, names)
+    importer = importlib.import_module(MOD + ".src.model.importer.model_importer").ModelImporter()
+    meshes = [x for x in importer.start_import(str(Path(DATA) / "models" / f"{fparms.MODEL}.ekur"), bones=True) if x.type == "MESH"]
+    available = {(prop_id(x, "region_name"), prop_id(x, "permutation_name")): x for x in meshes}
+    kept, notes = fparms.choose(set(available), wanted, fallbacks)
+    for region, asked, standby in notes:
+        print("FP no piece", region, asked, "shows", standby, flush=True)
+    arms = [available[k] for k in sorted(kept)]
+    if not arms:
+        sys.exit(f"The first-person model has none of the arm pieces of this loadout of core '{core}'")
+    for x in [*arms, importer.rig]:
+        if not x.users_collection:
+            sc.collection.objects.link(x)
+    for region, permutation in sorted(kept):
+        print("FP PIECE", region, permutation, flush=True)
+    return arms, importer.rig
+
+
+fp_rig = None
+if first_person:
+    keep, fp_rig = first_person_arms(keep)
 for x in list(bpy.data.objects):
     if x.type == "MESH" and x not in keep:
         bpy.data.objects.remove(x, do_unlink=True)
@@ -420,8 +467,11 @@ if missing_poses:
 taken = sorted(title for title, _, _ in pose_list if title in OWN_CLIPS)
 if taken:
     sys.exit(f"A pose cannot be titled {taken}: the model's own clips have those names")
-for name in dict.fromkeys(([weapon] if weapon else []) + [w for _, _, w in pose_list if w]):
-    held[name] = import_weapon(name, weapon_coating if name == weapon else weapon_coatings.get(name, ""))
+# The first-person arms carry Grifball's two weapons
+weapon_list = fparms.coatings(weapon_coatings) if first_person else [
+    (name, weapon_coating if name == weapon else weapon_coatings.get(name, "")) for name in dict.fromkeys(([weapon] if weapon else []) + [w for _, _, w in pose_list if w])]
+for name, coat in weapon_list:
+    held[name] = import_weapon(name, coat)
 weapon_of = {x: (name, e["coating"]) for name, e in held.items() for x in e["objs"]}
 problems += rig.blade_palette_problems(blades, bpy.data.images.get)
 print("MATS", len(done), "missing", sorted(missing))
@@ -429,9 +479,9 @@ phase("materials")
 if problems:
     sys.exit("Materials failed, not rendering a degraded Spartan: " + "; ".join(problems))
 
-stance_path = rig.find_stance(DATA, stance_id)
-armature = next((o for o in bpy.data.objects if o.type == "ARMATURE"), None)
-if armature is None or stance_path is None:
+stance_path = None if first_person else rig.find_stance(DATA, stance_id)
+armature = fp_rig or next((o for o in bpy.data.objects if o.type == "ARMATURE"), None)
+if armature is None or (stance_path is None and not first_person):
     sys.exit(f"The armature or stance {stance_id} is missing from the data folder")
 # Ekur leaves the pauldrons' Armature modifier without an armature, so they would never follow the pose.
 for x in keep:
@@ -524,7 +574,20 @@ def posed(name):
             rig.key_clip(x, name, shown, bpy.data.actions.new, full=tuple(rest.to_scale()))
 
 
-if output == "glb":
+# The first-person arms' weapons, {name: their node on the weapon's root}
+weapon_nodes = {}
+if first_person:
+    # No clip: the arms are at rest, their weapons hung from the weapon's root (the first-person clips move it)
+    rig.remove_all_but(bpy.data.objects, [*keep, *weapon_of, armature], bpy.data.batch_remove)
+    fparms.add_weapon_root(bpy, armature)
+
+    def rigid(matrix):
+        location, rotation, _ = matrix.decompose()
+        return mathutils.Matrix.LocRotScale(location, rotation, mathutils.Vector((1, 1, 1)))
+
+    for wname, entry in held.items():
+        weapon_nodes[wname] = fparms.hang_weapon(bpy, armature, wname, entry["objs"], entry["rests"], rigid)
+elif output == "glb":
     # Only what the model carries from here: every scene update while posing and every bake call evaluates all objects,
     # and the import's thousands of marker empties made each bake pass 0.3 s slower
     rig.remove_all_but(bpy.data.objects, [*keep, *weapon_of, armature], bpy.data.batch_remove)
@@ -755,6 +818,16 @@ def export_lite(path):
     glb.write_bytes(rig.mark_weapons(glb.read_bytes(), list(groups)))  # NOSONAR - the path the service gave this run, which the exporter just wrote
 
 
+def export_first_person(path):
+    # The baked arms and weapons joined onto one atlas (fparms.make), each weapon's node marked and hidden
+    weapons = {name: (weapon_nodes[name], [x for x in weapon_of if weapon_of[x][0] == name]) for name in held}
+    made = fparms.make(bpy, bmesh, numpy, [x for x in keep if x not in weapon_of], weapons, extent)
+    rig.select_only(bpy.data.objects, [])
+    export_model(path, made, lite.TILE)
+    glb = Path(path)
+    glb.write_bytes(rig.mark_weapons(glb.read_bytes(), list(weapon_nodes)))  # NOSONAR - the path the service gave this run, which the exporter just wrote
+
+
 if output == "glb":
     rig.show_armature_modifiers(keep)
     rig.mute_clips(weapon_of, True)
@@ -762,6 +835,10 @@ if output == "glb":
     phase("mesh")
     bake_to_plain_materials(rig.texture_size(full))
     rig.mute_clips(weapon_of, False)
+    if first_person:
+        export_first_person(out)
+        phase("export")
+        sys.exit(0)
     if not lite_only:
         export_model(out, keep, rig.texture_size(full))
         phase("export")

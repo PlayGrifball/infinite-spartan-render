@@ -310,6 +310,24 @@ public class MorePicturesTests
     }
 
     [Test]
+    public async Task TheFirstPersonArms_WriteNoLightModel()
+    {
+        Start();
+        // The arms' scene is the first-person model, not a Spartan's: a light model waiting behind them has its own run
+        var (_, lite) = await QueueModelsBehindBlocker(new { core = "Mark VII", coating = "1", output = "glb", size = "fp" },
+            new { core = "Mark VII", coating = "1", output = "glb", size = "lite" });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_runner.Models.Select(m => m.Size), Is.EqualTo(FpThenLite));
+            Assert.That(_runner.Models.Select(m => m.More), Is.All.Null);
+            Assert.That(await FileOf(lite), Is.EqualTo("model lite"));
+        }
+    }
+
+    private static readonly string[] FpThenLite = ["fp", "lite"];
+
+    [Test]
     public async Task ALightModelAskedForAlone_HasItsOwnRun_AndAModelAloneWritesNoLightModel()
     {
         Start();

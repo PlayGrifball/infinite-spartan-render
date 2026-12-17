@@ -22,12 +22,12 @@ public sealed partial class RenderService
 
     private readonly ConcurrentDictionary<string, JobStatus> _animations = new();
 
-    // The export script, vecmath.py beside it and the game data: a change to any makes every file again.
+    // The export script, vecmath.py and firstperson.py beside it and the game data: a change to any makes every file again.
     private readonly Lazy<string> _animationsRenderer = new(() =>
     {
         var script = options.Value.AnimationsScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "vecmath.py")), data.Version);
+        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "firstperson.py")), data.Version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
     // The ball is made by the court script (court.py, with forge.py and rig.py beside it) and the game data.
@@ -56,9 +56,14 @@ public sealed partial class RenderService
     // Without Forge's object list the ball's model cannot be found.
     public bool HasBallData => File.Exists(Path.Combine(options.Value.DataDirectory, "forge_objects.json"));
 
+    // The first-person clips are a folder of their own.
+    public bool HasFirstPersonAnimationData => Directory.Exists(Path.Combine(options.Value.DataDirectory, "anims", "spartan_fp"));
+
     // The file when it is in the cache; otherwise the export is queued (once, however many ask) and the caller asks again.
-    public AnimationsAnswer Animations(string weaponClass, bool crouch)
-        => Exported($"{weaponClass}{(crouch ? "-crouch" : "")}-{_animationsRenderer.Value}", HasAnimationData, new AnimationsJob(weaponClass, crouch));
+    // firstPerson: the class's first-person clips (GET /first-person-animations), a file of their own ("fp-" before its name).
+    public AnimationsAnswer Animations(string weaponClass, bool crouch, bool firstPerson = false) => firstPerson
+        ? Exported($"fp-{weaponClass}-{_animationsRenderer.Value}", HasFirstPersonAnimationData, new AnimationsJob(weaponClass, false, FirstPerson: true))
+        : Exported($"{weaponClass}{(crouch ? "-crouch" : "")}-{_animationsRenderer.Value}", HasAnimationData, new AnimationsJob(weaponClass, crouch));
 
     // The ball's model (GET /objects/ball), the same way.
     public AnimationsAnswer Ball() => Exported($"{BallPrefix}{_ballRenderer.Value}", HasBallData, null);

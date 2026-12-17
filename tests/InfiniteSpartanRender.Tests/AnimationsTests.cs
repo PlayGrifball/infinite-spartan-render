@@ -14,18 +14,24 @@ public class AnimationsTests
     {
         public readonly ConcurrentQueue<AnimationsJob> Asked = new();
         public int Balls;
+        // What ran, in order: a render as its output, an export as its job
+        public readonly ConcurrentQueue<string> Ran = new();
         public bool Fail;
         public Task? Gate;
 
         public Task RunAsync(Loadout loadout, string outputPath, CancellationToken cancellationToken)
-            => File.WriteAllTextAsync(outputPath, "render", cancellationToken);
+        {
+            Ran.Enqueue($"render {loadout.Output}");
+            return File.WriteAllTextAsync(outputPath, "render", cancellationToken);
+        }
 
         public async Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
         {
             Asked.Enqueue(animations);
+            Ran.Enqueue(animations.ToString());
             if (Gate is not null) await Gate.WaitAsync(cancellationToken);
             if (Fail) throw new InvalidOperationException("blender broke");
-            await File.WriteAllTextAsync(outputPath, $"clips of {animations.WeaponClass}{(animations.Crouch ? " crouched" : "")}", cancellationToken);
+            await File.WriteAllTextAsync(outputPath, $"{(animations.FirstPerson ? "first-person " : "")}clips of {animations.WeaponClass}{(animations.Crouch ? " crouched" : "")}", cancellationToken);
         }
 
         public async Task RunBallAsync(string outputPath, CancellationToken cancellationToken)
@@ -50,7 +56,7 @@ public class AnimationsTests
         Start(withClips: true);
     }
 
-    private void Start(bool withClips, int maxQueued = 20, bool withForge = true)
+    private void Start(bool withClips, int maxQueued = 20, bool withForge = true, bool withFirstPerson = true)
     {
         _client?.Dispose();
         _factory?.Dispose();
@@ -58,6 +64,7 @@ public class AnimationsTests
         var data = Directory.CreateDirectory(Path.Combine(_dir, "data-" + Guid.NewGuid().ToString("N"))).FullName;
         if (withClips) Directory.CreateDirectory(Path.Combine(data, "anims", "spartan_armor", "base"));
         if (withForge) File.WriteAllText(Path.Combine(data, "forge_objects.json"), "{}");
+        if (withFirstPerson) Directory.CreateDirectory(Path.Combine(data, "anims", "spartan_fp", "base"));
         _runner = new FakeRunner();
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
@@ -390,6 +397,83 @@ public class AnimationsTests
     }
 
     [Test]
+    public async Task TheFirstPersonClips_AreAFileOfTheirOwn_MadeOnceAndServedAsAGlb()
+    {
+        using var first = await _client.GetAsync("/first-person-animations/hammer");
+        using var done = await Finished("/first-person-animations/hammer");
+        using var thirdPerson = await Finished("/spartan-animations/hammer");
+        using var again = await _client.GetAsync("/first-person-animations/hammer");
+
+        var files = Directory.GetFiles(Path.Combine(_cache, "animations")).Select(Path.GetFileName).Order().ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(first.Headers.RetryAfter?.Delta, Is.EqualTo(TimeSpan.FromSeconds(5)));
+            Assert.That(done.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(done.Content.Headers.ContentType?.MediaType, Is.EqualTo("model/gltf-binary"));
+            Assert.That(done.Content.Headers.ContentDisposition?.FileNameStar ?? done.Content.Headers.ContentDisposition?.FileName, Is.EqualTo("first-person-animations-hammer.glb"));
+            Assert.That(await done.Content.ReadAsStringAsync(), Is.EqualTo("first-person clips of hammer"));
+            Assert.That(await thirdPerson.Content.ReadAsStringAsync(), Is.EqualTo("clips of hammer"));
+            Assert.That(again.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(_runner.Asked, Is.EquivalentTo(new[] { new AnimationsJob("hammer", false, FirstPerson: true), new AnimationsJob("hammer", false) }));
+            Assert.That(files, Has.Count.EqualTo(2));
+            Assert.That(files[0], Does.Match("^fp-hammer-[0-9A-F]{12}\\.glb$"));
+        }
+    }
+
+    [TestCase("rifle")]
+    [TestCase("Sword")]
+    public async Task AnUnknownWeaponClass_HasNoFirstPersonClips(string weaponClass)
+    {
+        using var response = await _client.GetAsync($"/first-person-animations/{weaponClass}");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(await Error(response), Does.Contain("hammer, sword, ball"));
+            Assert.That(_runner.Asked, Is.Empty);
+        }
+    }
+
+    [Test]
+    public async Task WithoutTheFirstPersonClipsInTheDataFolder_TheAnswerIsUnavailable_AndNothingIsMade()
+    {
+        Start(withClips: true, withFirstPerson: false);
+
+        using var response = await _client.GetAsync("/first-person-animations/ball");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(response.Headers.RetryAfter, Is.Null);
+            Assert.That(await Error(response), Does.Contain("no first-person animations"));
+            Assert.That(_runner.Asked, Is.Empty);
+        }
+    }
+
+    [Test]
+    public async Task AFirstPersonExport_IsTakenBeforeARenderAPersonAskedFor()
+    {
+        var gate = new TaskCompletionSource();
+        _runner.Gate = gate.Task;
+
+        // The sword's clips hold the slot; an asked render waits, then the first-person clips are asked for
+        using var holding = await _client.GetAsync("/spartan-animations/sword");
+        await Until(() => !_runner.Asked.IsEmpty);
+        using var posted = await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", output = "png", priority = "asked" });
+        using var firstPerson = await _client.GetAsync("/first-person-animations/sword");
+        gate.SetResult();
+        using var done = await Finished("/first-person-animations/sword");
+        await Until(() => _runner.Ran.Count == 3);
+
+        Assert.That(_runner.Ran, Is.EqualTo(new[]
+        {
+            new AnimationsJob("sword", false).ToString(),
+            new AnimationsJob("sword", false, FirstPerson: true).ToString(),
+            "render png",
+        }));
+    }
+    [Test]
     public void ARunnerThatExportsNoAnimations_SaysSo()
     {
         IBlenderRunner runner = new RendersOnly();
@@ -421,13 +505,18 @@ public class AnimationsTests
         });
         var output = Path.Combine(_dir, "out.glb");
 
-        await new BlenderRunner(options, new GameData(options)).RunAnimationsAsync(new AnimationsJob("sword", true), output, CancellationToken.None);
-
+        var runner = new BlenderRunner(options, new GameData(options));
+        await runner.RunAnimationsAsync(new AnimationsJob("sword", true), output, CancellationToken.None);
         var lines = await File.ReadAllLinesAsync(output);
+        await runner.RunAnimationsAsync(new AnimationsJob("ball", false, FirstPerson: true), output, CancellationToken.None);
+        var firstPerson = await File.ReadAllLinesAsync(output);
+
         using (Assert.EnterMultipleScope())
         {
             Assert.That(lines[0], Is.EqualTo("/scripts/gameplay.py"));
+            // The third-person job as before: no FirstPerson in it
             Assert.That(lines[1], Is.EqualTo("""{"WeaponClass":"sword","Crouch":true}"""));
+            Assert.That(firstPerson[1], Is.EqualTo("""{"WeaponClass":"ball","Crouch":false,"FirstPerson":true}"""));
             Assert.That(Directory.GetDirectories(Path.Combine(_dir, "work")), Is.Empty);
         }
     }
