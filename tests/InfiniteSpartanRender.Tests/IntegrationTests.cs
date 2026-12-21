@@ -294,6 +294,33 @@ public class IntegrationTests
         => [.. json.GetProperty("skins")[0].GetProperty("joints").EnumerateArray().Select(j => json.GetProperty("nodes")[j.GetInt32()].GetProperty("name").GetString()!).Order()];
 
     private static readonly string[] StanceOnly = ["stance"];
+    private const string CoatingExtension = "PLAYGRIFBALL_infinite_coating";
+
+    // A model's coatings (blender/coating.py): every part of a Mark VII is Ekur's layered shader, so most of its materials
+    // carry one; each names a texture coordinate set its primitives have (the game's UV0, beside the bake unwrap), the
+    // part's pictures and zone 1's swatch, as textures of the file
+    private static void AssertCoatings(System.Text.Json.JsonElement gltf, string model)
+    {
+        var materials = gltf.GetProperty("materials").EnumerateArray().ToList();
+        var coated = materials.Select((m, i) => (m, i)).Where(x => x.m.TryGetProperty("extensions", out var e) && e.TryGetProperty(CoatingExtension, out _)).ToList();
+        var textures = gltf.GetProperty("textures").GetArrayLength();
+        Assert.That(coated, Has.Count.GreaterThanOrEqualTo(10), $"{model}: its parts' coatings");
+        Assert.That(gltf.GetProperty("extensionsUsed").EnumerateArray().Select(e => e.GetString()), Does.Contain(CoatingExtension));
+        foreach (var (material, index) in coated)
+        {
+            var ext = material.GetProperty("extensions").GetProperty(CoatingExtension);
+            var set = $"TEXCOORD_{ext.GetProperty("texCoord").GetInt32()}";
+            var primitives = gltf.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray())
+                .Where(p => p.TryGetProperty("material", out var used) && used.GetInt32() == index).ToList();
+            Assert.That(primitives, Is.Not.Empty, $"{model}: {material.GetProperty("name")} is worn");
+            Assert.That(primitives.All(p => p.GetProperty("attributes").TryGetProperty(set, out _)), Is.True, $"{model}: {set} on every primitive of {material.GetProperty("name")}");
+            var zone1 = ext.GetProperty("zones")[0];
+            Assert.That(zone1.GetProperty("gradient").GetInt32(), Is.InRange(0, textures - 1));
+            Assert.That(ext.GetProperty("zones").GetArrayLength(), Is.EqualTo(8));
+            foreach (var picture in ext.GetProperty("textures").EnumerateObject())
+                Assert.That(picture.Value.GetInt32(), Is.InRange(0, textures - 1), picture.Name);
+        }
+    }
     private static readonly string[] SpartanAndRifle = ["Spartan", "VK78 Commando Rifle"];
 
     private static readonly string[] HammerAndSword = ["Energy Sword", "Gravity Hammer"];
@@ -352,9 +379,10 @@ public class IntegrationTests
             Assert.That(meshNodes.Select(n => n.GetProperty("name").GetString()), Is.EquivalentTo(SpartanAndRifle));
             Assert.That(meshNodes.Count(n => n.TryGetProperty("skin", out _)), Is.EqualTo(1), "the Spartan is skinned, the weapon rides the grip bone");
             Assert.That(Triangles(lite), Is.InRange(20_000, 60_000));
-            Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.EqualTo(1));
-            Assert.That(lite.GetProperty("images").GetArrayLength(), Is.InRange(3, 4), "one atlas a map");
-            Assert.That(lite.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Is.All.EqualTo("image/jpeg"));
+            // The baked atlas, one a map, worn by every part; and a copy of its material for each coating the parts wear
+            Assert.That(lite.GetProperty("images").EnumerateArray().Count(i => i.GetProperty("mimeType").GetString() == "image/jpeg"), Is.GreaterThanOrEqualTo(3));
+            AssertCoatings(lite, "the light model");
+            AssertCoatings(model, "the model");
             Assert.That(lite.TryGetProperty("extensionsRequired", out _), Is.False, "plain glTF: nothing to decode");
             Assert.That(new FileInfo(light).Length, Is.LessThan(14_000_000));
             Assert.That(Triangles(own), Is.EqualTo(Triangles(lite)), "asked for alone it is the same model");

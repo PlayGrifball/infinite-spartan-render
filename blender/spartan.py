@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ import numpy
 
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import clips  # noqa: E402
+import coating as infinite_coating  # noqa: E402 - the loadout's coating is 'coating' below
 import floss  # noqa: E402
 import fparms  # noqa: E402
 import lite  # noqa: E402
@@ -712,6 +714,35 @@ def blade_png(bitmap, size, folder):
     return scaled.read_bytes()
 
 
+# The coatings of the model's parts, each once: kept through the bake as a face attribute, put in the GLB at export
+COATINGS = infinite_coating.Table()
+
+
+def coating_picture(name, size, folder, jpeg):
+    """An Ekur picture (by name) for the GLB's coating, no larger than `size`, as a PNG or (`jpeg`) a JPEG: read from its
+    file, as Ekur loaded it, and written to `folder`. None for one without a file."""
+    image = bpy.data.images.get(name)
+    path = Path(bpy.path.abspath(image.filepath)) if image is not None and image.filepath else None
+    if path is None or not path.is_file():
+        print(f"ISR_COATING_MISSING {name}", flush=True)
+        return None
+    img = bpy.data.images.load(str(path), check_existing=False)
+    try:
+        w, h = img.size
+        fit = rig.fit_size(w, h, size)
+        if fit == (w, h) and path.suffix.lower() == ".png" and not jpeg:
+            return path.read_bytes()
+        if fit != (w, h):
+            img.scale(*fit)
+        scaled = folder / f"coating-{re.sub(r'[^A-Za-z0-9._-]+', '-', name)}-{size}.{'jpg' if jpeg else 'png'}"
+        img.filepath_raw = str(scaled)
+        img.file_format = "JPEG" if jpeg else "PNG"
+        img.save(quality=95)
+        return scaled.read_bytes()
+    finally:
+        bpy.data.images.remove(img)
+
+
 def bake_to_plain_materials(size):
     # Ekur's shader graph is not glTF-exportable: bake what it shows into plain textures on a Principled BSDF.
     sc.render.engine = "CYCLES"
@@ -726,6 +757,8 @@ def bake_to_plain_materials(size):
             plain_blade(obj)
             continue
         rig.own_mesh(obj)
+        # Which coating each face wears, read from its Ekur material before the bake replaces it
+        infinite_coating.mark(obj.data, obj.material_slots, COATINGS)
         rig.bake_layer(obj.data.uv_layers, BAKE_UV)
         part_size = (fparms.bake_size(obj in weapon_of) if first_person
                      else rig.part_texture_size(size, obj in weapon_of, extent([obj]), body_height))
@@ -788,12 +821,23 @@ def bake_to_plain_materials(size):
         obj.data.materials.clear()
         obj.data.materials.append(plain)
         obj.data.polygons.foreach_set("material_index", [0] * len(obj.data.polygons))
-        rig.keep_only_uv(obj.data.uv_layers, BAKE_UV)
+        infinite_coating.split(bpy, obj.data, plain)
+        rig.keep_only_uv(obj.data.uv_layers, BAKE_UV, also=infinite_coating.UV)
         print("BAKED", obj.name, flush=True)
 
 
-def export_model(path, objects, texture, **options):
+def export_model(path, objects, texture, kind, **options):
+    # kind: which pictures sizes the coating has (infinite_coating.SIZES: model, lite, arms)
     rig.export_glb(bpy.ops.export_scene.gltf, path, objects, armature, **options)
+    glb = Path(path)
+    sizes = infinite_coating.SIZES[kind]
+    meshes = [o.data for o in objects if o.type == "MESH"]
+    # The pictures are scaled in a folder of their own, gone after: never beside the job's file, in the cache
+    with tempfile.TemporaryDirectory(prefix="isr-coating-") as folder:
+        # NOSONAR below: path is the render job's own output path, given by the service, which the exporter just wrote
+        glb.write_bytes(infinite_coating.add_coatings(glb.read_bytes(), COATINGS.coatings, infinite_coating.texcoord(meshes),  # NOSONAR
+                                                      lambda name, k: coating_picture(name, sizes[k], Path(folder), k in infinite_coating.JPEG_KINDS),
+                                                      rig._Embedder, rig._glb_chunks, rig._glb))
     if blades:
         # NOSONAR below: path is the render job's own output path, given by the service, which the exporter just wrote
         glb = Path(path)
@@ -818,7 +862,7 @@ def export_lite(path):
     light, groups = lite.make(bpy, bmesh, numpy, body, weapons, armature, extent, rig.WEAPON_BONE)
     lite.key_stance(groups, weapon, rig.key_clip, bpy.data.actions.new)
     rig.select_only(bpy.data.objects, [])
-    export_model(path, light, lite.TILE, **lite.EXPORT)
+    export_model(path, light, lite.TILE, "lite", **lite.EXPORT)
     glb = Path(path)
     glb.write_bytes(rig.mark_weapons(glb.read_bytes(), list(groups)))  # NOSONAR - the path the service gave this run, which the exporter just wrote
 
@@ -828,7 +872,7 @@ def export_first_person(path):
     weapons = {name: (weapon_nodes[name], [x for x in weapon_of if weapon_of[x][0] == name]) for name in held}
     made = fparms.make(bpy, bmesh, numpy, [x for x in keep if x not in weapon_of], weapons, extent)
     rig.select_only(bpy.data.objects, [])
-    export_model(path, made, lite.TILE)
+    export_model(path, made, lite.TILE, "arms")
     glb = Path(path)
     glb.write_bytes(rig.mark_weapons(glb.read_bytes(), list(weapon_nodes)))  # NOSONAR - the path the service gave this run, which the exporter just wrote
 
@@ -845,7 +889,7 @@ if output == "glb":
         phase("export")
         sys.exit(0)
     if not lite_only:
-        export_model(out, keep, rig.texture_size(full))
+        export_model(out, keep, rig.texture_size(full), "model")
         phase("export")
     if lite_only:
         export_lite(lite_path)

@@ -200,6 +200,29 @@ which is how a set makes it, and asked for alone it reuses the model's baked tex
 A PNG has a transparent background (RGBA); the scene is still lit by the grey world.
 
 
+## Coatings
+
+A part's look is baked into one picture per map (the GLB's plain material: for any glTF viewer, and a phone's small
+copy), but Halo Infinite draws its armour coatings per pixel: up to 7 zones and grime, each a small pattern picture and
+detail normal map tiled over the part, placed by the part's masks. Baked at 512 px, a chest plate keeps a few pixels of
+a pattern the game draws sharp at any distance. So each model (`glb`, `glb-lite`, `fp-arms`) also carries its parts'
+coatings in the `PLAYGRIFBALL_infinite_coating` material extension (`blender/coating.py`), for a viewer to draw them
+as the game does (Grif's `infiniteCoating.ts` is a port of Ekur's Halo Infinite Shader node groups):
+
+| key | |
+|---|---|
+| `texCoord` | the texture coordinate set the coating is read through: the game's `UV0`, kept beside the bake unwrap. Blender's exporter writes every UV layer, layer i as `TEXCOORD_i`, so it is `UV0`'s place among the mesh's layers |
+| `textures` | the part's `asg` (ambient occlusion, scratches, grime), `mask0` and `mask1` (zones 2-4, 5-7) and `normal`, as texture indices |
+| `density`, `offset` | the part's texel density (how often a swatch repeats over `UV0`) and offset |
+| `grime`, `scratch`, `ao`, `detailNormals` | the coating's grime and scratch amounts, the AO strength, and whether the swatches' normal maps are drawn |
+| `zones` | 8: zones 1-7, then grime; each null (unused) or its `gradient` and `normal` swatch textures, their scales, its ramp colours (`top`, `mid`, `bot`), roughness (`roughness`, `roughnessBlack`, `roughnessWhite`), `metallic`, scratch colour, metallic and roughness, `emissive` and whether it is `on` |
+
+Which coating a face wears is kept through the bake and the light model's and the arms' joins as a face attribute
+(`isr_coating`), and each model's material is split by it before export: `<material>|coating:<n>` wears coating n.
+The pictures are Ekur's own files, scaled: the model's masks at 512 and normal maps at 1024, the arms' the same, the
+light model's at 256; the swatches at 512 (256 in the light model). Normal maps are JPEG; masks and swatch patterns
+stay PNG, their channels being data each of their own that JPEG's colour subsampling would blur together.
+
 ## First person
 
 A replay's first-person view, as the game's theater shows it: the watched player's own arms (their gloves, lower and

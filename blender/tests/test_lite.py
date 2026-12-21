@@ -456,7 +456,8 @@ class Faces(list):
 
 
 def _joinable(name):
-    return SimpleNamespace(name=name, data=SimpleNamespace(materials=["old"], polygons=Faces([1, 2])))
+    # A mesh never marked with coatings (coating.ATTRIBUTE): the join leaves its one material
+    return SimpleNamespace(name=name, data=SimpleNamespace(materials=["old"], polygons=Faces([1, 2]), attributes={}))
 
 
 def test_joined_parts_are_one_object_with_the_one_material():
