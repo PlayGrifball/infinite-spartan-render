@@ -34,12 +34,25 @@ for o in bpy.data.objects:
 bpy.context.view_layer.update()
 
 meshes = [o for o in shown if o.type == "MESH" and not o.hide_render]
+depsgraph = bpy.context.evaluated_depsgraph_get()
+
+
+def world_points(o):
+    # Where its vertices are as posed: a skinned mesh's bound box is its rest pose's, which may be far from where it
+    # stands, so the evaluated mesh is measured
+    evaluated = o.evaluated_get(depsgraph)
+    mesh = evaluated.to_mesh()
+    try:
+        return [evaluated.matrix_world @ v.co for v in mesh.vertices]
+    finally:
+        evaluated.to_mesh_clear()
+
 if court:
     def middle(o):
         box = [o.matrix_world @ Vector(c) for c in o.bound_box]
         return sum(box, Vector()) / 8
     meshes = [o for o in meshes if Vector((middle(o).x, middle(o).y)).length <= COURT_METERS]
-corners = [o.matrix_world @ Vector(c) for o in meshes for c in o.bound_box]
+corners = [p for o in meshes for p in world_points(o)]
 low = Vector([min(c[i] for c in corners) for i in range(3)])
 high = Vector([max(c[i] for c in corners) for i in range(3)])
 center, size = (low + high) / 2, max((high - low).length, 0.01)
@@ -51,10 +64,11 @@ scene.collection.objects.link(camera)
 scene.camera = camera
 camera.data.lens = 60
 if court:
-    # From one side of the court at a person's eyes, over the floor, looking at its far side
-    camera.data.lens = 24
-    camera.location = Vector((center.x, low.y + (high.y - low.y) * 0.15, low.z + EYE))
-    camera.rotation_euler = (Vector((center.x, high.y, low.z + EYE * 0.6)) - camera.location).to_track_quat("-Z", "Y").to_euler()
+    # Over one side of the court, looking down across it at its middle: the floor, its lines, the walls and goals
+    camera.data.lens = 28
+    floor = low.z + EYE
+    camera.location = Vector((center.x, center.y - COURT_METERS * 0.9, floor + COURT_METERS * 0.45))
+    camera.rotation_euler = (Vector((center.x, center.y, floor - EYE)) - camera.location).to_track_quat("-Z", "Y").to_euler()
 else:
     camera.location = center + Vector((0.9, -1.1, 0.5)).normalized() * size * 1.35
     camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
@@ -70,6 +84,8 @@ bpy.ops.render.render(write_still=True)
 
 engines = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
 scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in engines else "BLENDER_EEVEE"
+# A few samples: the runner has no GPU, and at the default 64 a whole map's picture took 27 minutes
+scene.eevee.taa_render_samples = 4
 scene.world.use_nodes = True
 background = scene.world.node_tree.nodes["Background"]
 background.inputs["Color"].default_value = (0.5, 0.55, 0.65, 1)

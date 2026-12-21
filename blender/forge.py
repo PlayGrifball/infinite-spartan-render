@@ -1593,6 +1593,8 @@ class Court:
                 self.tally.missing.add(model)
                 continue
             self.tally.models.add(model)
+            # Measured as it is read, so the measures kept for the next export (save_measures) hold every model placed
+            self.measures(model)
             count = self.place(item, rep, meshes)
             self.tally.instances += count
             self.tally.placed += 1 if count else 0
