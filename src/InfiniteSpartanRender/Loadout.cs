@@ -69,7 +69,7 @@ public sealed record Loadout : BodyOptions
     // The weapons the first-person arms carry, each in the coating WeaponCoatings names (Grifball's two)
     public static readonly IReadOnlyList<string> FirstPersonWeapons = ["Gravity Hammer", "Energy Sword"];
 
-    // This Spartan's light model: one clip (its stance, holding its weapon) and, hidden, the weapons of its extra poses (in their coatings).
+    // This Spartan's light model: one clip (the neutral pose) and, hidden, Grifball's weapons its extra poses hold (in their coatings).
     public Loadout AsLite() => this with { Output = "glb", Size = Lite, Framing = "body" };
 
     // This Spartan's first-person arms: no stance, held weapon, extra poses or visor (none of them shows); the hammer and the

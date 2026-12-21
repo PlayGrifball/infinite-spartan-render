@@ -4,7 +4,7 @@ using System.Text;
 namespace InfiniteSpartanRender;
 
 // One Spartan: a body PNG and a headshot PNG in a chosen stance and in the neutral one, its first-person arms (a GLB), one GLB with the game rig and both poses as animation clips (neutral, stance),
-// that GLB's light model (the stance clip only) and the light model's phone copy (its pictures small, written beside it
+// that GLB's light model (the neutral pose only, holding Grifball's hammer and sword) and the light model's phone copy (its pictures small, written beside it
 // by the same run: an item of the set, not a render of its own). The body (BodyOptions) is the same in all of them.
 public sealed record SpartanSetRequest : BodyOptions
 {

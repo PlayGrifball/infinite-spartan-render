@@ -120,15 +120,16 @@ class Tracks(list):
         list.remove(self, track)
 
 
-def test_only_the_stance_clip_is_left_on_every_object():
+def test_only_the_neutral_clip_is_left_on_every_object():
     def animated(*names):
         return SimpleNamespace(animation_data=SimpleNamespace(nla_tracks=Tracks(SimpleNamespace(name=n) for n in names)))
 
     armature, gun, still = animated("neutral", "stance", "Floss"), animated("stance", "Wave"), SimpleNamespace(animation_data=None)
     lite.only_clip([armature, gun, still])
 
-    assert [t.name for t in armature.animation_data.nla_tracks] == ["stance"]
-    assert [t.name for t in gun.animation_data.nla_tracks] == ["stance"]
+    # The theater shows the neutral pose only until the game's Grifball clips move the Spartan
+    assert [t.name for t in armature.animation_data.nla_tracks] == ["neutral"]
+    assert [t.name for t in gun.animation_data.nla_tracks] == []
 
 
 def _texture(image):
@@ -543,23 +544,14 @@ def test_a_weapon_is_a_hidden_group_on_the_grip_bone_holding_its_parts_at_their_
         assert (part.parent, part.parent_type, part.parent_bone, part.matrix_basis) == (group, "OBJECT", "", rest)
 
 
-def test_only_the_stance_weapon_is_keyed_in_the_stance_clip():
-    keyed = []
+def test_the_light_model_carries_grifballs_weapons_alone_each_placed_by_a_clip():
+    held = {"VK78 Commando Rifle": 1, "Energy Sword": 2, "Gravity Hammer": 3}
+    placed = {"VK78 Commando Rifle": {}, "Gravity Hammer": {}, "Energy Sword": {}}
+    grifball = ("Gravity Hammer", "Energy Sword")
 
-    def key(obj, clip, shown, new_action, full):
-        keyed.append((obj.name, clip, shown, full))
-
-    hammer, sword = Part(name="hammer", scale=(1, 1, 1)), Part(name="sword", scale=(1, 1, 1))
-    lite.key_stance({"Gravity Hammer": hammer, "Energy Sword": sword}, "Energy Sword", key, "new-action")
-
-    assert keyed == [("sword", "stance", True, (1, 1, 1))], "shown at full size, in the clip only"
-
-
-def test_no_weapon_shows_when_the_stance_holds_none():
-    keyed = []
-    lite.key_stance({"Gravity Hammer": Part(name="h", scale=(0, 0, 0))}, "", lambda *a: keyed.append(a), "new-action")
-
-    assert keyed == []
+    assert lite.carried(held, grifball, placed) == ["Gravity Hammer", "Energy Sword"], "never the stance's rifle"
+    assert lite.carried(held, grifball, {"Energy Sword": {}}) == ["Energy Sword"], "a weapon no clip placed is left out"
+    assert lite.carried({}, grifball, placed) == [], "a Spartan holding none carries none"
 
 
 class Animated(Part):

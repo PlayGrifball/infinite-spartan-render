@@ -600,7 +600,7 @@ elif output == "glb":
     # and the import's thousands of marker empties made each bake pass 0.3 s slower
     rig.remove_all_but(bpy.data.objects, [*keep, *weapon_of, armature], bpy.data.batch_remove)
     neutral_path = rig.find_stance(DATA, DEFAULT_STANCE)
-    if neutral_path is None and not lite_only:
+    if neutral_path is None:
         sys.exit(f"The default stance {DEFAULT_STANCE} is missing from the data folder")
     pose_paths = [(title, rig.find_stance(DATA, stance)) for title, stance, _ in pose_list]
     absent = [title for title, path in pose_paths if path is None]
@@ -611,10 +611,10 @@ elif output == "glb":
         x.parent, x.parent_type, x.parent_bone = armature, "BONE", rig.WEAPON_BONE
     bpy.context.view_layer.update()
     rig.set_frame_rate(sc)
-    # The light model made on its own keys the stance and, to place each other weapon in the hand, the first pose that holds it
+    # The light model made on its own keys the neutral pose and, to place each weapon in the hand, the first pose that holds it
     every_clip = [("neutral", neutral_path), ("stance", stance_path), *pose_paths, *[(name, None) for name in OWN_CLIPS]]
-    placing = {title for title, _, _ in rig.placing_poses(pose_list, {weapon} if weapon else set())}
-    lite_clips = [(lite.CLIP, stance_path), *[(title, path) for title, path in pose_paths if title in placing]]
+    placing = {title for title, _, _ in rig.placing_poses(pose_list, set())}
+    lite_clips = [(lite.CLIP, neutral_path), *[(title, path) for title, path in pose_paths if title in placing]]
     rig.add_pose_clips(armature, lite_clips if lite_only else every_clip, load_clip, posed)
 else:
     load_clip(stance_path, "stance")
@@ -857,14 +857,14 @@ def export_lite(path):
     def rigid(location, rotation):
         return mathutils.Matrix.LocRotScale(location, rotation, mathutils.Vector((1, 1, 1)))
 
-    for name in held:
+    # Grifball's weapons alone: the stance's own (a rifle, say) is never in a Grifball player's hands
+    for name in lite.carried(held, fparms.WEAPONS, placed):
         for x, basis in placed[name].items():
             x.matrix_basis = basis
         frame = lite.frame_of(next(iter(placed[name].values())), rigid)
         weapons.append((name, list(placed[name]), frame, {x: lite.local_of(frame, basis) for x, basis in placed[name].items()}))
     body = [x for x in keep if x not in weapon_of]
     light, groups = lite.make(bpy, bmesh, numpy, body, weapons, armature, extent, rig.WEAPON_BONE)
-    lite.key_stance(groups, weapon, rig.key_clip, bpy.data.actions.new)
     rig.select_only(bpy.data.objects, [])
     export_model(path, light, lite.TILE, "lite", **lite.EXPORT)
     glb = Path(path)

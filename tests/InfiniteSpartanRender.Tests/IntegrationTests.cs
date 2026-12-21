@@ -293,7 +293,8 @@ public class IntegrationTests
     private static string[] JointNames(System.Text.Json.JsonElement json)
         => [.. json.GetProperty("skins")[0].GetProperty("joints").EnumerateArray().Select(j => json.GetProperty("nodes")[j.GetInt32()].GetProperty("name").GetString()!).Order()];
 
-    private static readonly string[] StanceOnly = ["stance"];
+    // The light model's one clip: a theater shows it only until the game's Grifball clips move the Spartan
+    private static readonly string[] NeutralOnly = ["neutral"];
     private static readonly string[] MeshoptOnly = ["EXT_meshopt_compression"];
 
     // The longer side of each picture in a GLB, from its JPEG or PNG header
@@ -360,7 +361,7 @@ public class IntegrationTests
             }
         }
     }
-    private static readonly string[] SpartanAndRifle = ["Spartan", "VK78 Commando Rifle"];
+    private static readonly string[] SpartanOnly = ["Spartan"];
 
     private static readonly string[] HammerAndSword = ["Energy Sword", "Gravity Hammer"];
 
@@ -381,11 +382,11 @@ public class IntegrationTests
         var gripChildren = grip.GetProperty("children").EnumerateArray().Select(c => c.GetInt32()).ToList();
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(weapons.Select(n => n.GetProperty("extras").GetProperty("weapon").GetString()), Is.EquivalentTo(HammerAndSword.Append("VK78 Commando Rifle")));
+            Assert.That(weapons.Select(n => n.GetProperty("extras").GetProperty("weapon").GetString()), Is.EquivalentTo(HammerAndSword), "never the stance's rifle: no Grifball player holds it");
             Assert.That(weapons.All(n => n.GetProperty("name").GetString()!.StartsWith("weapon:", StringComparison.Ordinal)), Is.True);
             Assert.That(weapons.All(n => n.GetProperty("scale").EnumerateArray().All(s => s.GetDouble() == 0)), Is.True, "hidden at rest");
             Assert.That(weapons.All(n => gripChildren.Contains(nodes.IndexOf(n))), Is.True, "under the grip bone");
-            Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
+            Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(NeutralOnly));
             Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.GreaterThanOrEqualTo(1));
             // The light model's budget (lite.TRIANGLES, TILE, ATLAS) with three weapons, its meshes compressed, and its
             // coatings (coating.SIZES, a desktop's: a phone takes the copy)
@@ -413,11 +414,12 @@ public class IntegrationTests
         {
             Assert.That(model.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EquivalentTo(Clips), "the model is as it was");
             Assert.That(Triangles(model), Is.GreaterThan(50_000));
-            Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
+            Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(NeutralOnly));
             Assert.That(lite.GetProperty("skins").GetArrayLength(), Is.EqualTo(1));
             Assert.That(JointNames(lite), Is.EqualTo(JointNames(model)), "the same skeleton, bone for bone");
-            Assert.That(meshNodes.Select(n => n.GetProperty("name").GetString()), Is.EquivalentTo(SpartanAndRifle));
-            Assert.That(meshNodes.Count(n => n.TryGetProperty("skin", out _)), Is.EqualTo(1), "the Spartan is skinned, the weapon rides the grip bone");
+            // Its stance holds a rifle, and it has no hammer or sword pose: no weapon at all
+            Assert.That(meshNodes.Select(n => n.GetProperty("name").GetString()), Is.EquivalentTo(SpartanOnly));
+            Assert.That(meshNodes.Count(n => n.TryGetProperty("skin", out _)), Is.EqualTo(1), "the Spartan is skinned");
             Assert.That(Triangles(lite), Is.InRange(20_000, 60_000));
             // The baked atlas, one a map, worn by every part; and a copy of its material for each coating the parts wear
             Assert.That(lite.GetProperty("images").EnumerateArray().Count(i => i.GetProperty("mimeType").GetString() == "image/jpeg"), Is.GreaterThanOrEqualTo(3));
@@ -430,7 +432,7 @@ public class IntegrationTests
             Assert.That(File.Exists(RenderService.PhonePath(light)), Is.True, "the phone copy");
             Assert.That(File.Exists(RenderService.PhonePath(alone)), Is.True, "asked for alone, it has its phone copy too");
             Assert.That(Triangles(own), Is.EqualTo(Triangles(lite)), "asked for alone it is the same model");
-            Assert.That(own.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
+            Assert.That(own.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(NeutralOnly));
             Assert.That(JointNames(own), Is.EqualTo(JointNames(model)));
         }
         var phone = GlbJson(await File.ReadAllBytesAsync(RenderService.PhonePath(alone)));

@@ -184,9 +184,12 @@ from its surroundings. The skeleton is the model's, bone for bone, in
 the same place and scale, and the only clip is `stance` (the neutral stance when none was chosen), holding the weapon and
 keyed every second frame (15 a second).
 
-*Weapons.* The light model carries the weapon of its stance and every weapon the pose list `extraPoses` names (a request's
-`extraPoses` and `weaponCoatings` are the model's: Grifball's hammer and sword are the poses that hold them), each in the
-coating the request gives it, as one node under the right-hand grip bone `b_r_grip`:
+*Weapons and clip.* The light model is a theater's, and a theater moves it with the game's Grifball clips: its one clip is
+the `neutral` pose (shown only until those arrive), and it carries Grifball's weapons alone, the hammer and the sword,
+each placed in the hand by the first pose of `extraPoses` that holds it (a request's `extraPoses` and
+`weaponCoatings`: Grifball's hammer and sword are the poses that hold them), in the coating the request gives it. The
+stance's own weapon (a rifle, say) is not carried: no Grifball player holds it. Each is one node under the right-hand
+grip bone `b_r_grip`:
 
 | | |
 |---|---|
@@ -194,11 +197,10 @@ coating the request gives it, as one node under the right-hand grip bone `b_r_gr
 | `extras` (three.js: `node.userData`) | `{ "weapon": "<weapon name>" }`: the name as the catalog's `weapons` gives it. **Find a weapon by this**, `scene.traverse(o => o.userData.weapon === "Gravity Hammer")`, never by node name |
 | children | the weapon's mesh (named after the weapon) and, for an energy sword, its blade mesh with the `PLAYGRIFBALL_energy_sword` extension |
 | at rest | scale 0: hidden. Its translation and rotation are where the hand holds it, the same as in the full model's clip for that pose |
-| shown | scale (1, 1, 1): a viewer hides a weapon with `node.visible = false` and shows one with `node.visible = true; node.scale.set(1, 1, 1)`. The weapon of the stance is shown (scale 1) by the `stance` clip as before, so a viewer that wants none of the weapons hides it the same way (`visible = false`) |
+| shown | scale (1, 1, 1): a viewer hides a weapon with `node.visible = false` and shows one with `node.visible = true; node.scale.set(1, 1, 1)`. The `neutral` clip shows none |
 
 A viewer that shows one weapon at a time (the hammer or the sword the film names, none for the ball carrier) hides every
-node whose `userData.weapon` is set, then shows the one it wants. The weapons of `extraPoses` are in the file whether or not the
-stance holds one; `extraPoses` and `weaponCoatings` are part of the light model's id, so a Spartan asked for with other poses or
+node whose `userData.weapon` is set, then shows the one it wants. `extraPoses` and `weaponCoatings` are part of the light model's id, so a Spartan asked for with other poses or
 coatings is another file. Each weapon's textures share the atlas (a weapon's tiles are the same size as the Spartan's parts').
 
 It is plain glTF 2.0 with JPEG textures: no mesh or texture compression to decode. An energy sword's blade stays its own
