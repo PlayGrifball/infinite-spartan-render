@@ -30,8 +30,9 @@ var job = await client.SubmitAsync(new SpartanLoadout { Core = "Yoroi", Output =
 job = await client.WaitAsync(job);
 var glb = await client.GetFileAsync(job.Id);
 
-// A whole Spartan in a stance and in the neutral one: seven files (body and head in each pose, one rigged GLB and
-// its light model, glb-lite, and the first-person arms holding the hammer and the sword, fp-arms)
+// A whole Spartan in a stance and in the neutral one: eight files (body and head in each pose, one rigged GLB, its
+// light model, glb-lite, and that model's phone copy, glb-phone, and the first-person arms holding the hammer and the
+// sword, fp-arms)
 var set = await client.SubmitSetAsync(new SpartanSetRequest { Core = "Mark VII", Stance = 39388885 });
 set = await client.WaitAsync(set);
 foreach (var item in set.Items) File.WriteAllBytes($"{item.Name}.{item.Output}", await client.GetFileAsync(item));

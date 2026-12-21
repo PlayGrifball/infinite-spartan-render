@@ -1148,16 +1148,17 @@ public class LoadoutTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(items[^1].Name, Is.EqualTo("glb-lite"), "after the model, whose run writes it");
+            Assert.That(items[^2].Name, Is.EqualTo("glb-lite"), "after the model, whose run writes it");
+            Assert.That(items[^1], Is.EqualTo(("glb-phone", lite)), "its phone copy: the light model's job's file, not a render of its own");
             Assert.That(lite, Is.EqualTo(model with { Size = "lite" }));
             Assert.That(lite, Is.EqualTo(model.AsLite()));
             Assert.That(lite.Id(), Is.Not.EqualTo(model.Id()));
-            Assert.That((set with { Size = "small" }).Items()[^1].Loadout.Id(), Is.EqualTo(lite.Id()));
+            Assert.That((set with { Size = "small" }).Items()[^2].Loadout.Id(), Is.EqualTo(lite.Id()));
             var posed = (set with { ExtraPoses = SwordPose, WeaponCoatings = new() { ["Energy Sword"] = "9" } }).Items();
-            Assert.That(posed[^1].Loadout.ExtraPoses, Is.EqualTo(SwordPose), "the light model carries the weapons of the extra poses");
-            Assert.That(posed[^1].Loadout.WeaponCoatings, Is.EqualTo(new Dictionary<string, string> { ["Energy Sword"] = "9" }), "in their coatings");
-            Assert.That(posed[^1].Loadout, Is.EqualTo(posed.Single(i => i.Name == "glb").Loadout with { Size = "lite" }));
-            Assert.That(posed[^1].Loadout.Id(), Is.Not.EqualTo(lite.Id()), "a stored light model without them is made again");
+            Assert.That(posed[^2].Loadout.ExtraPoses, Is.EqualTo(SwordPose), "the light model carries the weapons of the extra poses");
+            Assert.That(posed[^2].Loadout.WeaponCoatings, Is.EqualTo(new Dictionary<string, string> { ["Energy Sword"] = "9" }), "in their coatings");
+            Assert.That(posed[^2].Loadout, Is.EqualTo(posed.Single(i => i.Name == "glb").Loadout with { Size = "lite" }));
+            Assert.That(posed[^2].Loadout.Id(), Is.Not.EqualTo(lite.Id()), "a stored light model without them is made again");
             Assert.That(lite.Validate(OnlyX, null, JustCommando), Is.Null);
         }
     }
@@ -1178,8 +1179,9 @@ public class LoadoutTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(items, Has.Count.EqualTo(7));
-            Assert.That(items[^1].Name, Is.EqualTo("glb-lite"));
+            Assert.That(items, Has.Count.EqualTo(8));
+            Assert.That(items.Select(i => i.Loadout).Distinct().Count(), Is.EqualTo(7), "seven renders: the phone copy is the light model's");
+            Assert.That(items[^2].Name, Is.EqualTo("glb-lite"));
             Assert.That((arms.Output, arms.Size, arms.Framing), Is.EqualTo(("glb", "fp", "body")));
             Assert.That((arms.Core, arms.Armor, arms.Coating, arms.BodyType, arms.RightArm), Is.EqualTo(("x", set.Armor, "3", "Small", "Full")));
             Assert.That((arms.Stance, arms.Weapon, arms.WeaponCoating, arms.ExtraPoses, arms.Visor), Is.EqualTo(((int?)null, (string?)null, (string?)null, (List<int>?)null, (string?)null)));

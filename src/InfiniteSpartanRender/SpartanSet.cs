@@ -35,7 +35,7 @@ public sealed record SpartanSetRequest : BodyOptions
     public string? Priority { get; init; }
 
     // The seven renders: body and head by pose, the first-person arms, the one GLB, and its light model (after it: the
-    // GLB's run writes both).
+    // GLB's run writes both); then the light model's phone copy, the light model's file (?phone=true), not a render.
     // A chosen stance equal to the neutral one is the neutral one.
     public IReadOnlyList<(string Name, Loadout Loadout)> Items()
     {

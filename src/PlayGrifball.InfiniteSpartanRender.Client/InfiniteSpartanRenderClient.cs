@@ -67,7 +67,7 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
         return await ReadAsync<SpartanCatalog>(response, cancellationToken);
     }
 
-    /// <summary>Asks for the seven files of a Spartan: body and head in a stance and in the neutral one, one rigged GLB and its light model, and its first-person arms.</summary>
+    /// <summary>Asks for the files of a Spartan: body and head in a stance and in the neutral one, one rigged GLB, its light model and that model's phone copy, and its first-person arms.</summary>
     public async Task<SpartanSet> SubmitSetAsync(SpartanSetRequest request, CancellationToken cancellationToken = default)
     {
         using var response = await http.PostAsJsonAsync("spartan-sets", request, Json, cancellationToken);
