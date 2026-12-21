@@ -1,6 +1,7 @@
 # Pictures a model the way a person checks it (the integration test's renders): blender -b --factory-startup --python
-# model_view.py -- <model.glb> <out-prefix> [weapon name]. With a weapon, its node (weapon:<name>, shown at full size)
-# alone; without, every mesh. Two pictures: <prefix>-shape.png, grey studio shading (the shape and its normals: a hard
+# model_view.py -- <model.glb> <out-prefix> [weapon name | court]. With a weapon, its node (weapon:<name>, shown at full
+# size) alone; with "court", what stands within COURT_METERS of the court's centre, close up from a viewer's height;
+# without, every mesh. Two pictures: <prefix>-shape.png, grey studio shading (the shape and its normals: a hard
 # edge rounded shows here), and <prefix>-look.png, its materials under a sun and a sky.
 import sys
 
@@ -9,7 +10,12 @@ from mathutils import Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
 model, prefix = args[0], args[1]
-weapon = args[2] if len(args) > 2 else None
+what = args[2] if len(args) > 2 else None
+court = what == "court"
+weapon = None if court else what
+# A court close up: what stands this near its centre (the floor, walls, goals), seen from a person's eyes
+COURT_METERS = 30.0
+EYE = 1.8
 
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete()
@@ -28,19 +34,30 @@ for o in bpy.data.objects:
 bpy.context.view_layer.update()
 
 meshes = [o for o in shown if o.type == "MESH" and not o.hide_render]
+if court:
+    def middle(o):
+        box = [o.matrix_world @ Vector(c) for c in o.bound_box]
+        return sum(box, Vector()) / 8
+    meshes = [o for o in meshes if Vector((middle(o).x, middle(o).y)).length <= COURT_METERS]
 corners = [o.matrix_world @ Vector(c) for o in meshes for c in o.bound_box]
 low = Vector([min(c[i] for c in corners) for i in range(3)])
 high = Vector([max(c[i] for c in corners) for i in range(3)])
 center, size = (low + high) / 2, max((high - low).length, 0.01)
-print("MODEL_VIEW", weapon or "model", "meshes", len(meshes), "triangles", sum(len(p.vertices) - 2 for o in meshes for p in o.data.polygons), flush=True)
+print("MODEL_VIEW", what or "model", "meshes", len(meshes), "triangles", sum(len(p.vertices) - 2 for o in meshes for p in o.data.polygons), flush=True)
 
 scene = bpy.context.scene
 camera = bpy.data.objects.new("view", bpy.data.cameras.new("view"))
 scene.collection.objects.link(camera)
 scene.camera = camera
 camera.data.lens = 60
-camera.location = center + Vector((0.9, -1.1, 0.5)).normalized() * size * 1.35
-camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
+if court:
+    # From one side of the court at a person's eyes, over the floor, looking at its far side
+    camera.data.lens = 24
+    camera.location = Vector((center.x, low.y + (high.y - low.y) * 0.15, low.z + EYE))
+    camera.rotation_euler = (Vector((center.x, high.y, low.z + EYE * 0.6)) - camera.location).to_track_quat("-Z", "Y").to_euler()
+else:
+    camera.location = center + Vector((0.9, -1.1, 0.5)).normalized() * size * 1.35
+    camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
 scene.render.resolution_x, scene.render.resolution_y = 1600, 1000
 scene.world = bpy.data.worlds.new("sky")
 

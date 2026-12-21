@@ -77,13 +77,29 @@ public class CourtIntegrationTests
         Assert.That(e!.Message, Is.EqualTo("The map file could not be read as a Forge map.").Or.EqualTo("The map has no objects within the radius."));
     }
 
+    // The ball (GET /objects/ball), made from the Forge data alone: pictured for a person to look at
+    [Test]
+    public async Task TheBall_IsExportedAndPictured()
+    {
+        var data = new RenderOptions().DataDirectory;
+        if (!File.Exists(Path.Combine(data, "forge_objects.json")))
+            Assert.Ignore("Needs the Forge data (forge_objects.json) in the data folder.");
+        var output = Path.Combine(_work, "ball.glb");
+
+        await RunnerFor(data).RunBallAsync(output, CancellationToken.None);
+
+        Assert.That(System.Text.Encoding.ASCII.GetString((await File.ReadAllBytesAsync(output))[..4]), Is.EqualTo("glTF"));
+        ModelPictures.Keep(output);
+        await ModelPictures.PictureAsync(_work, output, "ball");
+    }
+
     // The data folder and the map of a whole export, where the runner has them.
     private static (string Data, string Map) ForgeDataAndAMap()
     {
         var data = new RenderOptions().DataDirectory;
         var map = Environment.GetEnvironmentVariable("ISR_COURT_MAP");
         if (string.IsNullOrEmpty(map) || !File.Exists(map) || !File.Exists(Path.Combine(data, "forge_objects.json")))
-            Assert.Ignore("Needs Forge data in the data folder and a map file named by ISR_COURT_MAP; the runner's data has neither.");
+            Assert.Ignore("Needs the Forge data in the data folder (the runner has it, the same volume as the service) and a map file named by ISR_COURT_MAP (the CI job downloads one).");
         return (data, map!);
     }
 
@@ -122,6 +138,9 @@ public class CourtIntegrationTests
         var output = Path.Combine(_work, "court.glb");
 
         var counts = await RunnerFor(data).RunCourtAsync(new CourtJob(map, 30, false), output, CancellationToken.None);
+        // For a person to look at: the court up close, as a viewer stands in it
+        ModelPictures.Keep(output);
+        await ModelPictures.PictureAsync(_work, output, "court", "court");
 
         var bytes = await File.ReadAllBytesAsync(output);
         using (Assert.EnterMultipleScope())
