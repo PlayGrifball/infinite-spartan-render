@@ -24,7 +24,9 @@ internal static class ModelPictures
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "InfiniteSpartanRender.slnx"))) dir = dir.Parent;
         Assert.That(dir, Is.Not.Null, "InfiniteSpartanRender.slnx not found above the test output");
         var start = new System.Diagnostics.ProcessStartInfo(new RenderOptions().BlenderPath) { RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var arg in new[] { "-b", "--factory-startup", "--python", Path.Combine(dir!.FullName, "blender", "model_view.py"), "--", model, Path.Combine(work, name) })
+        // --python-use-system-env as the service runs Blender: without it Blender ignores PYTHONPYCACHEPREFIX, and Python
+        // writes its bytecode beside Blender's own modules, on the runner's read-only root (each try a Falco warning)
+        foreach (var arg in new[] { "-b", "--factory-startup", "--python-use-system-env", "--python", Path.Combine(dir!.FullName, "blender", "model_view.py"), "--", model, Path.Combine(work, name) })
             start.ArgumentList.Add(arg);
         if (what is not null) start.ArgumentList.Add(what);
         using var blender = System.Diagnostics.Process.Start(start)!;
