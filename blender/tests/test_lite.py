@@ -641,3 +641,10 @@ def test_the_copy_of_a_part_is_let_go_of_when_simplifying_it_fails(monkeypatch):
         lite.simplify(bpy, "bmesh", obj, 0.5)
 
     assert removed == ["as it was"]
+
+
+def test_the_light_model_is_the_theater_model_a_desktop_shows_up_close():
+    # At 19,000 triangles and 256 px a piece the armor was jagged and blotchy close up (owner, 2026-12-21: one better
+    # model for everyone; a phone shrinks its pictures at load)
+    assert (lite.TRIANGLES, lite.WEAPON_TRIANGLES) == (50000, 8000)
+    assert (lite.TILE, lite.ATLAS) == (512, 2048)

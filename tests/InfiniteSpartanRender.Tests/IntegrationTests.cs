@@ -350,12 +350,12 @@ public class IntegrationTests
             Assert.That(JointNames(lite), Is.EqualTo(JointNames(model)), "the same skeleton, bone for bone");
             Assert.That(meshNodes.Select(n => n.GetProperty("name").GetString()), Is.EquivalentTo(SpartanAndRifle));
             Assert.That(meshNodes.Count(n => n.TryGetProperty("skin", out _)), Is.EqualTo(1), "the Spartan is skinned, the weapon rides the grip bone");
-            Assert.That(Triangles(lite), Is.InRange(5_000, 25_000));
+            Assert.That(Triangles(lite), Is.InRange(20_000, 60_000));
             Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.EqualTo(1));
             Assert.That(lite.GetProperty("images").GetArrayLength(), Is.InRange(3, 4), "one atlas a map");
             Assert.That(lite.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Is.All.EqualTo("image/jpeg"));
             Assert.That(lite.TryGetProperty("extensionsRequired", out _), Is.False, "plain glTF: nothing to decode");
-            Assert.That(new FileInfo(light).Length, Is.LessThan(4_000_000));
+            Assert.That(new FileInfo(light).Length, Is.LessThan(14_000_000));
             Assert.That(Triangles(own), Is.EqualTo(Triangles(lite)), "asked for alone it is the same model");
             Assert.That(own.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
             Assert.That(JointNames(own), Is.EqualTo(JointNames(model)));
