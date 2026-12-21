@@ -68,6 +68,17 @@ jobs:
           HOME="$RUNNER_TEMP/h" /opt/blender/blender --command extension install-file -r user_default "$RUNNER_TEMP"/ekur-*.zip
           echo "BLENDER_USER_RESOURCES=$BLENDER_USER_RESOURCES" >> "$GITHUB_ENV"
           echo "Ekur add-on at $commit"
+      # A Forge map for the court tests: the most-played Grifball map version, from Halo's map storage, where a replay
+      # viewer's court comes from (a user-made map, not game data: not on the data volume)
+      # Halo's storage down or the map gone: the court tests are ignored, the rest run
+      - name: A Grifball map for the court tests
+        run: |
+          if curl -fsS --retry 3 --max-time 120 -o "$RUNNER_TEMP/court.mvar" \
+            "https://blobs-infiniteugc.svc.halowaypoint.com/ugcstorage/map/b529f70d-0989-4d74-b688-baf51ca20f60/f991948d-cf1e-4288-8ae7-7f3e64c88b74/map.mvar"; then
+            echo "ISR_COURT_MAP=$RUNNER_TEMP/court.mvar" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Halo's map storage did not give the map: the court tests are ignored this run"
+          fi
       - run: dotnet test InfiniteSpartanRender.slnx -c Release --filter "TestCategory=Integration"
       # Blender writes a backtrace to /tmp when it crashes; keep them to read
       - if: failure()
@@ -83,6 +94,90 @@ jobs:
         if: ${{ !cancelled() && hashFiles('renders/mark-vii.png') != '' }}
         with:
           path: renders/mark-vii.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/fp-hammer-shape.png') != '' }}
+        with:
+          path: renders/fp-hammer-shape.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/fp-hammer-look.png') != '' }}
+        with:
+          path: renders/fp-hammer-look.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/mark-vii-lite-shape.png') != '' }}
+        with:
+          path: renders/mark-vii-lite-shape.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/mark-vii-lite-look.png') != '' }}
+        with:
+          path: renders/mark-vii-lite-look.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/fp-arms.glb') != '' }}
+        with:
+          path: renders/fp-arms.glb
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/court-shape.png') != '' }}
+        with:
+          path: renders/court-shape.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/court-look.png') != '' }}
+        with:
+          path: renders/court-look.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/court.glb') != '' }}
+        with:
+          path: renders/court.glb
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/ball-shape.png') != '' }}
+        with:
+          path: renders/ball-shape.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/ball-look.png') != '' }}
+        with:
+          path: renders/ball-look.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/ball.glb') != '' }}
+        with:
+          path: renders/ball.glb
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/light-alone.glb') != '' }}
+        with:
+          path: renders/light-alone.glb
           archive: false
           retention-days: 30
           overwrite: true
@@ -168,6 +263,18 @@ jobs:
               yoroi.glb) label='Yoroi (GLB, download)' ;;
               mark-vii-stance.glb) label='Mark VII in a stance (GLB, download)' ;;
               mark-vii-head.png) label='Mark VII headshot in a stance (PNG)' ;;
+              fp-hammer-shape.png) label='First-person gravity hammer, its shape (PNG)' ;;
+              fp-hammer-look.png) label='First-person gravity hammer, its materials (PNG)' ;;
+              mark-vii-lite-shape.png) label='Mark VII light model, its shape (PNG)' ;;
+              mark-vii-lite-look.png) label='Mark VII light model, its materials (PNG)' ;;
+              fp-arms.glb) label='First-person arms with the hammer and sword (GLB, download)' ;;
+              light-alone.glb) label='Mark VII light model with a rifle (GLB, download)' ;;
+              court-shape.png) label='Court up close, its shape (PNG)' ;;
+              court-look.png) label='Court up close, its materials (PNG)' ;;
+              court.glb) label='Court within 30 engine units, about 90 m (GLB, download)' ;;
+              ball-shape.png) label='The ball, its shape (PNG)' ;;
+              ball-look.png) label='The ball, its materials (PNG)' ;;
+              ball.glb) label='The ball (GLB, download)' ;;
               *) continue ;;
             esac
             links+="- [$label]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$id)"$'\n'

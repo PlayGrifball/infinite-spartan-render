@@ -94,12 +94,17 @@ public class IntegrationTests
     }
 
     // The CI job uploads this folder, so a person can look at the renders.
-    private static void Keep(string output)
+    private static void Keep(string output) => ModelPictures.Keep(output);
+
+    // The first-person arms holding the gravity hammer: pictured to see what a viewer sees up close (hard edges kept, the
+    // weapon baked as large as its tile)
+    [Test]
+    public async Task FirstPersonArms_ArePicturedUpClose()
     {
-        var folder = Environment.GetEnvironmentVariable("ISR_ARTIFACTS");
-        if (string.IsNullOrEmpty(folder)) return;
-        Directory.CreateDirectory(folder);
-        File.Copy(output, Path.Combine(folder, Path.GetFileName(output)), overwrite: true);
+        var arms = Path.Combine(_work, "fp-arms.glb");
+        await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb", Size = Loadout.FirstPerson, WeaponCoatings = new() { ["Gravity Hammer"] = "1565050052" } }, arms, CancellationToken.None);
+        Keep(arms);
+        await ModelPictures.PictureAsync(_work, arms, "fp-hammer", "Gravity Hammer");
     }
 
     [Test]
@@ -316,7 +321,8 @@ public class IntegrationTests
             Assert.That(weapons.All(n => gripChildren.Contains(nodes.IndexOf(n))), Is.True, "under the grip bone");
             Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
             Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.GreaterThanOrEqualTo(1));
-            Assert.That(new FileInfo(light).Length, Is.LessThan(5_000_000));
+            // The light model's budget (lite.TRIANGLES, TILE, ATLAS) with three weapons: about 8 MB
+            Assert.That(new FileInfo(light).Length, Is.LessThan(14_000_000));
         }
     }
 
@@ -345,16 +351,18 @@ public class IntegrationTests
             Assert.That(JointNames(lite), Is.EqualTo(JointNames(model)), "the same skeleton, bone for bone");
             Assert.That(meshNodes.Select(n => n.GetProperty("name").GetString()), Is.EquivalentTo(SpartanAndRifle));
             Assert.That(meshNodes.Count(n => n.TryGetProperty("skin", out _)), Is.EqualTo(1), "the Spartan is skinned, the weapon rides the grip bone");
-            Assert.That(Triangles(lite), Is.InRange(5_000, 25_000));
+            Assert.That(Triangles(lite), Is.InRange(20_000, 60_000));
             Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.EqualTo(1));
             Assert.That(lite.GetProperty("images").GetArrayLength(), Is.InRange(3, 4), "one atlas a map");
             Assert.That(lite.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Is.All.EqualTo("image/jpeg"));
             Assert.That(lite.TryGetProperty("extensionsRequired", out _), Is.False, "plain glTF: nothing to decode");
-            Assert.That(new FileInfo(light).Length, Is.LessThan(4_000_000));
+            Assert.That(new FileInfo(light).Length, Is.LessThan(14_000_000));
             Assert.That(Triangles(own), Is.EqualTo(Triangles(lite)), "asked for alone it is the same model");
             Assert.That(own.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
             Assert.That(JointNames(own), Is.EqualTo(JointNames(model)));
         }
+        // For a person to look at: the light model, as the theater shows every Spartan
+        await ModelPictures.PictureAsync(_work, alone, "mark-vii-lite");
     }
 
     [Test]

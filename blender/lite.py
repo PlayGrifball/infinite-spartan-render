@@ -5,18 +5,20 @@
 import rig
 
 # About how many triangles the Spartan keeps, and the weapon it holds: a rifle has more triangles than a suit of armor
-# and is a tenth of its size, so each has its own budget
-TRIANGLES = 19000
-WEAPON_TRIANGLES = 3000
+# and is a tenth of its size, so each has its own budget. At 19,000 and 3,000 the armor was jagged and crumpled seen
+# close up on a desktop; a phone draws the same model (owner: one better model for everyone)
+TRIANGLES = 50000
+WEAPON_TRIANGLES = 8000
 # A part keeps at least this many (or all it has): below it a glove or a buckle falls apart
 PART_FLOOR = 150
 WEAPON_PART_FLOOR = 60
 # An energy sword's blade is outside that budget: it is two thin sheets a viewer's shader draws, which lose their shape
 # sooner than armor does. The share of its triangles it keeps.
 BLADE_RATIO = 0.5
-# The atlas a map's side, and the largest and smallest square a part's texture gets in it
-ATLAS = 1024
-TILE = 256
+# The atlas a map's side, and the largest and smallest square a part's texture gets in it: 512 a piece (the size the
+# model's parts are baked at) where 256 was blotchy close up; a phone shrinks the atlas at load
+ATLAS = 2048
+TILE = 512
 SMALLEST_TILE = 32
 # The one clip the light model carries
 CLIP = "stance"
@@ -223,28 +225,46 @@ def collapse(bpy, obj, ratio, group=None):
     decimate.use_collapse_triangulate = True
     if group:
         decimate.vertex_group = group
-    # Only the decimation is taken into the mesh: the armature keeps deforming it in the model
-    others = [(m, m.show_viewport) for m in obj.modifiers if m.name != decimate.name]
-    for modifier, _ in others:
-        modifier.show_viewport = False
+    take_into_mesh(bpy, obj, decimate)
+
+
+def take_into_mesh(bpy, obj, modifier):
+    """Takes one modifier into a part's mesh and removes it. Only it: the others (the Armature) stay, and keep deforming
+    the mesh in the model."""
+    mesh = obj.data
+    others = [(m, m.show_viewport) for m in obj.modifiers if m.name != modifier.name]
+    for other, _ in others:
+        other.show_viewport = False
     try:
         obj.update_tag()
         depsgraph = bpy.context.evaluated_depsgraph_get()
         obj.data = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph)
     finally:
-        for modifier, shown in others:
-            modifier.show_viewport = shown
-        obj.modifiers.remove(decimate)
+        for other, shown in others:
+            other.show_viewport = shown
+        obj.modifiers.remove(modifier)
     bpy.data.meshes.remove(mesh)
 
 
 def simplify(bpy, bmesh, obj, ratio):
-    """Welds a part and, for a ratio under 1, decimates it to that share of its triangles: first without touching the
+    """For a ratio under 1, welds a part and decimates it to that share of its triangles: first without touching the
     borders of its UV islands (a face collapsed across a border shows the texture of neither island), then, when that
-    leaves too many triangles, anywhere."""
-    weld(bmesh, obj.data)
+    leaves too many triangles, anywhere; then gives it back the normals it had (keep_normals). A part that keeps all its
+    triangles is left as it is: welding joins the vertices the game splits along its hard edges, and one normal for both
+    faces of an edge rounds it (a hammer's head looked like modelling clay)."""
     if ratio >= 1:
         return
+    original = obj.data.copy()
+    try:
+        _decimate(bpy, bmesh, obj, ratio)
+        keep_normals(bpy, obj, original)
+    finally:
+        bpy.data.meshes.remove(original)
+
+
+def _decimate(bpy, bmesh, obj, ratio):
+    """Welds a part and decimates it to `ratio` of its triangles (simplify)."""
+    weld(bmesh, obj.data)
     wanted = triangles(obj.data.polygons) * ratio
     layer = obj.data.uv_layers.active
     if layer is not None:
@@ -261,6 +281,24 @@ def simplify(bpy, bmesh, obj, ratio):
     ratio = second_ratio(wanted, triangles(obj.data.polygons))
     if ratio < 1:
         collapse(bpy, obj, ratio)
+
+
+def keep_normals(bpy, obj, original):
+    """Gives a welded, decimated part the normals of the part as it was (`original`, its mesh before): each corner takes
+    the nearest corner's of the original face that faces the same way (Data Transfer, custom normals), so the edges the
+    game made hard stay hard."""
+    source = bpy.data.objects.new(f"{obj.name} as it was", original)
+    bpy.context.scene.collection.objects.link(source)
+    source.matrix_world = obj.matrix_world.copy()
+    transfer = obj.modifiers.new("lite normals", "DATA_TRANSFER")
+    transfer.object = source
+    transfer.use_loop_data = True
+    transfer.data_types_loops = {"CUSTOM_NORMAL"}
+    transfer.loop_mapping = "NEAREST_POLYNOR"
+    try:
+        take_into_mesh(bpy, obj, transfer)
+    finally:
+        bpy.data.objects.remove(source)
 
 
 def _pixels(np, image):

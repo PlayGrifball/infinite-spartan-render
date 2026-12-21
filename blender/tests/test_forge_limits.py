@@ -276,6 +276,18 @@ def test_a_model_measured_by_an_earlier_export_is_not_read_again_unless_it_is_pl
     assert (tally.objects, tally.placed, tally.reaching) == (1, 1, 1)
 
 
+def test_a_whole_map_export_measures_every_model_it_places_so_the_next_export_reads_none_again(tmp_path):
+    # A whole map needs no model's size to know what is within it, but the measures it keeps are what a later export by
+    # radius reads instead of the models: every model placed is measured
+    models = {"post": [Thing("post", data="post")], "rock": [Thing("rock", data="rock", size=(2.0, 2.0, 2.0))]}
+    court, _, _ = court_for(tmp_path, models, {"1": {"representations": [rep("post")]}, "2": {"representations": [rep("rock")]}})
+
+    tally = court.add([item(1, (0.0, 0.0, 0.0)), item(2, (900.0, 0.0, 0.0))], math.inf)
+
+    assert tally.models == {"post", "rock"}
+    assert set(court.measured) >= tally.models
+
+
 def test_a_model_the_data_lacks_is_not_kept_as_measured_and_a_damaged_measures_file_is_no_measures():
     assert json.loads(forge.write_measures({"gone": None, "here": [forge.measure(((0, 0, 0), (1, 1, 1)), None, 7)]})) == \
         {"here": [{"box": [[0, 0, 0], [1, 1, 1]], "permutation_name": None, "region_name": 7}]}

@@ -267,7 +267,10 @@ def export_glb(gltf_export, path, objects, armature, **options):
         # A weapon's visibility clip is one constant key; the exporter drops constant object channels unless told to keep them.
         export_optimize_animation_keep_anim_object=True,
         export_image_format="JPEG",
-        export_jpeg_quality=85,
+        # The exporter has one format for every picture: at 85, a normal map's JPEG blocks shaded as lumps up close
+        export_jpeg_quality=95,
+        # The tangents the normal maps were baked with (MikkTSpace): a viewer that works its own out bends their light
+        export_tangents=True,
         **options,
     )
 

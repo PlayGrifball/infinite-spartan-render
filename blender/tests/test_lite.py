@@ -351,22 +351,17 @@ def test_a_part_is_decimated_inside_its_islands_first_then_anywhere_for_the_rest
 
     monkeypatch.setattr(lite, "weld", lambda bmesh, mesh: passes.append("weld"))
     monkeypatch.setattr(lite, "collapse", collapse)
+    monkeypatch.setattr(lite, "keep_normals", lambda bpy, part, original: passes.append(("normals", original)))
+    obj.data.copy = lambda: "as it was"
+    bpy = SimpleNamespace(data=SimpleNamespace(meshes=SimpleNamespace(remove=lambda mesh: passes.append(("removed", mesh)))))
 
-    lite.simplify("bpy", "bmesh", obj, 0.5)
+    lite.simplify(bpy, "bmesh", obj, 0.5)
 
-    assert passes == ["weld", (0.5, lite.INSIDE), (pytest.approx(2 / 3), None)]
+    # Welded and decimated, then its normals taken back from the part as it was (which is then let go of): hard edges
+    # stay hard
+    assert passes == ["weld", (0.5, lite.INSIDE), (pytest.approx(2 / 3), None), ("normals", "as it was"), ("removed", "as it was")]
     assert inside == [([0, 3, 4, 5], 1.0, "REPLACE")], "the vertices the two islands share are not in the group"
     assert not obj.vertex_groups and lite.triangles(obj.data.polygons) == 2
-
-
-def test_a_part_that_keeps_everything_is_only_welded(monkeypatch):
-    passes = []
-    monkeypatch.setattr(lite, "weld", lambda bmesh, mesh: passes.append("weld"))
-    monkeypatch.setattr(lite, "collapse", lambda *a, **k: passes.append("collapse"))
-
-    lite.simplify("bpy", "bmesh", SimpleNamespace(data=_mesh([(0, 1, 2)], [0] * 6)), 1.0)
-
-    assert passes == ["weld"]
 
 
 class Pixels:
@@ -574,7 +569,10 @@ def test_the_light_model_is_the_spartan_each_weapon_in_its_group_and_a_blade_as_
         return Animated(name=name, baked=baked, animation_data=SimpleNamespace(nla_tracks=Tracks()), material_slots=[SimpleNamespace(material=name)],
                     data=SimpleNamespace(polygons=[SimpleNamespace(vertices=(0, 1, 2))] * faces, uv_layers=SimpleNamespace(active=SimpleNamespace(name="bake"))))
 
-    helmet, chest, hilt, blade, head, handle = part("helmet", 30000), part("chest", 10000), part("hilt", 6000), part("blade", 800, baked=False), part("head", 9000), part("handle", 3000)
+    # Twice the Spartan's budget, twice a sword's and four times a hammer's: each part keeps its share
+    helmet, chest = part("helmet", lite.TRIANGLES * 3 // 2), part("chest", lite.TRIANGLES // 2)
+    hilt, blade = part("hilt", lite.WEAPON_TRIANGLES * 2), part("blade", 800, baked=False)
+    head, handle = part("head", lite.WEAPON_TRIANGLES * 3), part("handle", lite.WEAPON_TRIANGLES)
     armature = SimpleNamespace(animation_data=None)
     by_material = {p.name: p for p in (helmet, chest, hilt, blade, head, handle)}
     simplified, atlased, joins, grouped = [], [], [], []
@@ -589,7 +587,7 @@ def test_the_light_model_is_the_spartan_each_weapon_in_its_group_and_a_blade_as_
 
     made, groups = lite.make(blender, "bmesh", "np", [helmet, chest], weapons, armature, lambda objs: float(len(objs)), "b_r_grip")
 
-    assert simplified == [("helmet", pytest.approx(lite.TRIANGLES / 40000)), ("chest", pytest.approx(lite.TRIANGLES / 40000)),
+    assert simplified == [("helmet", pytest.approx(0.5)), ("chest", pytest.approx(0.5)),
                           ("hilt", pytest.approx(0.5)), ("head", pytest.approx(0.25)), ("handle", pytest.approx(0.25)), ("blade", lite.BLADE_RATIO)]
     assert atlased == [(["helmet", "chest", "hilt", "head", "handle"], 1.0, 2.0)]
     assert joins == [(["helmet", "chest"], "Spartan", ("atlases", "bake")), (["hilt"], "Energy Sword", ("atlases", "bake")), (["head", "handle"], "Gravity Hammer", ("atlases", "bake"))]
@@ -604,7 +602,8 @@ def test_each_weapon_has_a_triangle_budget_of_its_own(monkeypatch):
         return Part(name=name, animation_data=None, material_slots=[SimpleNamespace(material=name)],
                     data=SimpleNamespace(polygons=[SimpleNamespace(vertices=(0, 1, 2))] * faces, uv_layers=SimpleNamespace(active=SimpleNamespace(name="bake"))))
 
-    body, big, small = part("body", 30000), part("big", 12000), part("small", 6000)
+    # Twice the Spartan's budget, three and two times a weapon's: each keeps its own share
+    body, big, small = part("body", lite.TRIANGLES * 2), part("big", lite.WEAPON_TRIANGLES * 3), part("small", lite.WEAPON_TRIANGLES * 2)
     simplified = []
     monkeypatch.setattr(lite, "baked_images", lambda material: {"color": material})
     monkeypatch.setattr(lite, "simplify", lambda bpy, bmesh, obj, ratio: simplified.append((obj.name, ratio)))
@@ -616,4 +615,40 @@ def test_each_weapon_has_a_triangle_budget_of_its_own(monkeypatch):
 
     lite.make(blender, "bmesh", "np", [body], [("A", [big], 1, {}), ("B", [small], 2, {})], SimpleNamespace(animation_data=None), lambda objs: 1.0, "bone")
 
-    assert simplified == [("body", pytest.approx(lite.TRIANGLES / 30000)), ("big", pytest.approx(lite.WEAPON_TRIANGLES / 12000)), ("small", pytest.approx(lite.WEAPON_TRIANGLES / 6000))]
+    assert simplified == [("body", pytest.approx(1 / 2)), ("big", pytest.approx(1 / 3)), ("small", pytest.approx(1 / 2))]
+
+
+def test_a_part_that_keeps_every_triangle_is_left_as_it_is(monkeypatch):
+    # Welding joins the vertices the game splits along its hard edges, and rounds them: a part with no triangles to lose
+    # is not welded at all
+    passes = []
+    monkeypatch.setattr(lite, "weld", lambda bmesh, mesh: passes.append("weld"))
+    monkeypatch.setattr(lite, "collapse", lambda bpy, obj, ratio, group=None: passes.append("collapse"))
+    monkeypatch.setattr(lite, "keep_normals", lambda bpy, part, original: passes.append("normals"))
+
+    lite.simplify("bpy", "bmesh", SimpleNamespace(data=SimpleNamespace()), 1.0)
+
+    assert passes == []
+
+
+def test_the_copy_of_a_part_is_let_go_of_when_simplifying_it_fails(monkeypatch):
+    removed = []
+
+    def fail(bmesh, mesh):
+        raise RuntimeError("weld failed")
+
+    monkeypatch.setattr(lite, "weld", fail)
+    obj = SimpleNamespace(data=SimpleNamespace(copy=lambda: "as it was"))
+    bpy = SimpleNamespace(data=SimpleNamespace(meshes=SimpleNamespace(remove=removed.append)))
+
+    with pytest.raises(RuntimeError):
+        lite.simplify(bpy, "bmesh", obj, 0.5)
+
+    assert removed == ["as it was"]
+
+
+def test_the_light_model_is_the_theater_model_a_desktop_shows_up_close():
+    # At 19,000 triangles and 256 px a piece the armor was jagged and blotchy close up (owner, 2026-12-21: one better
+    # model for everyone; a phone shrinks its pictures at load)
+    assert (lite.TRIANGLES, lite.WEAPON_TRIANGLES) == (50000, 8000)
+    assert (lite.TILE, lite.ATLAS) == (512, 2048)

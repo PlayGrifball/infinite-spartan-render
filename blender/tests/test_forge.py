@@ -1217,7 +1217,7 @@ def test_an_entry_of_the_name_with_no_model_is_not_the_ball_and_no_entry_is_no_b
     assert forge.ball_item(BALL_CATEGORIES, BALL_DEFINITIONS, "Radar Ball").global_id == 7
 
 
-def test_the_ball_is_baked_twice_as_large_as_a_tile_of_the_light_model():
+def test_the_ball_is_baked_as_large_as_a_tile_of_the_light_model():
     import lite
 
-    assert forge.BALL_PICTURE == 2 * lite.TILE
+    assert forge.BALL_PICTURE == lite.TILE

@@ -101,6 +101,9 @@ def test_export_selects_everything_and_writes_a_rigged_glb_with_nla_clips():
     assert options["export_anim_slide_to_zero"] is True, "keys start at frame 1: a looping clip would hold its first pose a frame longer"
     assert options["export_optimize_disable_viewport"] is True, "sampling a clip's bones need not deform the meshes on every frame"
     assert options["export_optimize_animation_keep_anim_object"] is True, "a weapon's one-key visibility clips are constant, and dropped otherwise"
+    # Close up, a normal map's JPEG blocks shade as lumps: high quality, and the tangents its bake used
+    assert options["export_jpeg_quality"] >= 95
+    assert options["export_tangents"] is True
 
 
 def test_the_model_is_exported_with_no_more_options_and_the_light_model_with_its_own():
