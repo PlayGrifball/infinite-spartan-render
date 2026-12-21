@@ -14,20 +14,28 @@ export function shrunkSize(width, height, side) {
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
 }
 
+/** The source pixels new pixel `i` of `size` covers along one side of `sourceSize`: [first, past the last). */
+function span(i, size, sourceSize) {
+  const first = Math.floor((i * sourceSize) / size);
+  return [first, Math.max(first + 1, Math.floor(((i + 1) * sourceSize) / size))];
+}
+
+/** The average RGBA of the source pixels in [left, right) x [top, bottom), written at `at` in `out`. */
+function average(pixels, sourceWidth, [left, right], [top, bottom], out, at) {
+  const sum = [0, 0, 0, 0];
+  for (let sy = top; sy < bottom; sy++)
+    for (let sx = left; sx < right; sx++)
+      for (let c = 0; c < 4; c++) sum[c] += pixels[(sy * sourceWidth + sx) * 4 + c];
+  const count = (bottom - top) * (right - left);
+  for (let c = 0; c < 4; c++) out[at + c] = Math.round(sum[c] / count);
+}
+
 /** RGBA pixels made `width` x `height` (smaller) by averaging the pixels each new one covers. */
 export function boxShrink(pixels, sourceWidth, sourceHeight, width, height) {
   const out = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y++) {
-    const top = Math.floor((y * sourceHeight) / height), bottom = Math.max(top + 1, Math.floor(((y + 1) * sourceHeight) / height));
-    for (let x = 0; x < width; x++) {
-      const left = Math.floor((x * sourceWidth) / width), right = Math.max(left + 1, Math.floor(((x + 1) * sourceWidth) / width));
-      const sum = [0, 0, 0, 0];
-      for (let sy = top; sy < bottom; sy++)
-        for (let sx = left; sx < right; sx++)
-          for (let c = 0; c < 4; c++) sum[c] += pixels[(sy * sourceWidth + sx) * 4 + c];
-      const count = (bottom - top) * (right - left);
-      for (let c = 0; c < 4; c++) out[(y * width + x) * 4 + c] = Math.round(sum[c] / count);
-    }
+    const rows = span(y, height, sourceHeight);
+    for (let x = 0; x < width; x++) average(pixels, sourceWidth, span(x, width, sourceWidth), rows, out, (y * width + x) * 4);
   }
   return out;
 }

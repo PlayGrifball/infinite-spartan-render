@@ -49,7 +49,7 @@ def test_a_step_whose_files_cannot_be_removed_still_never_fails_the_model():
         def remove(self, path):
             raise PermissionError(path)
 
-    assert post.run_step(lambda command: process(2), ["node"], "t", Stuck(False), "ISR_LITE", phone="p") == ["ISR_LITE_OPTIMIZE_FAILED RuntimeError: exit 2: "]
+    assert post.run_step(lambda command: process(2), ["node"], "t", Stuck(False), "ISR_LITE", phone="p") == ["ISR_LITE_OPTIMIZE_FAILED RuntimeError: exit 2:"]
 
 
 def test_the_court_asks_for_its_phone_copy_and_a_failed_court_step_removes_it():

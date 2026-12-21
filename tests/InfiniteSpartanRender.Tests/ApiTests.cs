@@ -251,9 +251,13 @@ public class ApiTests
     {
         _runner.Fail = true;
         var id = (await (await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", output = "glb", size = "lite" })).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
-        Assert.That(await StateOf(id, "failed"), Is.EqualTo("failed"));
+        var state = await StateOf(id, "failed");
 
-        Assert.That(Directory.GetFiles(_cache, "*.phone.glb", SearchOption.AllDirectories), Is.Empty);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(state, Is.EqualTo("failed"));
+            Assert.That(Directory.GetFiles(_cache, "*.phone.glb", SearchOption.AllDirectories), Is.Empty);
+        }
     }
 
     [Test]
