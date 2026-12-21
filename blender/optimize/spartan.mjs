@@ -3,13 +3,14 @@
 // 1. Its meshes are compressed (EXT_meshopt_compression, by filters: no quantizing, which would move an animated
 //    node's mesh onto a new nameless child, and a viewer finds a weapon by its node).
 // 2. With --phone, a copy whose pictures are PHONE_SIDE at most (phone.mjs) is written there too.
-// The PLAYGRIFBALL_energy_sword material extension (rig.py) is kept, with its textures and their samplers.
+// The PLAYGRIFBALL_energy_sword (rig.py) and PLAYGRIFBALL_infinite_coating (coating.py) material extensions are kept,
+// with their textures and samplers; the phone copy leaves the coating out (a phone draws the bake) with its pictures.
 // Prints "ISR_LITE_OPTIMIZED ..." with what it did; exits non-zero (and writes nothing) when it could not.
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Extension, ExtensionProperty, Logger, PropertyType, RefMap, TextureInfo } from '@gltf-transform/core';
 import { EXTMeshoptCompression } from '@gltf-transform/extensions';
-import { reorder } from '@gltf-transform/functions';
+import { prune, reorder } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import { io as courtIo } from './optimize.mjs';
 import { shrinkPictures } from './phone.mjs';
@@ -101,8 +102,123 @@ export class EnergySwordExtension extends Extension {
   }
 }
 
+export const INFINITE_COATING = 'PLAYGRIFBALL_infinite_coating';
+
+/** The places in a coating's JSON that hold texture indices: its part's pictures by key, each zone's two swatches. */
+export function texturePlaces(def) {
+  const places = Object.keys(def.textures ?? {}).map((key) => ['textures', key]);
+  (def.zones ?? []).forEach((zone, k) => {
+    for (const key of ['gradient', 'normal']) if (zone && Number.isInteger(zone[key])) places.push(['zones', k, key]);
+  });
+  return places;
+}
+
+const at = (def, place) => place.reduce((o, key) => o?.[key], def);
+const put = (def, place, value) => { place.slice(0, -1).reduce((o, key) => (o[key] ??= {}), def)[place.at(-1)] = value; };
+
+/** A material's PLAYGRIFBALL_infinite_coating: its JSON as it is, and the textures it names, by their place in it. */
+export class InfiniteCoating extends ExtensionProperty {
+  static EXTENSION_NAME = INFINITE_COATING;
+
+  init() {
+    this.extensionName = INFINITE_COATING;
+    this.propertyType = 'InfiniteCoating';
+    this.parentTypes = [PropertyType.MATERIAL];
+  }
+
+  getDefaults() {
+    return Object.assign(super.getDefaults(), { def: {}, textures: new RefMap(), textureInfos: new RefMap() });
+  }
+
+  getDef() {
+    return this.get('def');
+  }
+
+  setDef(def) {
+    return this.set('def', def);
+  }
+
+  listPlaces() {
+    return this.listRefMapKeys('textures');
+  }
+
+  getTexture(place) {
+    return this.getRefMap('textures', place);
+  }
+
+  getTextureInfo(place) {
+    return this.getRefMap('textureInfos', place);
+  }
+
+  setTexture(place, texture) {
+    this.setRefMap('textures', place, texture);
+    return this.setRefMap('textureInfos', place, new TextureInfo(this.graph, place));
+  }
+}
+
+export class InfiniteCoatingExtension extends Extension {
+  static EXTENSION_NAME = INFINITE_COATING;
+  extensionName = INFINITE_COATING;
+  prereadTypes = [PropertyType.MESH];
+  prewriteTypes = [PropertyType.MESH];
+
+  read() {
+    return this;
+  }
+
+  write() {
+    return this;
+  }
+
+  preread(context) {
+    const json = context.jsonDoc.json;
+    (json.materials ?? []).forEach((materialDef, index) => {
+      const def = materialDef.extensions?.[INFINITE_COATING];
+      if (!def) return;
+      const coating = new InfiniteCoating(this.document.getGraph()).setDef(structuredClone(def));
+      for (const place of texturePlaces(def)) {
+        const textureIndex = at(def, place);
+        const key = place.join('.');
+        coating.setTexture(key, context.textures[json.textures[textureIndex].source]);
+        context.setTextureInfo(coating.getTextureInfo(key), { index: textureIndex });
+      }
+      context.materials[index].setExtension(INFINITE_COATING, coating);
+    });
+    return this;
+  }
+
+  prewrite(context) {
+    const json = context.jsonDoc.json;
+    for (const material of this.document.getRoot().listMaterials()) {
+      const coating = material.getExtension(INFINITE_COATING);
+      if (!coating) continue;
+      const def = structuredClone(coating.getDef());
+      for (const key of coating.listPlaces()) {
+        const place = key.split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : part));
+        put(def, place, context.createTextureInfoDef(coating.getTexture(key), coating.getTextureInfo(key)).index);
+      }
+      const materialDef = json.materials[context.materialIndexMap.get(material)];
+      materialDef.extensions = { ...materialDef.extensions, [INFINITE_COATING]: def };
+    }
+    return this;
+  }
+}
+
+/** The coatings left out of `document` (a phone draws the bake), and the pictures only they held with them. */
+export async function withoutCoatings(document) {
+  let removed = 0;
+  for (const material of document.getRoot().listMaterials()) {
+    if (!material.getExtension(INFINITE_COATING)) continue;
+    material.setExtension(INFINITE_COATING, null);
+    removed++;
+  }
+  document.getRoot().listExtensionsUsed().find((e) => e.extensionName === INFINITE_COATING)?.dispose();
+  await document.transform(prune({ propertyTypes: [PropertyType.TEXTURE] }));
+  return removed;
+}
+
 export function io() {
-  return courtIo().registerExtensions([EnergySwordExtension]);
+  return courtIo().registerExtensions([EnergySwordExtension, InfiniteCoatingExtension]);
 }
 
 /** Compresses the meshes of `document` by meshopt's filters, leaving its nodes as they are. */
@@ -126,6 +242,7 @@ async function main(argv) {
   const light = await client.writeBinary(document);
   let small = null, shrunk = 0;
   if (phone) {
+    await withoutCoatings(document);
     shrunk = shrinkPictures(document, PHONE_SIDE);
     small = await client.writeBinary(document);
   }

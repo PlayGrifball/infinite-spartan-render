@@ -23,10 +23,11 @@ UV = "UV0"
 _SUFFIX = "|coating:"
 _REPEAT = 10497
 # The largest side of the pictures a model carries, by model and kind: a part's masks and ASG are soft (the sharp
-# detail is the swatches', tiled), its normal map holds the panel lines; the light model's parts are small on screen
+# detail is the swatches', tiled), its normal map holds the panel lines
 SIZES = {
     "model": {"mask": 512, "normal": 1024, "swatch": 512, "swatchNormal": 512},
-    "lite": {"mask": 256, "normal": 256, "swatch": 256, "swatchNormal": 256},
+    # The light model is a desktop's (a phone takes its copy, which has no coating): the same pictures as the model
+    "lite": {"mask": 512, "normal": 1024, "swatch": 512, "swatchNormal": 512},
     "arms": {"mask": 512, "normal": 1024, "swatch": 512, "swatchNormal": 512},
 }
 # Normal maps are kept as JPEG (as the bakes are): they bear its loss. A mask's and a pattern's channels are each their own

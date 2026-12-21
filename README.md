@@ -229,8 +229,8 @@ as the game does (Grif's `infiniteCoating.ts` is a port of Ekur's Halo Infinite 
 
 Which coating a face wears is kept through the bake and the light model's and the arms' joins as a face attribute
 (`isr_coating`), and each model's material is split by it before export: `<material>|coating:<n>` wears coating n.
-The pictures are Ekur's own files, scaled: the model's masks at 512 and normal maps at 1024, the arms' the same, the
-light model's at 256; the swatches at 512 (256 in the light model). Normal maps are JPEG; masks and swatch patterns
+The pictures are Ekur's own files, scaled: masks at 512, normal maps at 1024 and swatches at 512, in every model (the
+light model is a desktop's: a phone takes its copy, which has no coating). Normal maps are JPEG; masks and swatch patterns
 stay PNG, their channels being data each of their own that JPEG's colour subsampling would blur together.
 
 ## First person

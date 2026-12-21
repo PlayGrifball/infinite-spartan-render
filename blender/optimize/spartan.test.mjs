@@ -8,7 +8,7 @@ import { Document, Logger } from '@gltf-transform/core';
 import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
 import { boxShrink, shrinkPicture, shrinkPictures, shrunkSize } from './phone.mjs';
-import { compress, ENERGY_SWORD, EnergySword, EnergySwordExtension, io, PHONE_SIDE } from './spartan.mjs';
+import { compress, ENERGY_SWORD, EnergySword, EnergySwordExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension, io, PHONE_SIDE, texturePlaces, withoutCoatings } from './spartan.mjs';
 
 const SCRIPT = new URL('./spartan.mjs', import.meta.url).pathname;
 const REPEAT = 10497, CLAMP = 33071;
@@ -168,4 +168,42 @@ test('the command line writes the light model and its phone copy, says what it d
   assert.notEqual(usage.status, 0);
   assert.match(usage.stderr, /usage/);
   assert.ok(readFileSync(target).length > 0);
+});
+
+/** A coated material as coating.py writes it: the part's pictures and two zones' swatches, as texture indices. */
+async function coated() {
+  const document = spartan();
+  document.createExtension(InfiniteCoatingExtension);
+  const picture = (name, side) => document.createTexture(name).setMimeType('image/png').setImage(pngOf(side, side));
+  const coating = new InfiniteCoating(document.getGraph()).setDef({ texCoord: 0, density: [4, 2], zones: [{ on: true, roughness: 0.8 }, null, { on: false }] });
+  coating.setTexture('textures.mask0', picture('mask0', 256));
+  coating.setTexture('textures.normal', picture('partNormal', 256));
+  coating.setTexture('zones.0.gradient', picture('grad0', 256));
+  coating.setTexture('zones.0.normal', picture('norm0', 256));
+  document.getRoot().listMaterials().find((m) => m.getName() === 'body').setExtension(INFINITE_COATING, coating);
+  return document;
+}
+
+test('the coating extension survives a read and write: its numbers as they were, its pictures by place', async () => {
+  const back = await roundTrip(await coated());
+  const json = JSON.parse(Buffer.from(await io().writeBinary(back)).subarray(20, 20 + Buffer.from(await io().writeBinary(back)).readUInt32LE(12)));
+  const def = json.materials.find((m) => m.name === 'body').extensions[INFINITE_COATING];
+
+  assert.deepEqual([def.texCoord, def.density, def.zones[0].roughness, def.zones[1], def.zones[2].on], [0, [4, 2], 0.8, null, false]);
+  const named = (index) => json.images[json.textures[index].source].name;
+  assert.deepEqual([named(def.textures.mask0), named(def.textures.normal), named(def.zones[0].gradient), named(def.zones[0].normal)], ['mask0', 'partNormal', 'grad0', 'norm0']);
+  assert.deepEqual(texturePlaces(def).map((p) => p.join('.')).sort(), ['textures.mask0', 'textures.normal', 'zones.0.gradient', 'zones.0.normal']);
+});
+
+test('the phone copy leaves the coating out, and the pictures only it held, and keeps the rest', async () => {
+  const document = await roundTrip(await coated());
+  const before = document.getRoot().listTextures().length;
+
+  assert.equal(await withoutCoatings(document), 1);
+
+  const back = await roundTrip(document);
+  assert.equal(back.getRoot().listMaterials().find((m) => m.getName() === 'body').getExtension(INFINITE_COATING), null);
+  assert.equal(back.getRoot().listTextures().length, before - 4, 'the four coating pictures gone, the atlas and the blade\'s kept');
+  assert.ok(!back.getRoot().listExtensionsUsed().some((e) => e.extensionName === INFINITE_COATING));
+  assert.ok(back.getRoot().listMaterials().find((m) => m.getName() === 'blade').getExtension(ENERGY_SWORD));
 });
