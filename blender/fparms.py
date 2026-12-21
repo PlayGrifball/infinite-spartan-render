@@ -36,6 +36,12 @@ ARMS_TILE = 512
 ATLAS = 2048
 
 
+def bake_size(weapon):
+    """The side a first-person part is baked at: the largest tile it keeps in the atlas (baked smaller, its tile is only
+    enlarged)."""
+    return WEAPON_TILE if weapon else ARMS_TILE
+
+
 def tile_rule(weapon):
     """A part's (largest square, kept first) in the arms' atlas (lite.tile_sizes): a weapon's part or an arm piece."""
     return (WEAPON_TILE, True) if weapon else (ARMS_TILE, False)

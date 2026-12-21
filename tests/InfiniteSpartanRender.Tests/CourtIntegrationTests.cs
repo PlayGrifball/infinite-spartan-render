@@ -2,9 +2,9 @@ using Microsoft.Extensions.Options;
 
 namespace InfiniteSpartanRender.Tests;
 
-// court.py in real Blender with the real Ekur, on the in-cluster runner (ISR_INTEGRATION=1). The runner's game data is
-// trimmed to the Spartans, so what runs everywhere is the script up to Ekur's map reader; a whole export runs only where
-// the data folder holds Forge data and ISR_COURT_MAP names a map file.
+// court.py in real Blender with the real Ekur, on the in-cluster runner (ISR_INTEGRATION=1), which mounts the service's
+// data volume (Forge data included). The CI job downloads a Grifball map and names it by ISR_COURT_MAP, so the exports
+// run there; elsewhere, without a map, they are ignored.
 [TestFixture]
 [Category("Integration")]
 public class CourtIntegrationTests
@@ -138,9 +138,6 @@ public class CourtIntegrationTests
         var output = Path.Combine(_work, "court.glb");
 
         var counts = await RunnerFor(data).RunCourtAsync(new CourtJob(map, 30, false), output, CancellationToken.None);
-        // For a person to look at: the court up close, as a viewer stands in it
-        ModelPictures.Keep(output);
-        await ModelPictures.PictureAsync(_work, output, "court", "court");
 
         var bytes = await File.ReadAllBytesAsync(output);
         using (Assert.EnterMultipleScope())
@@ -166,5 +163,8 @@ public class CourtIntegrationTests
             Assert.That(counts.Placed + counts.Skipped, Is.LessThanOrEqualTo(counts.Objects));
             Assert.That(counts.Models, Is.GreaterThan(0));
         }
+        // For a person to look at, once the export is known to be right: the court from above one side
+        ModelPictures.Keep(output);
+        await ModelPictures.PictureAsync(_work, output, "court", "court");
     }
 }

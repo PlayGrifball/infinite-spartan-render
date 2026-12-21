@@ -96,19 +96,15 @@ public class IntegrationTests
     // The CI job uploads this folder, so a person can look at the renders.
     private static void Keep(string output) => ModelPictures.Keep(output);
 
-    // The first-person arms holding the gravity hammer, and the light model: pictured to see what a viewer sees up close
-    // (hard edges kept, the weapon baked as large as its tile)
+    // The first-person arms holding the gravity hammer: pictured to see what a viewer sees up close (hard edges kept, the
+    // weapon baked as large as its tile)
     [Test]
-    public async Task FirstPersonArmsAndTheLightModel_ArePicturedUpClose()
+    public async Task FirstPersonArms_ArePicturedUpClose()
     {
         var arms = Path.Combine(_work, "fp-arms.glb");
         await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb", Size = Loadout.FirstPerson, WeaponCoatings = new() { ["Gravity Hammer"] = "1565050052" } }, arms, CancellationToken.None);
         Keep(arms);
         await ModelPictures.PictureAsync(_work, arms, "fp-hammer", "Gravity Hammer");
-        var light = Path.Combine(_work, "mark-vii-lite.glb");
-        await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb", Size = Loadout.Lite }, light, CancellationToken.None);
-        ModelPictures.Keep(light);
-        await ModelPictures.PictureAsync(_work, light, "mark-vii-lite");
     }
 
     [Test]
@@ -364,6 +360,8 @@ public class IntegrationTests
             Assert.That(own.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
             Assert.That(JointNames(own), Is.EqualTo(JointNames(model)));
         }
+        // For a person to look at: the light model, as the theater shows every Spartan
+        await ModelPictures.PictureAsync(_work, alone, "mark-vii-lite");
     }
 
     [Test]

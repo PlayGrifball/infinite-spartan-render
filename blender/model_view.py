@@ -1,7 +1,7 @@
 # Pictures a model the way a person checks it (the integration test's renders): blender -b --factory-startup --python
 # model_view.py -- <model.glb> <out-prefix> [weapon name | court]. With a weapon, its node (weapon:<name>, shown at full
-# size) alone; with "court", what stands within COURT_METERS of the court's centre, close up from a viewer's height;
-# without, every mesh. Two pictures: <prefix>-shape.png, grey studio shading (the shape and its normals: a hard
+# size) alone; with "court", the court seen from above one side (framed by what stands within COURT_METERS of its
+# centre, the rest of the map still drawn behind); without, every mesh. Two pictures: <prefix>-shape.png, grey studio shading (the shape and its normals: a hard
 # edge rounded shows here), and <prefix>-look.png, its materials under a sun and a sky.
 import math
 import sys
@@ -14,9 +14,8 @@ model, prefix = args[0], args[1]
 what = args[2] if len(args) > 2 else None
 court = what == "court"
 weapon = None if court else what
-# A court close up: what stands this near its centre (the floor, walls, goals), seen from a person's eyes
+# A court: what stands this near its centre (the floor, walls, goals) is what the picture is framed by
 COURT_METERS = 30.0
-EYE = 1.8
 
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete()
@@ -53,6 +52,8 @@ if court:
         box = [o.matrix_world @ Vector(c) for c in o.bound_box]
         return sum(box, Vector()) / 8
     meshes = [o for o in meshes if Vector((middle(o).x, middle(o).y)).length <= COURT_METERS]
+if not meshes:
+    sys.exit(f"nothing to picture in {model}: {'no mesh within the court' if court else 'no mesh under the weapon' if weapon else 'no mesh'}")
 corners = [p for o in meshes for p in world_points(o)]
 low = Vector([min(c[i] for c in corners) for i in range(3)])
 high = Vector([max(c[i] for c in corners) for i in range(3)])

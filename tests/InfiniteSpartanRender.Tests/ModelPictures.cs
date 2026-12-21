@@ -23,14 +23,24 @@ internal static class ModelPictures
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "InfiniteSpartanRender.slnx"))) dir = dir.Parent;
         Assert.That(dir, Is.Not.Null, "InfiniteSpartanRender.slnx not found above the test output");
-        var start = new System.Diagnostics.ProcessStartInfo("/opt/blender/blender") { RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new System.Diagnostics.ProcessStartInfo(new RenderOptions().BlenderPath) { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in new[] { "-b", "--factory-startup", "--python", Path.Combine(dir!.FullName, "blender", "model_view.py"), "--", model, Path.Combine(work, name) })
             start.ArgumentList.Add(arg);
         if (what is not null) start.ArgumentList.Add(what);
         using var blender = System.Diagnostics.Process.Start(start)!;
         var output = blender.StandardOutput.ReadToEndAsync();
         var errors = blender.StandardError.ReadToEndAsync();
-        await blender.WaitForExitAsync();
+        // A picture takes a minute or two: one that hangs is stopped, and says so, rather than holding the runner
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        try
+        {
+            await blender.WaitForExitAsync(limit.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            blender.Kill(entireProcessTree: true);
+            Assert.Fail($"{name}: Blender took over 15 minutes to picture {model}");
+        }
         Assert.That(blender.ExitCode, Is.Zero, await output + await errors);
         foreach (var picture in new[] { $"{name}-shape.png", $"{name}-look.png" })
         {

@@ -1100,12 +1100,6 @@ def keep_only_uv(layers, name):
     layers.get(name).active_render = True
 
 
-def first_person_texture_size(weapon):
-    # A first-person part is baked at the largest tile it keeps in the arms' atlas (fparms.WEAPON_TILE, ARMS_TILE): baked
-    # smaller, its tile is only enlarged
-    return 1024 if weapon else 512
-
-
 def part_texture_size(size, weapon, extent, body_height):
     # A weapon part is small on screen: half the texture size keeps a model with several weapons light. One at least
     # half a Spartan's height (the gravity hammer) keeps the full size.

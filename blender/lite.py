@@ -253,6 +253,15 @@ def simplify(bpy, bmesh, obj, ratio):
     if ratio >= 1:
         return
     original = obj.data.copy()
+    try:
+        _decimate(bpy, bmesh, obj, ratio)
+        keep_normals(bpy, obj, original)
+    finally:
+        bpy.data.meshes.remove(original)
+
+
+def _decimate(bpy, bmesh, obj, ratio):
+    """Welds a part and decimates it to `ratio` of its triangles (simplify)."""
     weld(bmesh, obj.data)
     wanted = triangles(obj.data.polygons) * ratio
     layer = obj.data.uv_layers.active
@@ -270,10 +279,6 @@ def simplify(bpy, bmesh, obj, ratio):
     ratio = second_ratio(wanted, triangles(obj.data.polygons))
     if ratio < 1:
         collapse(bpy, obj, ratio)
-    try:
-        keep_normals(bpy, obj, original)
-    finally:
-        bpy.data.meshes.remove(original)
 
 
 def keep_normals(bpy, obj, original):
