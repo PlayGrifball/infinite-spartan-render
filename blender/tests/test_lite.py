@@ -569,7 +569,10 @@ def test_the_light_model_is_the_spartan_each_weapon_in_its_group_and_a_blade_as_
         return Animated(name=name, baked=baked, animation_data=SimpleNamespace(nla_tracks=Tracks()), material_slots=[SimpleNamespace(material=name)],
                     data=SimpleNamespace(polygons=[SimpleNamespace(vertices=(0, 1, 2))] * faces, uv_layers=SimpleNamespace(active=SimpleNamespace(name="bake"))))
 
-    helmet, chest, hilt, blade, head, handle = part("helmet", 30000), part("chest", 10000), part("hilt", 6000), part("blade", 800, baked=False), part("head", 9000), part("handle", 3000)
+    # Twice the Spartan's budget, twice a sword's and four times a hammer's: each part keeps its share
+    helmet, chest = part("helmet", lite.TRIANGLES * 3 // 2), part("chest", lite.TRIANGLES // 2)
+    hilt, blade = part("hilt", lite.WEAPON_TRIANGLES * 2), part("blade", 800, baked=False)
+    head, handle = part("head", lite.WEAPON_TRIANGLES * 3), part("handle", lite.WEAPON_TRIANGLES)
     armature = SimpleNamespace(animation_data=None)
     by_material = {p.name: p for p in (helmet, chest, hilt, blade, head, handle)}
     simplified, atlased, joins, grouped = [], [], [], []
@@ -584,7 +587,7 @@ def test_the_light_model_is_the_spartan_each_weapon_in_its_group_and_a_blade_as_
 
     made, groups = lite.make(blender, "bmesh", "np", [helmet, chest], weapons, armature, lambda objs: float(len(objs)), "b_r_grip")
 
-    assert simplified == [("helmet", pytest.approx(lite.TRIANGLES / 40000)), ("chest", pytest.approx(lite.TRIANGLES / 40000)),
+    assert simplified == [("helmet", pytest.approx(0.5)), ("chest", pytest.approx(0.5)),
                           ("hilt", pytest.approx(0.5)), ("head", pytest.approx(0.25)), ("handle", pytest.approx(0.25)), ("blade", lite.BLADE_RATIO)]
     assert atlased == [(["helmet", "chest", "hilt", "head", "handle"], 1.0, 2.0)]
     assert joins == [(["helmet", "chest"], "Spartan", ("atlases", "bake")), (["hilt"], "Energy Sword", ("atlases", "bake")), (["head", "handle"], "Gravity Hammer", ("atlases", "bake"))]
