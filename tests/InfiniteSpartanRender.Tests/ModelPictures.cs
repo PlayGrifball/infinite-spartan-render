@@ -31,7 +31,7 @@ internal static class ModelPictures
         var output = blender.StandardOutput.ReadToEndAsync();
         var errors = blender.StandardError.ReadToEndAsync();
         await blender.WaitForExitAsync();
-        Assert.That(blender.ExitCode, Is.EqualTo(0), await output + await errors);
+        Assert.That(blender.ExitCode, Is.Zero, await output + await errors);
         foreach (var picture in new[] { $"{name}-shape.png", $"{name}-look.png" })
         {
             var path = Path.Combine(work, picture);
