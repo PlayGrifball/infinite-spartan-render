@@ -22,14 +22,19 @@ WEAPONS = ("Gravity Hammer", "Energy Sword")
 PADS = {7291560: "l_shoulder_pad", -1236654186: "r_shoulder_pad"}
 # The ids Ekur gives a piece the data names no permutation for
 PLACEHOLDER = 1120495519
-# Close to the camera, the arms keep every triangle up to this many, and each weapon this many (the light model's 3,000
-# would show its facets a hand's length from the eye)
+# Close to the camera, the arms keep every triangle up to this many, and each weapon this many: a hammer's head fills
+# half the view, and at 12,000 its facets showed (the light model's 3,000 would show them a hand's length from the eye)
 ARMS_TRIANGLES = 60000
-WEAPON_TRIANGLES = 12000
+WEAPON_TRIANGLES = 40000
 WEAPON_PART_FLOOR = 200
-# The textures: the light model's tiles (lite.TILE, at most 256 px a part), in an atlas large enough that no arm piece
-# is shrunk below that to fit
-ATLAS = 2048
+# The textures, the largest square a part gets: a weapon's part 1024 (it is nearest the eye and fills half the view),
+# an arm piece 512 (at the light model's 256 both were a blur on a desktop), in an atlas up to 4096 a side
+WEAPON_TILE = 1024
+ARMS_TILE = 512
+ATLAS = 4096
+# When the squares overflow the atlas, the finest for its size gives way first: a weapon's part counts as this many
+# times its size, so the arm pieces, farther from the eye, give way before it
+WEAPON_NEARNESS = 4.0
 # The joined arms' mesh
 ARMS = "Arms"
 
@@ -144,7 +149,10 @@ def make(bpy, bmesh, np, arms, weapons, extent_of):
         lite.simplify(bpy, bmesh, obj, lite.BLADE_RATIO)
     parts = [x for group, _, _ in groups for x in group]
     layer = parts[0].data.uv_layers.active.name
-    atlases = lite.build_atlas(bpy, np, parts, images, lambda x: extent_of([x]), extent_of(body), atlas=ATLAS)
+    weapon_parts = {x for group, _, _ in groups[1:] for x in group}
+    atlases = lite.build_atlas(
+        bpy, np, parts, images, lambda x: extent_of([x]) * (WEAPON_NEARNESS if x in weapon_parts else 1.0), extent_of(body),
+        atlas=ATLAS, largest_of=lambda x: WEAPON_TILE if x in weapon_parts else ARMS_TILE)
     material = lite.atlas_material(bpy, atlases, layer)
     made = [lite.join(bpy, body, ARMS, material)]
     for (name, (node, _)), (baked, _, _) in zip(weapons.items(), groups[1:]):

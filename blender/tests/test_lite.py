@@ -33,6 +33,10 @@ def test_tiles_that_fit_the_atlas_are_the_largest_or_the_parts_own_texture():
     assert lite.tile_sizes([1.0, 0.2, 0.1], [512, 512, 128], atlas=1024, largest=256) == [256, 256, 128]
 
 
+def test_each_part_can_have_its_own_largest_tile():
+    assert lite.tile_sizes([1.0, 0.2, 0.1], [2048, 2048, 128], atlas=4096, largest=[1024, 512, 512]) == [1024, 512, 128]
+
+
 def test_tiles_that_do_not_fit_halve_the_finest_texture_first():
     # Five 256 tiles overflow a 512 atlas: the smallest parts, whose textures are the finest for their size, give way
     sizes = lite.tile_sizes([1.0, 0.9, 0.5, 0.2, 0.1], [512] * 5, atlas=512, largest=256, smallest=32)
