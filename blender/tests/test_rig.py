@@ -902,12 +902,6 @@ def test_the_export_carries_only_the_bake_unwrap_and_renders_with_it():
     assert layers.render == "bake"
 
 
-def test_first_person_parts_are_baked_at_the_size_their_tiles_keep():
-    # Baked at 512, a weapon's 1024 px tile in the arms' atlas was 512 px enlarged
-    assert rig.first_person_texture_size(weapon=True) == 1024
-    assert rig.first_person_texture_size(weapon=False) == 512
-
-
 def test_a_big_weapon_keeps_the_full_texture_size():
     # The gravity hammer is big on screen: at half size its baked texture is a blur
     assert rig.part_texture_size(512, weapon=True, extent=1.4, body_height=2.1) == 512

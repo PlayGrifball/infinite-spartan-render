@@ -625,3 +625,19 @@ def test_a_part_that_keeps_every_triangle_is_left_as_it_is(monkeypatch):
     lite.simplify("bpy", "bmesh", SimpleNamespace(data=SimpleNamespace()), 1.0)
 
     assert passes == []
+
+
+def test_the_copy_of_a_part_is_let_go_of_when_simplifying_it_fails(monkeypatch):
+    removed = []
+
+    def fail(bmesh, mesh):
+        raise RuntimeError("weld failed")
+
+    monkeypatch.setattr(lite, "weld", fail)
+    obj = SimpleNamespace(data=SimpleNamespace(copy=lambda: "as it was"))
+    bpy = SimpleNamespace(data=SimpleNamespace(meshes=SimpleNamespace(remove=removed.append)))
+
+    with pytest.raises(RuntimeError):
+        lite.simplify(bpy, "bmesh", obj, 0.5)
+
+    assert removed == ["as it was"]

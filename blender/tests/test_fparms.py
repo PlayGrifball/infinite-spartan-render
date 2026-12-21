@@ -110,5 +110,6 @@ def test_the_arms_atlas_keeps_a_weapons_parts_largest_and_its_arm_pieces_give_wa
 def test_the_arms_bake_sizes_are_their_largest_tiles():
     import rig
 
-    assert rig.first_person_texture_size(weapon=True) == fparms.WEAPON_TILE
-    assert rig.first_person_texture_size(weapon=False) == fparms.ARMS_TILE
+    # Baked at 512, a weapon's 1024 px tile in the arms' atlas was 512 px enlarged: a part is baked at its tile's size
+    assert fparms.bake_size(weapon=True) == fparms.WEAPON_TILE
+    assert fparms.bake_size(weapon=False) == fparms.ARMS_TILE
