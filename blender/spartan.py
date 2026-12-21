@@ -727,7 +727,8 @@ def bake_to_plain_materials(size):
             continue
         rig.own_mesh(obj)
         rig.bake_layer(obj.data.uv_layers, BAKE_UV)
-        part_size = rig.part_texture_size(size, obj in weapon_of, extent([obj]), body_height)
+        part_size = (rig.first_person_texture_size(obj in weapon_of) if first_person
+                     else rig.part_texture_size(size, obj in weapon_of, extent([obj]), body_height))
         folder = bake_folder(part_size, obj)
         files = {key: folder / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', obj.name)}_{key}.png" for key, _, _ in passes} if folder else {}
         unwrap = rig.unwrap_file(files["color"]) if files else None

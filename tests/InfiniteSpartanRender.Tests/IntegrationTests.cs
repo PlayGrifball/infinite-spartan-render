@@ -102,6 +102,43 @@ public class IntegrationTests
         File.Copy(output, Path.Combine(folder, Path.GetFileName(output)), overwrite: true);
     }
 
+    // Pictures a model with blender/model_view.py (its weapon alone when one is named), kept for a person to look at:
+    // <name>-shape.png (grey, the shape and its normals) and <name>-look.png (its materials)
+    private async Task Picture(string model, string name, string? weapon = null)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "InfiniteSpartanRender.slnx"))) dir = dir.Parent;
+        var start = new System.Diagnostics.ProcessStartInfo("/opt/blender/blender") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in new[] { "-b", "--factory-startup", "--python", Path.Combine(dir!.FullName, "blender", "model_view.py"), "--", model, Path.Combine(_work, name) })
+            start.ArgumentList.Add(arg);
+        if (weapon is not null) start.ArgumentList.Add(weapon);
+        using var blender = System.Diagnostics.Process.Start(start)!;
+        var output = blender.StandardOutput.ReadToEndAsync();
+        var errors = blender.StandardError.ReadToEndAsync();
+        await blender.WaitForExitAsync();
+        Assert.That(blender.ExitCode, Is.EqualTo(0), await output + await errors);
+        foreach (var picture in new[] { $"{name}-shape.png", $"{name}-look.png" })
+        {
+            var path = Path.Combine(_work, picture);
+            Assert.That(new FileInfo(path).Length, Is.GreaterThan(20_000), $"{picture}: a model, not an empty frame");
+            Keep(path);
+        }
+    }
+
+    // The first-person arms holding the gravity hammer, and the light model: pictured to see what a viewer sees up close
+    // (hard edges kept, the weapon baked as large as its tile)
+    [Test]
+    public async Task FirstPersonArmsAndTheLightModel_ArePicturedUpClose()
+    {
+        var arms = Path.Combine(_work, "fp-arms.glb");
+        await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb", Size = Loadout.FirstPerson, WeaponCoatings = new() { ["Gravity Hammer"] = "1565050052" } }, arms, CancellationToken.None);
+        Keep(arms);
+        await Picture(arms, "fp-hammer", "Gravity Hammer");
+        var light = Path.Combine(_work, "mark-vii-lite.glb");
+        await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb", Size = Loadout.Lite }, light, CancellationToken.None);
+        await Picture(light, "mark-vii-lite");
+    }
+
     [Test]
     public async Task ADefaultMarkVII_RendersAPng()
     {

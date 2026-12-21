@@ -1,0 +1,65 @@
+# Pictures a model the way a person checks it (the integration test's renders): blender -b --factory-startup --python
+# model_view.py -- <model.glb> <out-prefix> [weapon name]. With a weapon, its node (weapon:<name>, shown at full size)
+# alone; without, every mesh. Two pictures: <prefix>-shape.png, grey studio shading (the shape and its normals: a hard
+# edge rounded shows here), and <prefix>-look.png, its materials under a sun and a sky.
+import sys
+
+import bpy
+from mathutils import Vector
+
+args = sys.argv[sys.argv.index("--") + 1:]
+model, prefix = args[0], args[1]
+weapon = args[2] if len(args) > 2 else None
+
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete()
+bpy.ops.import_scene.gltf(filepath=model)
+
+if weapon:
+    node = next((o for o in bpy.data.objects if o.name.startswith(f"weapon:{weapon}")), None)
+    if node is None:
+        sys.exit(f"no weapon:{weapon} node in {model}")
+    node.scale = (1, 1, 1)
+    shown = {node, *node.children_recursive}
+else:
+    shown = set(bpy.data.objects)
+for o in bpy.data.objects:
+    o.hide_render = o.type == "MESH" and o not in shown
+bpy.context.view_layer.update()
+
+meshes = [o for o in shown if o.type == "MESH" and not o.hide_render]
+corners = [o.matrix_world @ Vector(c) for o in meshes for c in o.bound_box]
+low = Vector([min(c[i] for c in corners) for i in range(3)])
+high = Vector([max(c[i] for c in corners) for i in range(3)])
+center, size = (low + high) / 2, max((high - low).length, 0.01)
+print("MODEL_VIEW", weapon or "model", "meshes", len(meshes), "triangles", sum(len(p.vertices) - 2 for o in meshes for p in o.data.polygons), flush=True)
+
+scene = bpy.context.scene
+camera = bpy.data.objects.new("view", bpy.data.cameras.new("view"))
+scene.collection.objects.link(camera)
+scene.camera = camera
+camera.data.lens = 60
+camera.location = center + Vector((0.9, -1.1, 0.5)).normalized() * size * 1.35
+camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
+scene.render.resolution_x, scene.render.resolution_y = 1600, 1000
+scene.world = bpy.data.worlds.new("sky")
+
+scene.render.engine = "BLENDER_WORKBENCH"
+scene.display.shading.light = "STUDIO"
+scene.display.shading.color_type = "SINGLE"
+scene.display.shading.single_color = (0.6, 0.6, 0.6)
+scene.render.filepath = f"{prefix}-shape.png"
+bpy.ops.render.render(write_still=True)
+
+engines = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
+scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in engines else "BLENDER_EEVEE"
+scene.world.use_nodes = True
+background = scene.world.node_tree.nodes["Background"]
+background.inputs["Color"].default_value = (0.5, 0.55, 0.65, 1)
+background.inputs["Strength"].default_value = 0.8
+sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
+sun.data.energy = 3
+sun.rotation_euler = (0.8, 0.2, 0.6)
+scene.collection.objects.link(sun)
+scene.render.filepath = f"{prefix}-look.png"
+bpy.ops.render.render(write_still=True)
