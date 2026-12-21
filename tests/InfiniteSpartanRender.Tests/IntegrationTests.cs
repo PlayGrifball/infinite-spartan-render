@@ -321,7 +321,8 @@ public class IntegrationTests
             Assert.That(weapons.All(n => gripChildren.Contains(nodes.IndexOf(n))), Is.True, "under the grip bone");
             Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
             Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.GreaterThanOrEqualTo(1));
-            Assert.That(new FileInfo(light).Length, Is.LessThan(5_000_000));
+            // The light model's budget (lite.TRIANGLES, TILE, ATLAS) with three weapons: about 8 MB
+            Assert.That(new FileInfo(light).Length, Is.LessThan(14_000_000));
         }
     }
 
