@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { Document, Logger } from '@gltf-transform/core';
 import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
-import { boxShrink, shrinkPicture, shrinkPictures, shrunkSize } from './phone.mjs';
+import { boxShrink, kindsOf, shrinkPicture, shrinkPictures, shrunkSize } from './phone.mjs';
 import { compress, ENERGY_SWORD, EnergySword, EnergySwordExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension, io, PHONE_SIDE, texturePlaces, withoutCoatings } from './spartan.mjs';
 
 const SCRIPT = new URL('./spartan.mjs', import.meta.url).pathname;
@@ -206,4 +206,47 @@ test('the phone copy leaves the coating out, and the pictures only it held, and 
   assert.equal(back.getRoot().listTextures().length, before - 4, 'the four coating pictures gone, the atlas and the blade\'s kept');
   assert.ok(!back.getRoot().listExtensionsUsed().some((e) => e.extensionName === INFINITE_COATING));
   assert.ok(back.getRoot().listMaterials().find((m) => m.getName() === 'blade').getExtension(ENERGY_SWORD));
+});
+
+test('a colour picture is shrunk in linear light, a normal map\'s normals stay unit length, data as it is', () => {
+  // A black and a white column: half the light, which sRGB writes as 188, not 128
+  const stripes = blocks(2, 1, 1, [[0, 0, 0, 255], [255, 255, 255, 255]]);
+  assert.deepEqual([...boxShrink(stripes, 2, 1, 1, 1, 'srgb')], [188, 188, 188, 255]);
+  assert.deepEqual([...boxShrink(stripes, 2, 1, 1, 1)], [128, 128, 128, 255], 'data, as it is');
+  // A normal pointing along x and one along z: their average turned back to unit length, 45 degrees between
+  const normals = blocks(2, 1, 1, [[255, 128, 128, 255], [128, 128, 255, 255]]);
+  const [x, y, z] = boxShrink(normals, 2, 1, 1, 1, 'normal');
+  const v = [x, y, z].map((c) => c / 255 * 2 - 1);
+  assert.ok(Math.abs(Math.hypot(...v) - 1) < 0.02, `unit length: ${v}`);
+  assert.ok(Math.abs(v[0] - v[2]) < 0.02 && v[0] > 0.68);
+});
+
+test('the phone copy shrinks a material\'s normal map as normals and its colour as colour', async () => {
+  const document = await roundTrip(spartan());
+  const body = document.getRoot().listMaterials().find((m) => m.getName() === 'body');
+  const normal = document.createTexture('normal').setMimeType('image/png').setImage(pngOf(256, 256, [[255, 128, 128, 255], [128, 128, 255, 255]]));
+  body.setNormalTexture(normal);
+
+  assert.deepEqual(kindsOf(document).get(normal), 'normal');
+  assert.deepEqual(kindsOf(document).get(body.getBaseColorTexture()), 'srgb');
+});
+
+test('the phone copy wears one material where the coatings split it: one draw, not one a coating', async () => {
+  const document = await roundTrip(await coated());
+  const body = document.getRoot().listMaterials().find((m) => m.getName() === 'body');
+  const mesh = document.getRoot().listNodes().find((n) => n.getName() === 'body').getMesh();
+  // The light model's join splits its one mesh by coating: copies of its material, named for each
+  const copy = body.clone().setName('body|coating:1');
+  mesh.addPrimitive(mesh.listPrimitives()[0].clone().setMaterial(copy));
+
+  // and skinned, as the light model's Spartan is (gltf-transform's join leaves a skinned mesh alone)
+  const joint = document.createNode('hip');
+  document.getRoot().listScenes()[0].addChild(joint);
+  document.getRoot().listNodes().find((n) => n.getName() === 'body').setSkin(document.createSkin('rig').addJoint(joint));
+
+  await withoutCoatings(document);
+
+  const primitives = document.getRoot().listNodes().find((n) => n.getName() === 'body').getMesh().listPrimitives();
+  assert.equal(primitives.length, 1);
+  assert.equal(primitives[0].getAttribute('POSITION').getCount(), 6, 'both halves kept');
 });

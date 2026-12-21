@@ -443,6 +443,12 @@ def group_weapon(bpy, armature, name, members, grip, rests, bone):
     return group
 
 
+def places(clip):
+    """Whether a clip's hold places a weapon for the light model: any but the stance's. The light model made alone has no
+    stance clip, so a weapon the stance holds is placed by its own pose in both runs: one file whichever run makes it."""
+    return clip != "stance"
+
+
 def carried(held, wanted, placed):
     """The weapons the light model carries: of those the scene holds (`held`), the ones a theater shows (`wanted`,
     Grifball's: fparms.WEAPONS) that a clip placed in the hand (`placed`), in `wanted`'s order."""

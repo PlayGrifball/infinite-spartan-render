@@ -20,22 +20,48 @@ function span(i, size, sourceSize) {
   return [first, Math.max(first + 1, Math.floor(((i + 1) * sourceSize) / size))];
 }
 
-/** The average RGBA of the source pixels in [left, right) x [top, bottom), written at `at` in `out`. */
-function average(pixels, sourceWidth, [left, right], [top, bottom], out, at) {
-  const sum = [0, 0, 0, 0];
+// sRGB to linear light, by byte; and back
+const LINEAR = Float64Array.from({ length: 256 }, (_, i) => {
+  const c = i / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+const toSrgb = (l) => Math.round(255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055));
+
+/** A summed pixel's RGB as `kind` reads it: colour ('srgb') in linear light, a normal map's as a unit vector, data as it is. */
+const KINDS = {
+  data: { read: (v) => v, write: (sum, count) => sum.map((s) => Math.round(s / count)) },
+  srgb: { read: (v) => LINEAR[v], write: (sum, count) => sum.map((s) => toSrgb(s / count)) },
+  normal: {
+    read: (v) => v / 255 * 2 - 1,
+    write: (sum) => {
+      const length = Math.hypot(...sum) || 1;
+      return sum.map((s) => Math.round((s / length + 1) / 2 * 255));
+    },
+  },
+};
+
+/** The average RGBA of the source pixels in [left, right) x [top, bottom), written at `at` in `out`; its RGB read as `kind`. */
+function average(pixels, sourceWidth, [left, right], [top, bottom], out, at, kind) {
+  const { read, write } = KINDS[kind];
+  const rgb = [0, 0, 0];
+  let alpha = 0;
   for (let sy = top; sy < bottom; sy++)
-    for (let sx = left; sx < right; sx++)
-      for (let c = 0; c < 4; c++) sum[c] += pixels[(sy * sourceWidth + sx) * 4 + c];
+    for (let sx = left; sx < right; sx++) {
+      const i = (sy * sourceWidth + sx) * 4;
+      for (let c = 0; c < 3; c++) rgb[c] += read(pixels[i + c]);
+      alpha += pixels[i + 3];
+    }
   const count = (bottom - top) * (right - left);
-  for (let c = 0; c < 4; c++) out[at + c] = Math.round(sum[c] / count);
+  out.set([...write(rgb, count), Math.round(alpha / count)], at);
 }
 
-/** RGBA pixels made `width` x `height` (smaller) by averaging the pixels each new one covers. */
-export function boxShrink(pixels, sourceWidth, sourceHeight, width, height) {
+/** RGBA pixels made `width` x `height` (smaller) by averaging the pixels each new one covers: colour ('srgb') in
+ *  linear light, a normal map's ('normal') turned back to unit length, anything else ('data') as it is. */
+export function boxShrink(pixels, sourceWidth, sourceHeight, width, height, kind = 'data') {
   const out = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y++) {
     const rows = span(y, height, sourceHeight);
-    for (let x = 0; x < width; x++) average(pixels, sourceWidth, span(x, width, sourceWidth), rows, out, (y * width + x) * 4);
+    for (let x = 0; x < width; x++) average(pixels, sourceWidth, span(x, width, sourceWidth), rows, out, (y * width + x) * 4, kind);
   }
   return out;
 }
@@ -54,7 +80,7 @@ export function pictureSize(bytes) {
 
 /** A PNG or JPEG picture whose longer side is at most `side`, in its own format; null when it is that small already
  *  (or not a PNG or a JPEG, which is left as it is). */
-export function shrinkPicture(bytes, mimeType, side) {
+export function shrinkPicture(bytes, mimeType, side, kind = 'data') {
   const png = mimeType === 'image/png', jpg = mimeType === 'image/jpeg';
   if (!png && !jpg) return null;
   // Read from its header first: most of a court's pictures are small already and need no decoding
@@ -63,7 +89,7 @@ export function shrinkPicture(bytes, mimeType, side) {
   const decoded = png ? PNG.sync.read(Buffer.from(bytes)) : jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true, maxMemoryUsageInMB: 1024 });
   const [width, height] = shrunkSize(decoded.width, decoded.height, side);
   if (width === decoded.width && height === decoded.height) return null;
-  const data = boxShrink(decoded.data, decoded.width, decoded.height, width, height);
+  const data = boxShrink(decoded.data, decoded.width, decoded.height, width, height, kind);
   if (png) {
     const out = new PNG({ width, height });
     out.data = Buffer.from(data);
@@ -73,10 +99,22 @@ export function shrinkPicture(bytes, mimeType, side) {
 }
 
 /** Makes every picture of `document` at most `side` on its longer side. Returns how many were made smaller. */
+/** How each of a file's pictures is read, by its materials: Map(texture -> 'normal' | 'srgb' | 'data'). */
+export function kindsOf(document) {
+  const kinds = new Map();
+  for (const material of document.getRoot().listMaterials()) {
+    for (const texture of [material.getBaseColorTexture(), material.getEmissiveTexture()]) if (texture && !kinds.has(texture)) kinds.set(texture, 'srgb');
+    const normal = material.getNormalTexture();
+    if (normal) kinds.set(normal, 'normal');
+  }
+  return kinds;
+}
+
 export function shrinkPictures(document, side) {
   let shrunk = 0;
+  const kinds = kindsOf(document);
   for (const texture of document.getRoot().listTextures()) {
-    const smaller = shrinkPicture(texture.getImage(), texture.getMimeType(), side);
+    const smaller = shrinkPicture(texture.getImage(), texture.getMimeType(), side, kinds.get(texture) ?? 'data');
     if (!smaller) continue;
     texture.setImage(smaller);
     shrunk++;

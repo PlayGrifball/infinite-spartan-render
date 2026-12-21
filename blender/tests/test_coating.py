@@ -223,7 +223,7 @@ def test_a_mesh_never_marked_is_left_as_it_is():
 
 def test_the_coatings_uv_set_is_uv0s_place_among_the_layers_as_the_exporter_writes_them():
     def layers(*names):
-        return SimpleNamespace(uv_layers=SimpleNamespace(find=lambda n: names.index(n) if n in names else -1))
+        return SimpleNamespace(materials=[SimpleNamespace(name="x|coating:0")], uv_layers=SimpleNamespace(find=lambda n: names.index(n) if n in names else -1))
 
     assert coating.texcoord([layers("UV0", "bake"), layers("UV0", "bake")]) == 0
     assert coating.texcoord([layers("bake", "UV0"), layers("bake")]) == 1, "a mesh without it says nothing"
@@ -291,3 +291,26 @@ def test_a_jpeg_picture_is_said_to_be_one_in_the_glb():
     ext = doc["materials"][0]["extensions"][coating.EXTENSION]
     mime = lambda t: doc["images"][doc["textures"][t]["source"]]["mimeType"]
     assert (mime(ext["textures"]["normal"]), mime(ext["textures"]["mask0"]), mime(ext["zones"][0]["normal"]), mime(ext["zones"][0]["gradient"])) == ("image/jpeg", "image/png", "image/jpeg", "image/png")
+
+
+def test_a_material_that_cannot_be_read_is_drawn_baked_not_a_failed_render(capsys):
+    broken = material("odd")
+    swatch_node = broken.node_tree.nodes[1].inputs.get("Zone 1 Gradient Out").links[0].from_node
+    # A swatch whose scale is plugged in rather than set: no value of its own to read
+    swatch_node.inputs.remove(swatch_node.inputs.get("Base-Scale_X"))
+    no_grime = material("variant")
+    no_grime.node_tree.nodes[1].inputs.remove(no_grime.node_tree.nodes[1].inputs.get("Grime Amount"))
+    table = coating.Table()
+
+    assert [table.index(broken), table.index(no_grime), table.index(material("fine"))] == [-1, -1, 0]
+    assert "ISR_COATING_UNREADABLE odd" in capsys.readouterr().out
+
+
+def test_the_uv_set_is_read_from_the_coated_meshes_alone():
+    def mesh_with(names, coated):
+        mats = [SimpleNamespace(name=coating.material_name("m", 0) if coated else "blade")]
+        return SimpleNamespace(materials=mats, uv_layers=SimpleNamespace(find=lambda n: names.index(n) if n in names else -1))
+
+    # A blade keeps all its game layers, UV0 second: it wears no coating, and says nothing
+    assert coating.texcoord([mesh_with(("UV0", "bake"), True), mesh_with(("UV1", "UV0"), False)]) == 0
+    assert coating.texcoord([mesh_with(("UV1", "UV0"), False)]) is None

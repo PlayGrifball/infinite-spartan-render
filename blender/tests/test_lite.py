@@ -544,6 +544,12 @@ def test_a_weapon_is_a_hidden_group_on_the_grip_bone_holding_its_parts_at_their_
         assert (part.parent, part.parent_type, part.parent_bone, part.matrix_basis) == (group, "OBJECT", "", rest)
 
 
+def test_a_weapon_is_placed_for_the_light_model_by_its_own_pose_never_by_the_stance():
+    # The light model made in the model's run and made alone must be the one file: the stance is not in the latter's scene
+    assert lite.places("stance") is False
+    assert lite.places("neutral") is True and lite.places("Hammer pose") is True
+
+
 def test_the_light_model_carries_grifballs_weapons_alone_each_placed_by_a_clip():
     held = {"VK78 Commando Rifle": 1, "Energy Sword": 2, "Gravity Hammer": 3}
     placed = {"VK78 Commando Rifle": {}, "Gravity Hammer": {}, "Energy Sword": {}}

@@ -182,7 +182,12 @@ class Table:
         """The index of `material`'s coating, read once; -1 for a material without one."""
         key = material.name
         if key not in self._index:
-            coating = read(material)
+            try:
+                coating = read(material)
+            except (KeyError, AttributeError, TypeError, IndexError) as e:
+                # A material Ekur built otherwise (a value plugged in, a socket missing): drawn baked, never a failed render
+                print(f"ISR_COATING_UNREADABLE {key}: {type(e).__name__}: {e}", flush=True)
+                coating = None
             if coating is None:
                 self._index[key] = -1
             else:
@@ -232,9 +237,10 @@ def pictures_of(coating):
 def texcoord(meshes):
     """The texture coordinate set UV is exported as. Blender's glTF exporter writes every UV layer of a mesh, layer i as
     TEXCOORD_i (io_scene_gltf2 blender/exp/primitive_extract.py: tex_coord_max = len(uv_layers)), so it is UV's place
-    among the layers. None when no mesh has UV; ValueError when the meshes have it in different places, which one
-    index in the extension could not say."""
-    places = {m.uv_layers.find(UV) for m in meshes} - {-1}
+    among the layers of the meshes that wear a coating (an energy sword's blade keeps all its game layers, and wears
+    none). None when none has UV; ValueError when they have it in different places, which one index could not say."""
+    coated = [m for m in meshes if any(coating_of(getattr(x, "name", None)) is not None for x in m.materials)]
+    places = {m.uv_layers.find(UV) for m in coated} - {-1}
     if len(places) > 1:
         raise ValueError(f"{UV} is at different places among the meshes' UV layers: {sorted(places)}")
     return places.pop() if places else None

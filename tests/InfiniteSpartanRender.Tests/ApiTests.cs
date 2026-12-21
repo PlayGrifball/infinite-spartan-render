@@ -1154,14 +1154,15 @@ public class LoadoutTests
         {
             Assert.That(items[^2].Name, Is.EqualTo("glb-lite"), "after the model, whose run writes it");
             Assert.That(items[^1], Is.EqualTo(("glb-phone", lite)), "its phone copy: the light model's job's file, not a render of its own");
-            Assert.That(lite, Is.EqualTo(model with { Size = "lite" }));
+            // Neither the stance nor its weapon: the light model shows the neutral pose and Grifball's weapons
+            Assert.That(lite, Is.EqualTo(model with { Size = "lite", Stance = null, Weapon = null, WeaponCoating = null }));
             Assert.That(lite, Is.EqualTo(model.AsLite()));
             Assert.That(lite.Id(), Is.Not.EqualTo(model.Id()));
             Assert.That((set with { Size = "small" }).Items()[^2].Loadout.Id(), Is.EqualTo(lite.Id()));
             var posed = (set with { ExtraPoses = SwordPose, WeaponCoatings = new() { ["Energy Sword"] = "9" } }).Items();
             Assert.That(posed[^2].Loadout.ExtraPoses, Is.EqualTo(SwordPose), "the light model carries the weapons of the extra poses");
             Assert.That(posed[^2].Loadout.WeaponCoatings, Is.EqualTo(new Dictionary<string, string> { ["Energy Sword"] = "9" }), "in their coatings");
-            Assert.That(posed[^2].Loadout, Is.EqualTo(posed.Single(i => i.Name == "glb").Loadout with { Size = "lite" }));
+            Assert.That(posed[^2].Loadout, Is.EqualTo(posed.Single(i => i.Name == "glb").Loadout with { Size = "lite", Stance = null, Weapon = null, WeaponCoating = null }));
             Assert.That(posed[^2].Loadout.Id(), Is.Not.EqualTo(lite.Id()), "a stored light model without them is made again");
             Assert.That(lite.Validate(OnlyX, null, JustCommando), Is.Null);
         }
@@ -1248,6 +1249,8 @@ public class LoadoutTests
             var posed = lite with { ExtraPoses = [11], WeaponCoatings = new() { ["A"] = "1" } };
             Assert.That((posed with { Size = "full", Framing = "head" }).AsLite(), Is.EqualTo(posed), "it keeps the poses and the coatings");
             Assert.That(posed.Id(), Is.Not.EqualTo(lite.Id()));
+            // Another stance, or another weapon in it, is the same light model: one file, not another render
+            Assert.That((posed with { Stance = 7, Weapon = "VK78 Commando Rifle", WeaponCoating = "3" }).AsLite().Id(), Is.EqualTo(posed.Id()));
         }
     }
 

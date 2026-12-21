@@ -173,7 +173,9 @@ the log) and `?phone=true` gives the light model itself.
 
 The light model (`"output": "glb", "size": "lite"`, and a set's `glb-lite` item) is the same Spartan for a viewer that shows
 several at once, where the model's 100,000 and more triangles, dozens of skinned meshes and around a hundred textures each
-are too much: about 19,000 triangles for the Spartan and, for each weapon it carries, about 3,000 (an energy sword's blade is outside that budget: about 8,000 with its hilt), so 22,000 to 34,000 triangles and 2 to 3.5 MB; the hammer and the sword together add about 1 MB to a model that holds a rifle (2.25 to 3.25 MB, 22,400 to 33,700 triangles). Each part
+are too much: about 50,000 triangles for the Spartan (`lite.TRIANGLES`) and, for each weapon it carries, about 8,000
+(`lite.WEAPON_TRIANGLES`; an energy sword's blade is outside that budget). With its coatings (Coatings) a Mark VII with
+the hammer and the sword is about 24 MB, its phone copy about 1.5 MB. Each part
 is welded and decimated (`blender/lite.py`: inside its UV islands first, across their borders only for what is still over
 its budget; no part of the Spartan goes below 150 triangles, none of a weapon below 60; an energy sword's blade keeps half
 of its own, outside the budget), the Spartan's parts are joined into one
@@ -203,7 +205,8 @@ A viewer that shows one weapon at a time (the hammer or the sword the film names
 node whose `userData.weapon` is set, then shows the one it wants. `extraPoses` and `weaponCoatings` are part of the light model's id, so a Spartan asked for with other poses or
 coatings is another file. Each weapon's textures share the atlas (a weapon's tiles are the same size as the Spartan's parts').
 
-It is plain glTF 2.0 with JPEG textures: no mesh or texture compression to decode. An energy sword's blade stays its own
+Its meshes are compressed: a viewer needs a meshopt decoder (`EXT_meshopt_compression` is required; three.js:
+`GLTFLoader.setMeshoptDecoder(MeshoptDecoder)`). Its baked atlases are JPEG; its coatings' pictures PNG and JPEG. An energy sword's blade stays its own
 mesh with the model's `PLAYGRIFBALL_energy_sword` extension. From a few metres it reads as the model; up close its
 silhouette is coarser (most on a weapon's thin parts) and its textures softer. It is a job like any other, with its own
 id and file; a model's run writes its waiting light model too (the scene is built and baked: about ten seconds more),

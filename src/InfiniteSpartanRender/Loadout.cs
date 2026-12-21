@@ -70,7 +70,8 @@ public sealed record Loadout : BodyOptions
     public static readonly IReadOnlyList<string> FirstPersonWeapons = ["Gravity Hammer", "Energy Sword"];
 
     // This Spartan's light model: one clip (the neutral pose) and, hidden, Grifball's weapons its extra poses hold (in their coatings).
-    public Loadout AsLite() => this with { Output = "glb", Size = Lite, Framing = "body" };
+    // Neither the stance nor its weapon (a theater moves it with the game's Grifball clips): a new stance is the same file.
+    public Loadout AsLite() => this with { Output = "glb", Size = Lite, Framing = "body", Stance = null, Weapon = null, WeaponCoating = null };
 
     // This Spartan's first-person arms: no stance, held weapon, extra poses or visor (none of them shows); the hammer and the
     // sword in their coatings, from WeaponCoatings or, for the held weapon, WeaponCoating.

@@ -10,7 +10,7 @@ import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Extension, ExtensionProperty, Logger, PropertyType, RefMap, TextureInfo } from '@gltf-transform/core';
 import { EXTMeshoptCompression } from '@gltf-transform/extensions';
-import { prune, reorder } from '@gltf-transform/functions';
+import { dedup, joinPrimitives, prune, reorder } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import { io as courtIo } from './optimize.mjs';
 import { shrinkPictures } from './phone.mjs';
@@ -204,6 +204,35 @@ export class InfiniteCoatingExtension extends Extension {
   }
 }
 
+/** A primitive's look and layout: two with the same can be one. */
+const signature = (p) => [p.getMode(), p.listTargets().length, p.getIndices() ? 1 : 0,
+  ...p.listSemantics().sort().map((s) => `${s}:${p.getAttribute(s).getType()}:${p.getAttribute(s).getComponentType()}:${p.getAttribute(s).getNormalized()}`)].join('|');
+
+/** Each mesh's primitives that wear one material and are laid out alike, joined into one: one draw. gltf-transform's
+ *  join() leaves a skinned mesh alone (it joins across nodes, which a skin binds); within one mesh, its primitives
+ *  share its skin, so they can be one. Returns how many primitives went. */
+export function mergePrimitives(document) {
+  let merged = 0;
+  for (const mesh of document.getRoot().listMeshes()) {
+    const groups = new Map();
+    for (const p of mesh.listPrimitives()) {
+      const key = [p.getMaterial(), signature(p)];
+      const found = [...groups.keys()].find(([m, s]) => m === key[0] && s === key[1]);
+      groups.set(found ?? key, [...(groups.get(found) ?? []), p]);
+    }
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      mesh.addPrimitive(joinPrimitives(group));
+      for (const p of group) {
+        mesh.removePrimitive(p);
+        p.dispose();
+      }
+      merged += group.length - 1;
+    }
+  }
+  return merged;
+}
+
 /** The coatings left out of `document` (a phone draws the bake), and the pictures only they held with them. */
 export async function withoutCoatings(document) {
   let removed = 0;
@@ -213,7 +242,11 @@ export async function withoutCoatings(document) {
     removed++;
   }
   document.getRoot().listExtensionsUsed().find((e) => e.extensionName === INFINITE_COATING)?.dispose();
-  await document.transform(prune({ propertyTypes: [PropertyType.TEXTURE] }));
+  // The light model's mesh is split by coating, one copy of its material each: alike again, they are one material and
+  // the mesh's primitives one draw
+  await document.transform(dedup({ propertyTypes: [PropertyType.MATERIAL] }));
+  mergePrimitives(document);
+  await document.transform(prune({ propertyTypes: [PropertyType.TEXTURE, PropertyType.MATERIAL, PropertyType.ACCESSOR] }));
   return removed;
 }
 

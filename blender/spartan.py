@@ -577,7 +577,8 @@ def posed(name):
         shown = clip_weapon.get(name) == wname
         if shown:
             place_weapon(entry)
-            placed.setdefault(wname, {x: x.matrix_basis.copy() for x in entry["rests"]})
+            if lite.places(name):
+                placed.setdefault(wname, {x: x.matrix_basis.copy() for x in entry["rests"]})
         for x, rest in entry["rests"].items():
             rig.key_clip(x, name, shown, bpy.data.actions.new, full=tuple(rest.to_scale()))
 
