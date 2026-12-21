@@ -93,10 +93,10 @@ def test_a_material_named_for_its_coating_says_which_one_it_wears():
 
 
 def test_a_number_input_is_its_value_or_the_luminance_of_the_colour_plugged_in():
-    assert coating.amount(socket("x", 0.5)) == 0.5
+    assert coating.amount(socket("x", 0.5)) == pytest.approx(0.5)
     sw = swatch("g", "n", mid=(1.0, 0.0, 0.0))
     assert coating.amount(socket("x", source=out(sw, "MidColor"))) == pytest.approx(0.2126)
-    assert coating.amount(socket("x", source=out(node("ShaderNodeMath", outputs=["Value"]), "Value"))) == 0.0
+    assert coating.amount(socket("x", source=out(node("ShaderNodeMath", outputs=["Value"]), "Value"))) == pytest.approx(0.0)
 
 
 def test_an_ekur_material_reads_as_its_pictures_its_zones_and_the_parts_numbers():
