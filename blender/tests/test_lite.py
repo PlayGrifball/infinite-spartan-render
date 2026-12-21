@@ -43,11 +43,11 @@ def test_a_largest_list_that_does_not_match_the_parts_is_an_error():
 
 
 def test_parts_kept_first_halve_only_once_every_other_part_is_at_the_smallest():
-    # Two 1024 parts kept first and four 512 ones overflow a 2048 atlas: the 512s give way before a 1024 halves
-    first = [True, True, False, False, False, False]
-    sizes = lite.tile_sizes([0.1, 0.1, 1.0, 1.0, 1.0, 1.0], [2048] * 6, atlas=2048, largest=[1024, 1024, 512, 512, 512, 512], smallest=32, kept_first=first)
+    # Three 1024 parts kept first (the finest for their size) and five 512 ones overflow a 2048 atlas: 512s give way
+    # until they fit, and no 1024 halves
+    sizes = lite.tile_sizes([0.1] * 3 + [1.0] * 5, [2048] * 8, atlas=2048, largest=[1024] * 3 + [512] * 5, smallest=32, kept_first=[True] * 3 + [False] * 5)
 
-    assert sizes[:2] == [1024, 1024] and all(s < 512 for s in sizes[2:])
+    assert sizes[:3] == [1024] * 3 and any(s < 512 for s in sizes[3:])
     assert sum(s * s for s in sizes) <= 2048 * 2048
     # Five 1024 parts kept first can not all fit: once the rest is at the smallest, they halve too
     sizes = lite.tile_sizes([0.1] * 5 + [1.0], [2048] * 6, atlas=2048, largest=[1024] * 5 + [512], smallest=32, kept_first=[True] * 5 + [False])

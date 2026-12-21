@@ -103,4 +103,5 @@ def test_the_arms_atlas_keeps_a_weapons_parts_largest_and_its_arm_pieces_give_wa
     rules = [weapon] * 3 + [arm] * 8
     sizes = lite.tile_sizes([0.2] * 3 + [0.1] * 8, [2048] * 11, atlas=fparms.ATLAS, largest=[r[0] for r in rules], kept_first=[r[1] for r in rules])
 
-    assert sizes[:3] == [1024] * 3 and all(s < fparms.ARMS_TILE for s in sizes[3:])
+    assert sizes[:3] == [1024] * 3 and any(s < fparms.ARMS_TILE for s in sizes[3:])
+    assert sum(s * s for s in sizes) <= fparms.ATLAS * fparms.ATLAS
