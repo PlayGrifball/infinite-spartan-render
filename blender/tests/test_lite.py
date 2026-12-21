@@ -602,7 +602,8 @@ def test_each_weapon_has_a_triangle_budget_of_its_own(monkeypatch):
         return Part(name=name, animation_data=None, material_slots=[SimpleNamespace(material=name)],
                     data=SimpleNamespace(polygons=[SimpleNamespace(vertices=(0, 1, 2))] * faces, uv_layers=SimpleNamespace(active=SimpleNamespace(name="bake"))))
 
-    body, big, small = part("body", 30000), part("big", 12000), part("small", 6000)
+    # Twice the Spartan's budget, three and two times a weapon's: each keeps its own share
+    body, big, small = part("body", lite.TRIANGLES * 2), part("big", lite.WEAPON_TRIANGLES * 3), part("small", lite.WEAPON_TRIANGLES * 2)
     simplified = []
     monkeypatch.setattr(lite, "baked_images", lambda material: {"color": material})
     monkeypatch.setattr(lite, "simplify", lambda bpy, bmesh, obj, ratio: simplified.append((obj.name, ratio)))
@@ -614,7 +615,7 @@ def test_each_weapon_has_a_triangle_budget_of_its_own(monkeypatch):
 
     lite.make(blender, "bmesh", "np", [body], [("A", [big], 1, {}), ("B", [small], 2, {})], SimpleNamespace(animation_data=None), lambda objs: 1.0, "bone")
 
-    assert simplified == [("body", pytest.approx(lite.TRIANGLES / 30000)), ("big", pytest.approx(lite.WEAPON_TRIANGLES / 12000)), ("small", pytest.approx(lite.WEAPON_TRIANGLES / 6000))]
+    assert simplified == [("body", pytest.approx(1 / 2)), ("big", pytest.approx(1 / 3)), ("small", pytest.approx(1 / 2))]
 
 
 def test_a_part_that_keeps_every_triangle_is_left_as_it_is(monkeypatch):
