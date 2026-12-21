@@ -799,6 +799,8 @@ def bake_to_plain_materials(size):
         for key, img in images.items():
             t = nt.nodes.new("ShaderNodeTexImage")
             t.image = img
+            # The bake unwrap, named: the game's UV0 is exported too (the coating's)
+            rig.read_through(nt, t, BAKE_UV)
             tex[key] = t
         nt.links.new(tex["color"].outputs["Color"], bsdf.inputs["Base Color"])
         split = nt.nodes.new("ShaderNodeSeparateColor")

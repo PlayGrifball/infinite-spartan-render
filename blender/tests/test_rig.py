@@ -1542,3 +1542,15 @@ def test_each_weapon_is_placed_by_the_first_pose_that_holds_it_unless_one_alread
     assert rig.placing_poses(poses, {"VK78 Commando Rifle"}) == [("Captain's Pride", -1, "Energy Sword"), ("War Club", 4, "Gravity Hammer")]
     assert rig.placing_poses(poses, set()) == [poses[0], poses[3], poses[4]]
     assert rig.placing_poses([], {"x"}) == []
+
+
+def test_a_texture_read_through_a_named_uv_layer_is_fed_by_a_uv_map_node():
+    made, links = [], []
+    tree = SimpleNamespace(nodes=SimpleNamespace(new=lambda kind: made.append(SimpleNamespace(kind=kind, uv_map=None, outputs={"UV": "uv-out"})) or made[-1]),
+                           links=SimpleNamespace(new=lambda a, b: links.append((a, b))))
+    texture = SimpleNamespace(inputs={"Vector": "vector-in"})
+
+    uv = rig.read_through(tree, texture, "bake")
+
+    assert (uv.kind, uv.uv_map) == ("ShaderNodeUVMap", "bake")
+    assert links == [("uv-out", "vector-in")]

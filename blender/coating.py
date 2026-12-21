@@ -92,17 +92,12 @@ def amount(socket):
     node, out = _source(socket)
     if node is None or node.bl_idname != "ShaderNodeGroup":
         return 0.0
-    # A swatch's output passes one of its inputs through: the input of the same name
-    value = node.inputs.get(_SWATCH_INPUT_OF.get(out.name, out.name))
+    # A swatch's colour and number outputs pass its input of the same name through (Ekur's Layer)
+    value = node.inputs.get(out.name)
     if value is None:
         return 0.0
     v = _value(value)
     return sum(c * w for c, w in zip(v, _LUMINANCE)) if isinstance(v, list) else v
-
-
-# A swatch group's (Ekur's Layer) outputs that pass an input through, by the input's name
-_SWATCH_INPUT_OF = {"TopColor": "TopColor", "MidColor": "MidColor", "BotColor": "BotColor", "Scratch Color": "Scratch Color",
-                    "Scratch Metallic": "Scratch Metallic", "Scratch Roughness": "Scratch Roughness", "Metallic": "Metallic"}
 
 
 def _swatch(shader, prefix):
@@ -244,6 +239,20 @@ def texcoord(meshes):
     return places.pop() if places else None
 
 
+def _part_textures(embed, coating):
+    """The part's pictures as the GLB's textures, by key; those that cannot be read left out."""
+    found = {key: embed.texture((coating[key], "normal" if key == "normal" else "mask"), _REPEAT) for key in ("asg", "mask0", "mask1", "normal") if coating.get(key)}
+    return {key: index for key, index in found.items() if index is not None}
+
+
+def _zone_textures(embed, z):
+    """A zone with its swatch pictures as the GLB's textures (None for one that cannot be read)."""
+    zone = {key: value for key, value in z.items() if key not in ("gradient", "normal")}
+    zone["gradient"] = embed.texture((z["gradient"], "swatch"), _REPEAT) if z["gradient"] else None
+    zone["normal"] = embed.texture((z["normal"], "swatchNormal"), _REPEAT) if z["normal"] else None
+    return zone
+
+
 def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb):
     """The GLB `data` with each material named for a coating (material_name) carrying EXTENSION: the coating's numbers,
     its pictures as textures (image_bytes(name, kind) -> PNG or JPEG bytes or None; kind: "mask", "normal", "swatch" or
@@ -259,19 +268,11 @@ def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb)
         if k is None or k >= len(coatings):
             continue
         coating = coatings[k]
-        part = {key: embed.texture((coating[key], "normal" if key == "normal" else "mask"), _REPEAT) for key in ("asg", "mask0", "mask1", "normal") if coating.get(key)}
-        zones = []
-        for z in coating["zones"]:
-            if z is None:
-                zones.append(None)
-                continue
-            zone = {key: value for key, value in z.items() if key not in ("gradient", "normal")}
-            zone["gradient"] = embed.texture((z["gradient"], "swatch"), _REPEAT) if z["gradient"] else None
-            zone["normal"] = embed.texture((z["normal"], "swatchNormal"), _REPEAT) if z["normal"] else None
-            zones.append(zone)
+        part = _part_textures(embed, coating)
+        zones = [None if z is None else _zone_textures(embed, z) for z in coating["zones"]]
         material.setdefault("extensions", {})[EXTENSION] = {
             "texCoord": uv_set,
-            "textures": {key: index for key, index in part.items() if index is not None},
+            "textures": part,
             "density": coating["density"], "offset": coating["offset"],
             "grime": coating["grime"], "scratch": coating["scratch"], "ao": coating["ao"], "detailNormals": coating["detailNormals"],
             "zones": zones,
