@@ -36,8 +36,9 @@ def read_ball(text):
 
 # The node the ball is in its own file
 BALL_NODE = "ball"
-# The side of the ball's picture, the light model's tile (lite.TILE): the court's own rule would give a surface that small 64 px
-BALL_PICTURE = 256
+# The side of the ball's picture: twice the light model's tile (lite.TILE), as it is carried a hand's length from a
+# first-person eye (the court's own rule would give a surface that small 64 px)
+BALL_PICTURE = 512
 
 
 def ball_item(categories, definitions, name=None):
@@ -723,14 +724,16 @@ CLOSE_METERS = 150.0
 
 # A picture's size budget by how far from the court's centre the nearest object that shows it stands (ground meters,
 # to the object's nearest corner): the court itself (what stands within COURT_METERS: floor, walls, goals, lines) has
-# up to COURT_PICTURE (no picture is larger: a viewer shrinks any bigger one at load); what is looked at closely, within NEAR_METERS, has at most NEAR_PICTURE; up to
+# up to COURT_PICTURE; what is looked at closely, within NEAR_METERS, has at most NEAR_PICTURE (both 1024: a desktop
+# viewer close to the floor and walls showed 512 as a blur; a phone viewer shrinks every picture at load); up to
 # CLOSE_METERS at most MIDDLE_PICTURE; beyond, at most FAR_PICTURE, and FAR_TINY_PICTURE for a surface under TINY_AREA
 # m2. A picture that several objects share has the budget of the nearest of them.
 # One exception, for what is huge: a mountain kilometres across, a long way off, still fills a viewer's view, and
-# 128 px over it is a smear. Beyond COURT_METERS a surface may have the texels it takes to fill a view
-# (APPARENT_TEXELS across) at that distance, rounded down to a power of two, though never more than NEAR_PICTURE.
+# 128 px over it is a smear. Beyond NEAR_METERS a surface may have the texels it takes to fill a view
+# (APPARENT_TEXELS across) at that distance, rounded down to a power of two, though never more than FILL_PICTURE.
 COURT_METERS, NEAR_METERS = 30.0, 60.0
-COURT_PICTURE, NEAR_PICTURE, MIDDLE_PICTURE, FAR_PICTURE, FAR_TINY_PICTURE = 512, 512, 256, 128, 64
+COURT_PICTURE, NEAR_PICTURE, MIDDLE_PICTURE, FAR_PICTURE, FAR_TINY_PICTURE = 1024, 1024, 256, 128, 64
+FILL_PICTURE = 512
 TINY_AREA = 25.0
 APPARENT_TEXELS = 1024
 
@@ -746,7 +749,7 @@ def picture_budget(distance, area=None):
     if area is None or area <= 0:
         return by_distance
     filling = 2 ** int(math.log2(max(1.0, APPARENT_TEXELS * math.sqrt(area) / distance)))
-    return max(by_distance, min(NEAR_PICTURE, filling))
+    return max(by_distance, min(FILL_PICTURE, filling))
 
 
 def _natural(area, distance):

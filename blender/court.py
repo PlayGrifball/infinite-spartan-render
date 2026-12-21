@@ -154,7 +154,7 @@ def new_material(name, look, pictures=None):
 TILE_UV = "tile"
 # A tiled picture's side: it repeats, so it stays small however large the surface is. A cut-out's colours are read
 # once over its mesh, and its edges are what is seen of it: they get the side of the largest baked picture.
-TILE_SIDE, CUT_SIDE = 512, forge.LARGEST_PICTURE
+TILE_SIDE, CUT_SIDE = 1024, forge.LARGEST_PICTURE
 tile_pictures = {}
 
 

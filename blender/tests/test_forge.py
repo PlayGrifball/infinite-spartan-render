@@ -835,7 +835,7 @@ def test_a_water_object_and_a_mesh_without_a_material_are_neutral_and_not_real(t
     assert forge.WATER.look == forge.NO_MATERIAL.look == forge.NEUTRAL and not forge.WATER.real and not forge.NO_MATERIAL.real
 
 
-@pytest.mark.parametrize("area, size", [(0.0, 64), (-1.0, 64), (4.0, 64), (4.1, 128), (100.0, 512), (1024.0, 512), (1e9, 512)])
+@pytest.mark.parametrize("area, size", [(0.0, 64), (-1.0, 64), (4.0, 64), (4.1, 128), (100.0, 512), (1024.0, 1024), (1e9, 1024)])
 def test_a_picture_is_as_large_as_its_surface_needs_within_limits(area, size):
     assert forge.picture_size(area) == size
 
@@ -1217,7 +1217,7 @@ def test_an_entry_of_the_name_with_no_model_is_not_the_ball_and_no_entry_is_no_b
     assert forge.ball_item(BALL_CATEGORIES, BALL_DEFINITIONS, "Radar Ball").global_id == 7
 
 
-def test_the_ball_is_baked_as_large_as_a_tile_of_the_light_model():
+def test_the_ball_is_baked_twice_as_large_as_a_tile_of_the_light_model():
     import lite
 
-    assert forge.BALL_PICTURE == lite.TILE
+    assert forge.BALL_PICTURE == 2 * lite.TILE
