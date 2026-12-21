@@ -28,13 +28,17 @@ ARMS_TRIANGLES = 60000
 WEAPON_TRIANGLES = 40000
 WEAPON_PART_FLOOR = 200
 # The textures, the largest square a part gets: a weapon's part 1024 (it is nearest the eye and fills half the view),
-# an arm piece 512 (at the light model's 256 both were a blur on a desktop), in an atlas up to 4096 a side
+# an arm piece 512 (at the light model's 256 both were a blur on a desktop), in the atlas the arms had (2048 a side:
+# a 4096 one was ~340 MB of a viewer's graphics memory a player, and three times the file). When the squares overflow
+# it, the arm pieces give way first: a weapon's part halves only once every arm piece is at the smallest.
 WEAPON_TILE = 1024
 ARMS_TILE = 512
-ATLAS = 4096
-# When the squares overflow the atlas, the finest for its size gives way first: a weapon's part counts as this many
-# times its size, so the arm pieces, farther from the eye, give way before it
-WEAPON_NEARNESS = 4.0
+ATLAS = 2048
+
+
+def tile_rule(weapon):
+    """A part's (largest square, kept first) in the arms' atlas (lite.tile_sizes): a weapon's part or an arm piece."""
+    return (WEAPON_TILE, True) if weapon else (ARMS_TILE, False)
 # The joined arms' mesh
 ARMS = "Arms"
 
@@ -150,9 +154,8 @@ def make(bpy, bmesh, np, arms, weapons, extent_of):
     parts = [x for group, _, _ in groups for x in group]
     layer = parts[0].data.uv_layers.active.name
     weapon_parts = {x for group, _, _ in groups[1:] for x in group}
-    atlases = lite.build_atlas(
-        bpy, np, parts, images, lambda x: extent_of([x]) * (WEAPON_NEARNESS if x in weapon_parts else 1.0), extent_of(body),
-        atlas=ATLAS, largest_of=lambda x: WEAPON_TILE if x in weapon_parts else ARMS_TILE)
+    atlases = lite.build_atlas(bpy, np, parts, images, lambda x: extent_of([x]), extent_of(body), atlas=ATLAS,
+                               rule_of=lambda x: tile_rule(x in weapon_parts))
     material = lite.atlas_material(bpy, atlases, layer)
     made = [lite.join(bpy, body, ARMS, material)]
     for (name, (node, _)), (baked, _, _) in zip(weapons.items(), groups[1:]):

@@ -54,16 +54,21 @@ def keep_ratios(counts, total=TRIANGLES, floor=PART_FLOOR):
     return [keep / count if count else 1.0 for keep, count in zip(kept(low), counts)]
 
 
-def tile_sizes(extents, limits, atlas=ATLAS, largest=TILE, smallest=SMALLEST_TILE):
+def tile_sizes(extents, limits, atlas=ATLAS, largest=TILE, smallest=SMALLEST_TILE, kept_first=None):
     """The side of each part's square in the atlas (powers of two): `largest` (one for all, or a list, one a part), or
     the part's own texture size (limits) when that is smaller; then, while they do not fit the atlas, the part whose
-    texture is the finest for its size (extents) gets half, never below `smallest`."""
+    texture is the finest for its size (extents) gets half, never below `smallest`. Parts `kept_first` (a list, one a
+    part) halve only once every other part is at the smallest."""
     largests = largest if isinstance(largest, list) else [largest] * len(limits)
+    first = kept_first if kept_first is not None else [False] * len(limits)
+    if len(largests) != len(limits) or len(first) != len(limits):
+        raise ValueError(f"{len(limits)} parts, but {len(largests)} largest squares and {len(first)} kept_first")
     sizes = [min(most, limit) for most, limit in zip(largests, limits)]
     while sum(size * size for size in sizes) > atlas * atlas:
         shrinkable = [i for i, size in enumerate(sizes) if size > smallest]
         if not shrinkable:
             break
+        shrinkable = [i for i in shrinkable if not first[i]] or shrinkable
         finest = max(shrinkable, key=lambda i: (sizes[i] / max(extents[i], 1e-9), -i))
         sizes[finest] //= 2
     return sizes
@@ -277,13 +282,14 @@ def part_tiles(np, textures, size):
     return tiles
 
 
-def build_atlas(bpy, np, parts, images, extent_of, body_height, atlas=ATLAS, largest_of=None):
+def build_atlas(bpy, np, parts, images, extent_of, body_height, atlas=ATLAS, rule_of=None):
     """One atlas a map for all the parts, and each part's UVs moved into its square of it: {map: image}. The emit atlas
     only when a part glows. `atlas`: the most the atlas's side may be before the parts' squares are made smaller.
-    `largest_of`: a part's largest square (TILE for every part without it)."""
+    `rule_of`: a part's (largest square, kept first) (tile_sizes); without it every part has TILE and none comes first."""
     limits = [min(images[x]["color"].size) for x in parts]
-    largest = [largest_of(x) for x in parts] if largest_of else TILE
-    sizes = tile_sizes([extent_of(x) / body_height if body_height else 1.0 for x in parts], limits, atlas, largest)
+    rules = [rule_of(x) for x in parts] if rule_of else [(TILE, False)] * len(parts)
+    sizes = tile_sizes([extent_of(x) / body_height if body_height else 1.0 for x in parts], limits, atlas,
+                       [r[0] for r in rules], kept_first=[r[1] for r in rules])
     side, places = pack_tiles(sizes)
     maps = [m for m in MAPS if m != "emit" or any("emit" in images[x] for x in parts)]
     atlases = {m: np.empty((side, side, 4), dtype=np.float32) for m in maps}
