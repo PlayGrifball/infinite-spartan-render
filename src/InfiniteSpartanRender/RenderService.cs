@@ -96,6 +96,8 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
     {
         // Only the body options the core has: the render and its id are the same as the default's for the rest
         loadout = loadout.WithBodyOf(catalog.BodyOf(loadout.Core));
+        // A light model shows neither a stance nor its weapon: asked for with them, it is the one without (the file a model's run writes)
+        if (loadout.Size == Loadout.Lite) loadout = loadout.AsLite();
         var id = IdOf(loadout);
         if (File.Exists(PathFor(id, loadout.Output)))
         {

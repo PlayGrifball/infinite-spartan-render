@@ -247,6 +247,16 @@ public class ApiTests
     }
 
     [Test]
+    public async Task ALightModelAskedForWithAStance_IsTheSameJobAsWithout()
+    {
+        var bare = await (await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", output = "glb", size = "lite" })).Content.ReadFromJsonAsync<JsonElement>();
+        var posed = await (await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", output = "glb", size = "lite", stance = 5 })).Content.ReadFromJsonAsync<JsonElement>();
+
+        // A light model shows neither (Loadout.AsLite): one file, the one a model's run writes too
+        Assert.That(posed.GetProperty("id").GetString(), Is.EqualTo(bare.GetProperty("id").GetString()));
+    }
+
+    [Test]
     public async Task AFailedLightModelRun_LeavesNoPhoneCopyBehind()
     {
         _runner.Fail = true;
@@ -286,8 +296,8 @@ public class ApiTests
         var id = (await (await _client.PostAsJsonAsync("/spartan-sets", SetBody(5))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         await SetWhenDone(id);
 
-        Assert.That(_runner.Loadouts.Count(l => l.Stance is null), Is.EqualTo(3), "the neutral pictures and the first-person arms");
-        Assert.That(_runner.Loadouts.Count(l => l.Stance == 5), Is.EqualTo(4));
+        Assert.That(_runner.Loadouts.Count(l => l.Stance is null), Is.EqualTo(4), "the neutral pictures, the first-person arms and the light model");
+        Assert.That(_runner.Loadouts.Count(l => l.Stance == 5), Is.EqualTo(3));
         Assert.That(_runner.Loadouts.Count(l => l.Output == "glb"), Is.EqualTo(3));
         Assert.That(_runner.Loadouts.Count(l => l.Size == "fp"), Is.EqualTo(1));
         Assert.That(_runner.Loadouts.Count(l => l.Size == "lite"), Is.EqualTo(1));
@@ -1131,9 +1141,10 @@ public class LoadoutTests
 
         using (Assert.EnterMultipleScope())
         {
-            foreach (var name in new[] { "stance-body", "stance-head", "glb", "glb-lite" })
+            foreach (var name in new[] { "stance-body", "stance-head", "glb" })
                 Assert.That((items[name].Weapon, items[name].WeaponCoating), Is.EqualTo(("VK78 Commando Rifle", "5")), name);
-            foreach (var name in new[] { "neutral-body", "neutral-head" })
+            // The light model carries Grifball's weapons alone, never the stance's
+            foreach (var name in new[] { "neutral-body", "neutral-head", "glb-lite", "glb-phone" })
                 Assert.That((items[name].Weapon, items[name].WeaponCoating), Is.EqualTo(((string?)null, (string?)null)), name);
             Assert.That(set.Validate(OnlyX, null, JustCommando), Is.Null);
             Assert.That((set with { Weapon = "Nope" }).Validate(OnlyX, null, JustCommando), Does.Contain("weapon"));
