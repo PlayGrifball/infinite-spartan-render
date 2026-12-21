@@ -3,6 +3,7 @@
 # size) alone; with "court", what stands within COURT_METERS of the court's centre, close up from a viewer's height;
 # without, every mesh. Two pictures: <prefix>-shape.png, grey studio shading (the shape and its normals: a hard
 # edge rounded shows here), and <prefix>-look.png, its materials under a sun and a sky.
+import math
 import sys
 
 import bpy
@@ -63,16 +64,22 @@ camera = bpy.data.objects.new("view", bpy.data.cameras.new("view"))
 scene.collection.objects.link(camera)
 scene.camera = camera
 camera.data.lens = 60
-if court:
-    # Over one side of the court, looking down across it at its middle: the floor, its lines, the walls and goals
-    camera.data.lens = 28
-    floor = low.z + EYE
-    camera.location = Vector((center.x, center.y - COURT_METERS * 0.9, floor + COURT_METERS * 0.45))
-    camera.rotation_euler = (Vector((center.x, center.y, floor - EYE)) - camera.location).to_track_quat("-Z", "Y").to_euler()
-else:
-    camera.location = center + Vector((0.9, -1.1, 0.5)).normalized() * size * 1.35
-    camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
 scene.render.resolution_x, scene.render.resolution_y = 1600, 1000
+camera.data.sensor_fit = "VERTICAL"
+# Far enough that a sphere around what is pictured fills the frame's height with a little room: the lens's vertical
+# field of view sets it (a standing Spartan is taller than its frame at a fixed multiple of its size)
+if court:
+    # Over one side of the court, looking down across its middle: the floor, its lines, the walls and goals. The middle
+    # is the court's own (what stands within COURT_METERS), not the terrain under it
+    camera.data.lens = 28
+    half_height = math.tan(camera.data.angle_y / 2)
+    target = Vector((0.0, 0.0, center.z))
+    camera.location = target + Vector((0.0, -1.0, 0.55)).normalized() * (COURT_METERS / half_height) * 0.9
+else:
+    half_height = math.tan(camera.data.angle_y / 2)
+    target = center
+    camera.location = target + Vector((0.9, -1.1, 0.5)).normalized() * (size / 2 / half_height) * 1.1
+camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
 scene.world = bpy.data.worlds.new("sky")
 
 scene.render.engine = "BLENDER_WORKBENCH"
