@@ -296,12 +296,15 @@ public class ApiTests
         var id = (await (await _client.PostAsJsonAsync("/spartan-sets", SetBody(5))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         await SetWhenDone(id);
 
-        Assert.That(_runner.Loadouts.Count(l => l.Stance is null), Is.EqualTo(4), "the neutral pictures, the first-person arms and the light model");
-        Assert.That(_runner.Loadouts.Count(l => l.Stance == 5), Is.EqualTo(3));
-        Assert.That(_runner.Loadouts.Count(l => l.Output == "glb"), Is.EqualTo(3));
-        Assert.That(_runner.Loadouts.Count(l => l.Size == "fp"), Is.EqualTo(1));
-        Assert.That(_runner.Loadouts.Count(l => l.Size == "lite"), Is.EqualTo(1));
-        Assert.That(_runner.Loadouts.Count(l => l.Framing == "head"), Is.EqualTo(2));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_runner.Loadouts.Count(l => l.Stance is null), Is.EqualTo(4), "the neutral pictures, the first-person arms and the light model");
+            Assert.That(_runner.Loadouts.Count(l => l.Stance == 5), Is.EqualTo(3));
+            Assert.That(_runner.Loadouts.Count(l => l.Output == "glb"), Is.EqualTo(3));
+            Assert.That(_runner.Loadouts.Count(l => l.Size == "fp"), Is.EqualTo(1));
+            Assert.That(_runner.Loadouts.Count(l => l.Size == "lite"), Is.EqualTo(1));
+            Assert.That(_runner.Loadouts.Count(l => l.Framing == "head"), Is.EqualTo(2));
+        }
     }
 
     [Test]
