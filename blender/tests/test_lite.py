@@ -351,10 +351,15 @@ def test_a_part_is_decimated_inside_its_islands_first_then_anywhere_for_the_rest
 
     monkeypatch.setattr(lite, "weld", lambda bmesh, mesh: passes.append("weld"))
     monkeypatch.setattr(lite, "collapse", collapse)
+    monkeypatch.setattr(lite, "keep_normals", lambda bpy, part, original: passes.append(("normals", original)))
+    obj.data.copy = lambda: "as it was"
+    bpy = SimpleNamespace(data=SimpleNamespace(meshes=SimpleNamespace(remove=lambda mesh: passes.append(("removed", mesh)))))
 
-    lite.simplify("bpy", "bmesh", obj, 0.5)
+    lite.simplify(bpy, "bmesh", obj, 0.5)
 
-    assert passes == ["weld", (0.5, lite.INSIDE), (pytest.approx(2 / 3), None)]
+    # Welded and decimated, then its normals taken back from the part as it was (which is then let go of): hard edges
+    # stay hard
+    assert passes == ["weld", (0.5, lite.INSIDE), (pytest.approx(2 / 3), None), ("normals", "as it was"), ("removed", "as it was")]
     assert inside == [([0, 3, 4, 5], 1.0, "REPLACE")], "the vertices the two islands share are not in the group"
     assert not obj.vertex_groups and lite.triangles(obj.data.polygons) == 2
 
@@ -617,3 +622,16 @@ def test_each_weapon_has_a_triangle_budget_of_its_own(monkeypatch):
     lite.make(blender, "bmesh", "np", [body], [("A", [big], 1, {}), ("B", [small], 2, {})], SimpleNamespace(animation_data=None), lambda objs: 1.0, "bone")
 
     assert simplified == [("body", pytest.approx(lite.TRIANGLES / 30000)), ("big", pytest.approx(lite.WEAPON_TRIANGLES / 12000)), ("small", pytest.approx(lite.WEAPON_TRIANGLES / 6000))]
+
+
+def test_a_part_that_keeps_every_triangle_is_left_as_it_is(monkeypatch):
+    # Welding joins the vertices the game splits along its hard edges, and rounds them: a part with no triangles to lose
+    # is not welded at all
+    passes = []
+    monkeypatch.setattr(lite, "weld", lambda bmesh, mesh: passes.append("weld"))
+    monkeypatch.setattr(lite, "collapse", lambda bpy, obj, ratio, group=None: passes.append("collapse"))
+    monkeypatch.setattr(lite, "keep_normals", lambda bpy, part, original: passes.append("normals"))
+
+    lite.simplify("bpy", "bmesh", SimpleNamespace(data=SimpleNamespace()), 1.0)
+
+    assert passes == []
