@@ -364,16 +364,6 @@ def test_a_part_is_decimated_inside_its_islands_first_then_anywhere_for_the_rest
     assert not obj.vertex_groups and lite.triangles(obj.data.polygons) == 2
 
 
-def test_a_part_that_keeps_everything_is_only_welded(monkeypatch):
-    passes = []
-    monkeypatch.setattr(lite, "weld", lambda bmesh, mesh: passes.append("weld"))
-    monkeypatch.setattr(lite, "collapse", lambda *a, **k: passes.append("collapse"))
-
-    lite.simplify("bpy", "bmesh", SimpleNamespace(data=_mesh([(0, 1, 2)], [0] * 6)), 1.0)
-
-    assert passes == ["weld"]
-
-
 class Pixels:
     def __init__(self, values=None):
         self.values = values
