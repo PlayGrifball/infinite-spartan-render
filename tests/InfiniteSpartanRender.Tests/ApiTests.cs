@@ -15,6 +15,8 @@ public class ApiTests
         public int Calls;
         public bool Fail;
         public bool FailWarm;
+        // A light model's run writes its phone copy beside it, as spartan.py does (post.phone_path)
+        public bool Phone = true;
         public readonly System.Collections.Concurrent.ConcurrentBag<string> Warmed = new();
 
         public Task? Gate;
@@ -40,6 +42,7 @@ public class ApiTests
             LastPath = outputPath;
             if (Gate is not null) await Gate.WaitAsync(cancellationToken);
             await Task.Delay(20, cancellationToken);
+            if (Phone && loadout.Size == Loadout.Lite) await File.WriteAllTextAsync(RenderService.PhonePath(outputPath), "glbphone", cancellationToken);
             if (Fail) throw new InvalidOperationException("blender broke");
             await File.WriteAllTextAsync(outputPath, loadout.Output + loadout.Size, cancellationToken);
         }
@@ -193,7 +196,7 @@ public class ApiTests
         throw new TimeoutException("the set never finished");
     }
 
-    private static readonly string[] SetItems = ["glb", "glb-lite", "fp-arms", "stance-body", "stance-head", "neutral-body", "neutral-head"];
+    private static readonly string[] SetItems = ["glb", "glb-lite", "glb-phone", "fp-arms", "stance-body", "stance-head", "neutral-body", "neutral-head"];
 
     [Test]
     public async Task ASet_RendersOneGlbItsLightModelAndFourPngs_InTheStanceAndTheNeutralPose()
@@ -209,7 +212,9 @@ public class ApiTests
         {
             Assert.That(set.GetProperty("state").GetString(), Is.EqualTo("done"));
             Assert.That(items.Keys, Is.EquivalentTo(SetItems));
-            Assert.That(items.Values.Select(i => i.GetProperty("url").GetString()).Distinct().Count(), Is.EqualTo(7));
+            Assert.That(items.Values.Select(i => i.GetProperty("url").GetString()).Distinct().Count(), Is.EqualTo(8));
+            Assert.That(items["glb-phone"].GetProperty("url").GetString(), Is.EqualTo(items["glb-lite"].GetProperty("url").GetString() + "?phone=true"),
+                "the phone copy is the light model's job's file, not a render of its own");
         }
         foreach (var item in items.Values)
             Assert.That((await _client.GetAsync(item.GetProperty("url").GetString())).StatusCode, Is.EqualTo(HttpStatusCode.OK));
@@ -219,9 +224,36 @@ public class ApiTests
             var lite = await _client.GetAsync(items["glb-lite"].GetProperty("url").GetString());
             Assert.That(lite.Content.Headers.ContentType!.MediaType, Is.EqualTo("model/gltf-binary"));
             Assert.That(await lite.Content.ReadAsStringAsync(), Is.EqualTo("glblite"), "the light model is its own file");
+            Assert.That(await _client.GetStringAsync(items["glb-phone"].GetProperty("url").GetString()), Is.EqualTo("glbphone"));
             Assert.That(await _client.GetStringAsync(items["glb"].GetProperty("url").GetString()), Is.EqualTo("glbsmall"), "the model is as it was");
         }
         Assert.That(_runner.Calls, Is.EqualTo(7));
+    }
+
+    [Test]
+    public async Task ALightModelWithoutAPhoneCopy_IsGivenToAPhone_AndOtherFilesIgnoreThePhoneAsk()
+    {
+        _runner.Phone = false;
+        var id = (await (await _client.PostAsJsonAsync("/spartan-sets", SetBody())).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        var items = (await SetWhenDone(id)).GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("name").GetString()!, i => i.GetProperty("url").GetString()!);
+
+        using (Assert.EnterMultipleScope())
+        {
+            // Its step failed (the log says so): a phone still gets a model
+            Assert.That(await _client.GetStringAsync(items["glb-phone"]), Is.EqualTo("glblite"));
+            Assert.That(await _client.GetStringAsync(items["glb"] + "?phone=true"), Is.EqualTo("glbsmall"));
+            Assert.That(await _client.GetStringAsync(items["stance-body"] + "?phone=true"), Is.EqualTo("pngsmall"));
+        }
+    }
+
+    [Test]
+    public async Task AFailedLightModelRun_LeavesNoPhoneCopyBehind()
+    {
+        _runner.Fail = true;
+        var id = (await (await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", output = "glb", size = "lite" })).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        Assert.That(await StateOf(id, "failed"), Is.EqualTo("failed"));
+
+        Assert.That(Directory.GetFiles(_cache, "*.phone.glb", SearchOption.AllDirectories), Is.Empty);
     }
 
     [Test]

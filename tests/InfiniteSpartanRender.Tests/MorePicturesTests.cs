@@ -38,7 +38,11 @@ public class MorePicturesTests
             await File.WriteAllTextAsync(outputPath, loadout.Output == "glb" ? $"model {loadout.Size}" : loadout.Framing, cancellationToken);
             if (DrawOther)
                 foreach (var (name, path) in morePictures ?? new Dictionary<string, string>())
+                {
                     await File.WriteAllTextAsync(path, $"more {name}", cancellationToken);
+                    // The light model's phone copy, beside it (spartan.py)
+                    if (name == "lite") await File.WriteAllTextAsync(RenderService.PhonePath(path), "more phone", cancellationToken);
+                }
         }
     }
 
@@ -278,6 +282,8 @@ public class MorePicturesTests
             Assert.That(_runner.Models.Single().More!["lite"], Does.EndWith(".partial.glb"), "Blender's exporter needs the real extension");
             Assert.That(modelFile, Is.EqualTo("model small"));
             Assert.That(liteFile, Is.EqualTo("more lite"));
+            Assert.That(await _client.GetStringAsync($"/spartans/{lite}/file?phone=true"), Is.EqualTo("more phone"), "its phone copy is kept beside it");
+            Assert.That(await _client.GetStringAsync($"/spartans/{model}/file?phone=true"), Is.EqualTo("model small"), "the model has none: the model itself");
         }
     }
 

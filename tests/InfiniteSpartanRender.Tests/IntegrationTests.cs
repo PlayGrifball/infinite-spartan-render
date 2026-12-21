@@ -294,6 +294,37 @@ public class IntegrationTests
         => [.. json.GetProperty("skins")[0].GetProperty("joints").EnumerateArray().Select(j => json.GetProperty("nodes")[j.GetInt32()].GetProperty("name").GetString()!).Order()];
 
     private static readonly string[] StanceOnly = ["stance"];
+    private static readonly string[] MeshoptOnly = ["EXT_meshopt_compression"];
+
+    // The longer side of each picture in a GLB, from its JPEG or PNG header
+    private static List<int> PictureSides(byte[] glb)
+    {
+        var json = GlbJson(glb);
+        var jsonLength = BitConverter.ToInt32(glb, 12);
+        var bin = 20 + jsonLength + 8;
+        var sides = new List<int>();
+        foreach (var image in json.GetProperty("images").EnumerateArray())
+        {
+            var view = json.GetProperty("bufferViews")[image.GetProperty("bufferView").GetInt32()];
+            var start = bin + (view.TryGetProperty("byteOffset", out var offset) ? offset.GetInt32() : 0);
+            var bytes = glb.AsSpan(start, view.GetProperty("byteLength").GetInt32());
+            sides.Add(PictureSide(bytes));
+        }
+        return sides;
+    }
+
+    private static int PictureSide(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes[0] == 0x89) return Math.Max(System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes[16..]), System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes[20..]));
+        for (var i = 2; i + 9 < bytes.Length;)
+        {
+            if (bytes[i] != 0xff) { i++; continue; }
+            if (bytes[i + 1] is >= 0xc0 and <= 0xc2)
+                return Math.Max(System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(bytes[(i + 5)..]), System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(bytes[(i + 7)..]));
+            i += 2 + System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(bytes[(i + 2)..]);
+        }
+        return 0;
+    }
     private static readonly string[] SpartanAndRifle = ["Spartan", "VK78 Commando Rifle"];
 
     private static readonly string[] HammerAndSword = ["Energy Sword", "Gravity Hammer"];
@@ -321,8 +352,8 @@ public class IntegrationTests
             Assert.That(weapons.All(n => gripChildren.Contains(nodes.IndexOf(n))), Is.True, "under the grip bone");
             Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
             Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.GreaterThanOrEqualTo(1));
-            // The light model's budget (lite.TRIANGLES, TILE, ATLAS) with three weapons: about 8 MB
-            Assert.That(new FileInfo(light).Length, Is.LessThan(14_000_000));
+            // The light model's budget (lite.TRIANGLES, TILE, ATLAS) with three weapons, its meshes compressed: about 5 MB
+            Assert.That(new FileInfo(light).Length, Is.LessThan(9_000_000));
         }
     }
 
@@ -355,14 +386,29 @@ public class IntegrationTests
             Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.EqualTo(1));
             Assert.That(lite.GetProperty("images").GetArrayLength(), Is.InRange(3, 4), "one atlas a map");
             Assert.That(lite.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Is.All.EqualTo("image/jpeg"));
-            Assert.That(lite.TryGetProperty("extensionsRequired", out _), Is.False, "plain glTF: nothing to decode");
-            Assert.That(new FileInfo(light).Length, Is.LessThan(14_000_000));
+            // Compressed by the step after the export (optimize/spartan.mjs): a viewer decodes it with meshopt
+            Assert.That(lite.GetProperty("extensionsRequired").EnumerateArray().Select(e => e.GetString()), Is.EqualTo(MeshoptOnly));
+            Assert.That(new FileInfo(light).Length, Is.LessThan(8_000_000));
+            // Its phone copy beside it: the same model, its pictures no larger than a phone shows
+            Assert.That(File.Exists(RenderService.PhonePath(light)), Is.True, "the phone copy");
+            Assert.That(File.Exists(RenderService.PhonePath(alone)), Is.True, "asked for alone, it has its phone copy too");
             Assert.That(Triangles(own), Is.EqualTo(Triangles(lite)), "asked for alone it is the same model");
             Assert.That(own.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
             Assert.That(JointNames(own), Is.EqualTo(JointNames(model)));
         }
-        // For a person to look at: the light model, as the theater shows every Spartan
+        var phone = GlbJson(await File.ReadAllBytesAsync(RenderService.PhonePath(alone)));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Triangles(phone), Is.EqualTo(Triangles(own)), "the same model");
+            Assert.That(JointNames(phone), Is.EqualTo(JointNames(own)));
+            Assert.That(PictureSides(await File.ReadAllBytesAsync(RenderService.PhonePath(alone))), Is.All.LessThanOrEqualTo(128), "a phone shows a Spartan's pictures at 128 px");
+            Assert.That(PictureSides(await File.ReadAllBytesAsync(alone)).Max(), Is.EqualTo(2048), "the light model keeps its own");
+            Assert.That(new FileInfo(RenderService.PhonePath(alone)).Length, Is.LessThan(new FileInfo(alone).Length));
+        }
+        Keep(RenderService.PhonePath(alone));
+        // For a person to look at: the light model, as the theater shows every Spartan on a desktop, and its phone copy
         await ModelPictures.PictureAsync(_work, alone, "mark-vii-lite");
+        await ModelPictures.PictureAsync(_work, RenderService.PhonePath(alone), "mark-vii-phone");
     }
 
     [Test]

@@ -45,7 +45,7 @@ POST /spartan-sets
 GET /spartan-sets/{id}    -> the same; state is the worst of the seven: failed, else done when all are, else running or queued
 ```
 
-The seven items are `glb`, `glb-lite`, `fp-arms` (the first-person arms, see First person), `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and our own, scripted here: `Floss` (`blender/floss.py`) and `Dab`, `Salute` (held still), `Wave`, `Teabag`, `Twerk`, `Nod`, `Clap` and `Impatient` (`blender/clips.py`, a table of key poses each), so anyone can pose it or add their own animations; each
+The eight items are `glb`, `glb-lite`, `glb-phone` (the light model's phone copy, below), `fp-arms` (the first-person arms, see First person), `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and our own, scripted here: `Floss` (`blender/floss.py`) and `Dab`, `Salute` (held still), `Wave`, `Teabag`, `Twerk`, `Nod`, `Clap` and `Impatient` (`blender/clips.py`, a table of key poses each), so anyone can pose it or add their own animations; each
 `url` is a `/spartans/{id}/file`. They are ordinary jobs (the same cache, queue and limits), so a set whose pieces were
 rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not survive a restart: post again.
 
@@ -160,6 +160,16 @@ a minute.
 | small | 700x1000, 48 samples   | textures at most 1024 px                         |
 | full  | 2100x3000, 128 samples | original textures                                |
 | lite  | -                      | the light model: one mesh, one atlas, one clip   |
+
+**The light model is compressed, and has a phone copy.** After the export, Node runs `blender/optimize/spartan.mjs` on it (as
+the court's step, in the same image): its meshes are compressed with `EXT_meshopt_compression` by meshopt's filters (no
+quantizing, which would move an animated node's mesh onto a new nameless child: a viewer finds a weapon by its node), about
+half the file, and a copy whose pictures are 128 px at most (`blender/optimize/phone.mjs`, a box filter; a phone shows a
+Spartan's pictures at that size) is written beside it, `x.phone.glb`: a phone never downloads, or decodes, a 2048 px atlas
+it would only shrink (eight decoded at once were more memory than a phone's tab has). The copy is the set's `glb-phone`
+item: the light model's job's file with `?phone=true`, not a render of its own. The `PLAYGRIFBALL_energy_sword` extension
+is kept through both. A step that fails never fails the light model: the plain file stays (`ISR_LITE_OPTIMIZE_FAILED` in
+the log) and `?phone=true` gives the light model itself.
 
 The light model (`"output": "glb", "size": "lite"`, and a set's `glb-lite` item) is the same Spartan for a viewer that shows
 several at once, where the model's 100,000 and more triangles, dozens of skinned meshes and around a hundred textures each
@@ -318,7 +328,8 @@ POST /courts
 -> 202 { "id": "...", "state": "queued" }
 
 GET /courts/{id}        -> { "id", "state": queued|running|done|failed, "error", "objects", "placed", "skipped", "models" }
-GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done)
+GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done); ?phone=true: its phone copy (pictures 256 px at
+                           most, written beside it by the court's step), or the court when the step made none
 ```
 
 A court is a job like a render: the one slot (a court and a Spartan never run at once), the same

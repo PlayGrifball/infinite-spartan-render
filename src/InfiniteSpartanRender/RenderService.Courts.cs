@@ -32,13 +32,16 @@ public sealed partial class RenderService
     {
         var script = options.Value.CourtScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "environment.py"), Path.Combine(folder, "ekur.version"), Path.Combine(folder, "optimize", "optimize.mjs"), Path.Combine(folder, "optimize", "package-lock.json")), data.Version);
+        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "environment.py"), Path.Combine(folder, "ekur.version"), Path.Combine(folder, "post.py"), Path.Combine(folder, "optimize", "optimize.mjs"), Path.Combine(folder, "optimize", "phone.mjs"), Path.Combine(folder, "optimize", "package-lock.json")), data.Version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
     // Courts have a folder of their own in the cache, so a court's id never answers for a Spartan's file.
     private string CourtFolder => Path.Combine(options.Value.CacheDirectory, CacheGeneration.CourtsFolder);
 
     public string CourtPath(string id) => Path.Combine(CourtFolder, id + ".glb");
+
+    // Its phone copy (pictures no larger than a phone shows), when the export made one
+    public string CourtPhonePath(string id) => PhonePath(CourtPath(id));
 
     // What the export placed, kept beside the GLB so a court done before a restart still says it.
     private string CourtCountsPath(string id) => Path.Combine(CourtFolder, id + ".json");
@@ -154,10 +157,12 @@ public sealed partial class RenderService
     private bool IsWholeMap(string id, string wholeId, double radius)
         => CourtFor(id) == wholeId || (File.Exists(CourtPath(wholeId)) && ReadCounts(wholeId)?.Extent <= radius);
 
-    // When the sweep takes a cache file to have been made: a court's counts are as old as their GLB while it is
-    // there, so the two go in the same sweep and never the counts alone.
+    // When the sweep takes a cache file to have been made: a court's counts, and a model's phone copy, are as old as
+    // their GLB while it is there, so they go in the same sweep and never alone.
     private DateTime MadeAt(string file)
     {
+        if (file.EndsWith(".phone.glb", StringComparison.Ordinal) && file[..^".phone.glb".Length] + ".glb" is var model && File.Exists(model))
+            return File.GetLastWriteTimeUtc(model);
         if (Path.GetExtension(file) == ".json" && Path.GetDirectoryName(file) == CourtFolder && Path.ChangeExtension(file, ".glb") is var glb && File.Exists(glb))
             return File.GetLastWriteTimeUtc(glb);
         return File.GetLastWriteTimeUtc(file);
@@ -277,6 +282,7 @@ public sealed partial class RenderService
             var kept = wholeId is not null && counts.Extent is not null ? wholeId : id;
             // The counts first: a GLB in the cache always has them beside it
             await File.WriteAllTextAsync(CourtCountsPath(kept), JsonSerializer.Serialize(counts), cancellationToken);
+            KeepPhone(partial, CourtPath(kept), keep: true);
             File.Move(partial, CourtPath(kept), overwrite: true);
             if (kept != id) await File.WriteAllTextAsync(CourtNamePath(id), kept, cancellationToken);
             activity?.SetTag("court.whole", counts.Extent is not null);
@@ -288,6 +294,7 @@ public sealed partial class RenderService
         catch (OperationCanceledException)
         {
             File.Delete(partial);
+            KeepPhone(partial, partial, keep: false);
             _courts.TryRemove(id, out _);
             Record("cancelled");
         }
@@ -298,6 +305,7 @@ public sealed partial class RenderService
             logger.LogWarning(e, "Court {Id} refused", id);
             Record("refused");
             File.Delete(partial);
+            KeepPhone(partial, partial, keep: false);
             _refusedCourts[id] = true;
             _courts[id] = new JobStatus(id, JobState.Failed, e.Message, DateTimeOffset.UtcNow);
         }
@@ -309,6 +317,7 @@ public sealed partial class RenderService
             activity?.SetStatus(ActivityStatusCode.Error);
             Record("failed");
             File.Delete(partial);
+            KeepPhone(partial, partial, keep: false);
             _courts[id] = new JobStatus(id, JobState.Failed, e is CourtFailedException ? e.Message : CourtFailureMessage, DateTimeOffset.UtcNow);
         }
     }

@@ -4,12 +4,16 @@ using System.Text;
 namespace InfiniteSpartanRender;
 
 // One Spartan: a body PNG and a headshot PNG in a chosen stance and in the neutral one, its first-person arms (a GLB), one GLB with the game rig and both poses as animation clips (neutral, stance),
-// and that GLB's light model (the stance clip only). The body (BodyOptions) is the same in all seven renders.
+// that GLB's light model (the stance clip only) and the light model's phone copy (its pictures small, written beside it
+// by the same run: an item of the set, not a render of its own). The body (BodyOptions) is the same in all of them.
 public sealed record SpartanSetRequest : BodyOptions
 {
     public const int NeutralStance = -1258174396;
     public const string Model = "glb";
     public const string LiteModel = "glb-lite";
+    // The light model with pictures no larger than a phone shows (blender/optimize/phone.mjs): the light model's job's
+    // file, ?phone=true (RenderService.PhonePath)
+    public const string PhoneModel = "glb-phone";
     public const string FirstPersonArms = "fp-arms";
 
     public string Core { get; init; } = "";
@@ -49,7 +53,9 @@ public sealed record SpartanSetRequest : BodyOptions
         items.Add((FirstPersonArms, (shared with { Weapon = Weapon, WeaponCoating = WeaponCoating, WeaponCoatings = WeaponCoatings }).AsFirstPerson()));
         var withPoses = armed with { ExtraPoses = ExtraPoses, WeaponCoatings = WeaponCoatings };
         items.Add((Model, withPoses with { Output = "glb" }));
-        items.Add((LiteModel, withPoses.AsLite()));
+        var lite = withPoses.AsLite();
+        items.Add((LiteModel, lite));
+        items.Add((PhoneModel, lite));
         return items;
     }
 

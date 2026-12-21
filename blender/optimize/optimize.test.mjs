@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Document, Logger } from '@gltf-transform/core';
-import { decompose, drawCalls, farGroups, groundDistance, instanceFar, io, optimize } from './optimize.mjs';
+import { PNG } from 'pngjs';
+import { decompose, drawCalls, farGroups, groundDistance, instanceFar, io, optimize, PHONE_SIDE, pictureSize } from './optimize.mjs';
 
 const SCRIPT = new URL('./optimize.mjs', import.meta.url).pathname;
 
@@ -120,4 +121,25 @@ test('the command line writes the file, says what it did, and fails without writ
   const failed = spawnSync('node', [SCRIPT, broken, join(dir, 'never.glb'), '--centre', '0', '0'], { encoding: 'utf8' });
   assert.notEqual(failed.status, 0);
   assert.equal(spawnSync('node', [SCRIPT, source, target, '--centre', 'x', 'y'], { encoding: 'utf8' }).status, 1);
+});
+
+test('with --phone, the court also gets a copy whose pictures are phone sized; those small already are left as they are', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'optimize-'));
+  const document = court([[200, 0]]);
+  // one real picture larger than a phone keeps (the rest are headers alone, 128 x 64)
+  const big = new PNG({ width: 512, height: 512 });
+  big.data.fill(200);
+  document.getRoot().listMaterials()[0].setBaseColorTexture(document.createTexture('big').setMimeType('image/png').setImage(new Uint8Array(PNG.sync.write(big))));
+  const source = join(dir, 'in.glb'), target = join(dir, 'out.glb'), phone = join(dir, 'phone.glb');
+  writeFileSync(source, await io().writeBinary(document));
+
+  const said = execFileSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--phone', phone], { encoding: 'utf8' });
+  assert.match(said, /^ISR_COURT_PHONE bytes \d+ pictures_shrunk 1$/m);
+  const sides = async (file) => (await io().read(file)).getRoot().listTextures().map((t) => pictureSize(Buffer.from(t.getImage()))[0]).sort((a, b) => a - b);
+  assert.equal(Math.max(...await sides(target)), 512, 'the court itself keeps its pictures');
+  assert.equal(Math.max(...await sides(phone)), PHONE_SIDE);
+  assert.ok((await io().read(phone)).getRoot().listExtensionsUsed().some((e) => e.extensionName === 'EXT_meshopt_compression'), 'compressed as the court is');
+
+  const usage = spawnSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--phone'], { encoding: 'utf8' });
+  assert.notEqual(usage.status, 0);
 });

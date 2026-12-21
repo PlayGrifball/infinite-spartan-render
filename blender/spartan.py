@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import addon_utils
 import bmesh
@@ -21,6 +22,7 @@ import clips  # noqa: E402
 import floss  # noqa: E402
 import fparms  # noqa: E402
 import lite  # noqa: E402
+import post  # noqa: E402
 import rig  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
@@ -821,6 +823,23 @@ def export_lite(path):
     export_model(path, light, lite.TILE, **lite.EXPORT)
     glb = Path(path)
     glb.write_bytes(rig.mark_weapons(glb.read_bytes(), list(groups)))  # NOSONAR - the path the service gave this run, which the exporter just wrote
+    optimize_lite(path)
+
+
+LITE_STEP = Path(__file__).resolve().parent / "optimize" / "spartan.mjs"
+NODE = os.environ.get("ISR_NODE", "node")
+
+
+def optimize_lite(path):
+    """The light model's meshes compressed by Node (optimize/spartan.mjs), and its phone copy beside it
+    (post.phone_path), whose pictures are small. Never fails the light model (post.run_step): the plain GLB stays when it
+    does, with no phone copy, and a phone is given the light model itself."""
+    target = path + ".optimized"
+    phone = post.phone_path(path)
+    files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
+    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
+    for line in post.run_step(run, [NODE, str(LITE_STEP), path, target, "--phone", phone], target, files, "ISR_LITE", phone=phone):
+        print(line, flush=True)
 
 
 def export_first_person(path):
@@ -859,6 +878,7 @@ if output == "glb":
         except Exception as e:  # noqa: BLE001 - the model asked for is written: a light model not made is made by its own job
             print("LITE FAILED", e, flush=True)
             Path(lite_path).unlink(missing_ok=True)  # NOSONAR - the path the service gave this run for the light model
+            Path(post.phone_path(lite_path)).unlink(missing_ok=True)  # NOSONAR - its phone copy, beside it
     sys.exit(0)
 
 depsgraph = bpy.context.evaluated_depsgraph_get()

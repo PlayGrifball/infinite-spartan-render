@@ -160,6 +160,11 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
     public async Task<byte[]> GetCourtFileAsync(string id, CancellationToken cancellationToken = default) =>
         await DownloadAsync($"courts/{Uri.EscapeDataString(id)}/file", cancellationToken);
 
+    /// <summary>A finished court's phone copy: its pictures no larger than a phone shows (the court itself when the export
+    /// made none).</summary>
+    public async Task<byte[]> GetCourtPhoneFileAsync(string id, CancellationToken cancellationToken = default) =>
+        await DownloadAsync($"courts/{Uri.EscapeDataString(id)}/file?phone=true", cancellationToken);
+
     private async Task<byte[]> DownloadAsync(string path, CancellationToken cancellationToken)
     {
         using var response = await http.GetAsync(path, cancellationToken);

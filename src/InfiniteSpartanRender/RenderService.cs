@@ -35,6 +35,19 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
 
     public string CachedPath(string id, string output) => PathFor(id, output);
 
+    // A model's phone copy, beside it (blender/post.py phone_path): x.glb -> x.phone.glb, a run's x.partial.glb -> x.partial.phone.glb
+    public static string PhonePath(string path) => Path.ChangeExtension(path, ".phone.glb");
+
+    // A run's phone copy, put beside its model's final file before the model is (a model in the cache has its copy beside
+    // it, when one was made); or, when the model is not kept, removed.
+    private static void KeepPhone(string partial, string final, bool keep)
+    {
+        var made = PhonePath(partial);
+        if (!File.Exists(made)) return;
+        if (keep) File.Move(made, PhonePath(final), overwrite: true);
+        else File.Delete(made);
+    }
+
     // When this process started: an imported core the warm has not touched since was saved under a key no longer in use.
     private readonly DateTime _started = DateTime.UtcNow;
 
@@ -46,7 +59,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         var version = data.Version;
         var script = options.Value.ScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        var renderer = File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "lite.py"), Path.Combine(folder, "fparms.py"), Path.Combine(folder, "firstperson.py"), Path.Combine(folder, "gameplay.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), version) : "";
+        var renderer = File.Exists(script) ? CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "rig.py"), Path.Combine(folder, "floss.py"), Path.Combine(folder, "clips.py"), Path.Combine(folder, "lite.py"), Path.Combine(folder, "fparms.py"), Path.Combine(folder, "firstperson.py"), Path.Combine(folder, "gameplay.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "post.py"), Path.Combine(folder, "optimize", "spartan.mjs"), Path.Combine(folder, "optimize", "phone.mjs"), Path.Combine(folder, "optimize", "optimize.mjs"), Path.Combine(folder, "optimize", "package-lock.json"), Path.Combine(folder, "ekur.version"), options.Value.BodiesPath), version) : "";
         return new(renderer, version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
@@ -113,7 +126,8 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
     {
         request = request.WithBodyOf(catalog.BodyOf(request.Core));
         var id = request.Id(_generation.Value.Renderer);
-        foreach (var (_, loadout) in request.Items())
+        // An item that is another's file (the phone copy) is not a render of its own
+        foreach (var (_, loadout) in request.Items().DistinctBy(i => i.Loadout))
             if (Submit(loadout) is null) return null;
         _sets[id] = request;
         return SetStatus(id);
@@ -336,7 +350,9 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
             var partial = PathFor(other + ".partial", output);
             try
             {
-                if (drawn && File.Exists(partial)) File.Move(partial, PathFor(other, output), overwrite: true);
+                var keep = drawn && File.Exists(partial);
+                KeepPhone(partial, PathFor(other, output), keep);
+                if (keep) File.Move(partial, PathFor(other, output), overwrite: true);
                 else File.Delete(partial);
             }
             catch (IOException e)
@@ -381,6 +397,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         try
         {
             await runner.RunAsync(loadout, partial, claimed.Count == 0 ? null : claimed.ToDictionary(c => c.Key, c => PathFor(c.Value + ".partial", loadout.Output)), cancellationToken);
+            KeepPhone(partial, final, keep: true);
             File.Move(partial, final, overwrite: true);
             // Their jobs, still in the queue, find their files and are done; a picture Blender did not draw, its job draws
             activity?.SetTag("render.more", KeepMorePictures(id, claimed, drawn: true, loadout.Output));
@@ -390,6 +407,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         catch (OperationCanceledException)
         {
             File.Delete(partial);
+            KeepPhone(partial, final, keep: false);
             KeepMorePictures(id, claimed, drawn: false, loadout.Output);
             _jobs.TryRemove(id, out _);
             Record("cancelled");
@@ -400,6 +418,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
             activity?.SetStatus(ActivityStatusCode.Error);
             Record("failed");
             File.Delete(partial);
+            KeepPhone(partial, final, keep: false);
             KeepMorePictures(id, claimed, drawn: false, loadout.Output);
             _jobs[id] = new JobStatus(id, JobState.Failed, FailureMessage, DateTimeOffset.UtcNow);
         }

@@ -2,7 +2,7 @@
   "name": "isr-court-optimize",
   "private": true,
   "type": "module",
-  "description": "The court GLB's post-export step: instances for what only stands far away, quantized and meshopt-compressed meshes",
+  "description": "The post-export steps: the court GLB (instances for what only stands far away, quantized and meshopt-compressed meshes) and the light Spartan (meshopt-compressed); each with a phone copy whose pictures are small",
   "engines": { "node": ">=24" },
   "scripts": { "test": "node --test" },
   "dependencies": {
@@ -10,6 +10,8 @@
     "@gltf-transform/extensions": "4.5.1",
     "@gltf-transform/functions": "4.5.1",
     "gl-matrix": "3.4.4",
-    "meshoptimizer": "1.3.0"
+    "jpeg-js": "0.4.4",
+    "meshoptimizer": "1.3.0",
+    "pngjs": "7.0.0"
   }
 }
