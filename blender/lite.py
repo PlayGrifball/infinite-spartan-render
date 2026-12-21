@@ -5,18 +5,20 @@
 import rig
 
 # About how many triangles the Spartan keeps, and the weapon it holds: a rifle has more triangles than a suit of armor
-# and is a tenth of its size, so each has its own budget
-TRIANGLES = 19000
-WEAPON_TRIANGLES = 3000
+# and is a tenth of its size, so each has its own budget. At 19,000 and 3,000 the armor was jagged and crumpled seen
+# close up on a desktop; a phone draws the same model (owner: one better model for everyone)
+TRIANGLES = 50000
+WEAPON_TRIANGLES = 8000
 # A part keeps at least this many (or all it has): below it a glove or a buckle falls apart
 PART_FLOOR = 150
 WEAPON_PART_FLOOR = 60
 # An energy sword's blade is outside that budget: it is two thin sheets a viewer's shader draws, which lose their shape
 # sooner than armor does. The share of its triangles it keeps.
 BLADE_RATIO = 0.5
-# The atlas a map's side, and the largest and smallest square a part's texture gets in it
-ATLAS = 1024
-TILE = 256
+# The atlas a map's side, and the largest and smallest square a part's texture gets in it: 512 a piece (the size the
+# model's parts are baked at) where 256 was blotchy close up; a phone shrinks the atlas at load
+ATLAS = 2048
+TILE = 512
 SMALLEST_TILE = 32
 # The one clip the light model carries
 CLIP = "stance"

@@ -36,8 +36,8 @@ def read_ball(text):
 
 # The node the ball is in its own file
 BALL_NODE = "ball"
-# The side of the ball's picture: twice the light model's tile (lite.TILE), as it is carried a hand's length from a
-# first-person eye (the court's own rule would give a surface that small 64 px)
+# The side of the ball's picture: the light model's tile (lite.TILE), as it is carried a hand's length from a first-person
+# eye (the court's own rule would give a surface that small 64 px)
 BALL_PICTURE = 512
 
 
