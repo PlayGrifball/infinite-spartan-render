@@ -927,7 +927,7 @@ class _Embedder:
             views.append({"buffer": 0, "byteOffset": len(self.binary), "byteLength": len(png)})
             self.binary += png
             images = self.doc.setdefault("images", [])
-            images.append({"bufferView": len(views) - 1, "mimeType": "image/png"})
+            images.append({"bufferView": len(views) - 1, "mimeType": "image/jpeg" if png[:3] == b"\xff\xd8\xff" else "image/png"})
             self.image_of[bitmap] = len(images) - 1
         return self.image_of[bitmap]
 
@@ -1091,11 +1091,11 @@ def load_uvs(uvs, data):
     return True
 
 
-def keep_only_uv(layers, name):
-    # The export carries one UV layer, the bake unwrap: TEXCOORD_0, which the baked textures are read through. Blender
-    # lists its own edit-mode data (.uv_select_vert, ...) among the layers; that is not a UV map and stays.
-    # A removal shifts the layers after it, so each one is looked up afresh.
-    while extra := next((x for x in layers if x.name != name and not x.name.startswith(".")), None):
+def keep_only_uv(layers, name, also=None):
+    # The export carries the bake unwrap, which the baked textures are read through, and `also` (the game's UV0, which
+    # the coating is read through: coating.py) when given. Blender lists its own edit-mode data (.uv_select_vert, ...)
+    # among the layers; that is not a UV map and stays. A removal shifts the layers after it, so each one is looked up afresh.
+    while extra := next((x for x in layers if x.name not in (name, also) and not x.name.startswith(".")), None):
         layers.remove(extra)
     layers.get(name).active_render = True
 

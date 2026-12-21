@@ -2,6 +2,7 @@
 # and decimated, joined into one skinned mesh whose textures are one atlas a map, and it carries the stance clip only.
 # Blender (bpy, bmesh) and numpy are handed in, so the decisions here test without them.
 
+import coating
 import rig
 
 # About how many triangles the Spartan keeps, and the weapon it holds: a rifle has more triangles than a suit of armor
@@ -390,6 +391,8 @@ def join(bpy, objects, name, material):
     first.data.materials.clear()
     first.data.materials.append(material)
     first.data.polygons.foreach_set("material_index", [0] * len(first.data.polygons))
+    # The faces keep their coatings (coating.ATTRIBUTE): a copy of the material for each
+    coating.split(bpy, first.data, material)
     return first
 
 

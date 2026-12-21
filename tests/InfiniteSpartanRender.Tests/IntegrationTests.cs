@@ -325,6 +325,34 @@ public class IntegrationTests
         }
         return 0;
     }
+
+    private const string CoatingExtension = "PLAYGRIFBALL_infinite_coating";
+
+    // A model's coatings (blender/coating.py): every part of a Mark VII is Ekur's layered shader, so most of its materials
+    // carry one; each names a texture coordinate set its primitives have (the game's UV0, beside the bake unwrap), the
+    // part's pictures and zone 1's swatch, as textures of the file
+    private static void AssertCoatings(System.Text.Json.JsonElement gltf, string model)
+    {
+        var materials = gltf.GetProperty("materials").EnumerateArray().ToList();
+        var coated = materials.Select((m, i) => (m, i)).Where(x => x.m.TryGetProperty("extensions", out var e) && e.TryGetProperty(CoatingExtension, out _)).ToList();
+        var textures = gltf.GetProperty("textures").GetArrayLength();
+        Assert.That(coated, Has.Count.GreaterThanOrEqualTo(10), $"{model}: its parts' coatings");
+        Assert.That(gltf.GetProperty("extensionsUsed").EnumerateArray().Select(e => e.GetString()), Does.Contain(CoatingExtension));
+        foreach (var (material, index) in coated)
+        {
+            var ext = material.GetProperty("extensions").GetProperty(CoatingExtension);
+            var set = $"TEXCOORD_{ext.GetProperty("texCoord").GetInt32()}";
+            var primitives = gltf.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray())
+                .Where(p => p.TryGetProperty("material", out var used) && used.GetInt32() == index).ToList();
+            Assert.That(primitives, Is.Not.Empty, $"{model}: {material.GetProperty("name")} is worn");
+            Assert.That(primitives.All(p => p.GetProperty("attributes").TryGetProperty(set, out _)), Is.True, $"{model}: {set} on every primitive of {material.GetProperty("name")}");
+            var zone1 = ext.GetProperty("zones")[0];
+            Assert.That(zone1.GetProperty("gradient").GetInt32(), Is.InRange(0, textures - 1));
+            Assert.That(ext.GetProperty("zones").GetArrayLength(), Is.EqualTo(8));
+            foreach (var picture in ext.GetProperty("textures").EnumerateObject())
+                Assert.That(picture.Value.GetInt32(), Is.InRange(0, textures - 1), picture.Name);
+        }
+    }
     private static readonly string[] SpartanAndRifle = ["Spartan", "VK78 Commando Rifle"];
 
     private static readonly string[] HammerAndSword = ["Energy Sword", "Gravity Hammer"];
@@ -383,12 +411,13 @@ public class IntegrationTests
             Assert.That(meshNodes.Select(n => n.GetProperty("name").GetString()), Is.EquivalentTo(SpartanAndRifle));
             Assert.That(meshNodes.Count(n => n.TryGetProperty("skin", out _)), Is.EqualTo(1), "the Spartan is skinned, the weapon rides the grip bone");
             Assert.That(Triangles(lite), Is.InRange(20_000, 60_000));
-            Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.EqualTo(1));
-            Assert.That(lite.GetProperty("images").GetArrayLength(), Is.InRange(3, 4), "one atlas a map");
-            Assert.That(lite.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Is.All.EqualTo("image/jpeg"));
+            // The baked atlas, one a map, worn by every part; and a copy of its material for each coating the parts wear
+            Assert.That(lite.GetProperty("images").EnumerateArray().Count(i => i.GetProperty("mimeType").GetString() == "image/jpeg"), Is.GreaterThanOrEqualTo(3));
+            AssertCoatings(lite, "the light model");
+            AssertCoatings(model, "the model");
             // Compressed by the step after the export (optimize/spartan.mjs): a viewer decodes it with meshopt
             Assert.That(lite.GetProperty("extensionsRequired").EnumerateArray().Select(e => e.GetString()), Is.EqualTo(MeshoptOnly));
-            Assert.That(new FileInfo(light).Length, Is.LessThan(8_000_000));
+            Assert.That(new FileInfo(light).Length, Is.LessThan(30_000_000), "its coatings' pictures included (a desktop's: a phone takes the copy)");
             // Its phone copy beside it: the same model, its pictures no larger than a phone shows
             Assert.That(File.Exists(RenderService.PhonePath(light)), Is.True, "the phone copy");
             Assert.That(File.Exists(RenderService.PhonePath(alone)), Is.True, "asked for alone, it has its phone copy too");

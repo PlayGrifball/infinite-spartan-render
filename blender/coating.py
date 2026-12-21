@@ -1,0 +1,288 @@
+"""Halo Infinite's layered armour coating, as Ekur builds it (its "Halo Infinite Shader" node group, HIMS), read for a
+viewer to draw per pixel as the game does: the PLAYGRIFBALL_infinite_coating material extension.
+
+A part's material is up to 7 zones and grime. Each zone is a swatch: a pattern picture (red: the place on the zone's
+colour ramp, blue: its roughness's) and a detail normal map, tiled over the part's own UVs (UV0) by the part's texel
+density. The part's masks (Mask 0, Mask 1: zones 2..7) and its ASG picture (ambient occlusion, scratches, grime) say
+where each zone is. Baked into one picture per part instead, the tiled patterns blur: a 512 px bake of a chest plate
+keeps a few pixels of a pattern the game draws sharp at any distance.
+
+The renderer bakes as it did (the fallback for a viewer without the extension, and a phone's small copy); this adds,
+per baked material, the extension with the part's pictures and its zones. Which coating a face wears is kept through
+the bake and the light model's joins as a face attribute (ATTRIBUTE: an index into the table of coatings), and a model's
+materials are split by it before export (split), each named after its coating (material_name)."""
+import re
+
+EXTENSION = "PLAYGRIFBALL_infinite_coating"
+ATTRIBUTE = "isr_coating"
+SHADER_PREFIX = "Halo Infinite Shader"
+# Zones 1..7, then grime
+ZONES = 8
+# The layer the game's textures and the swatches read: exported beside the bake unwrap
+UV = "UV0"
+_SUFFIX = "|coating:"
+_REPEAT = 10497
+# The largest side of the pictures a model carries, by model and kind: a part's masks and ASG are soft (the sharp
+# detail is the swatches', tiled), its normal map holds the panel lines; the light model's parts are small on screen
+SIZES = {
+    "model": {"mask": 512, "normal": 1024, "swatch": 512, "swatchNormal": 512},
+    "lite": {"mask": 256, "normal": 256, "swatch": 256, "swatchNormal": 256},
+    "arms": {"mask": 512, "normal": 1024, "swatch": 512, "swatchNormal": 512},
+}
+# Normal maps are kept as JPEG (as the bakes are): they bear its loss. A mask's and a pattern's channels are each their own
+# data, which JPEG's colour subsampling would blur into one another: those stay PNG.
+JPEG_KINDS = {"normal", "swatchNormal"}
+
+# Blender reads a colour plugged into a number as its luminance (scene linear, Rec. 709)
+_LUMINANCE = (0.2126, 0.7152, 0.0722)
+
+
+def material_name(base, index):
+    """The name of `base`'s copy that wears coating `index`."""
+    return f"{base}{_SUFFIX}{index}"
+
+
+def coating_of(name):
+    """The coating a material wears, by its name (material_name); None for one that wears none."""
+    found = re.search(re.escape(_SUFFIX) + r"(\d+)$", name or "")
+    return int(found.group(1)) if found else None
+
+
+def shader_of(material):
+    """The HIMS node of an Ekur material, or None (no nodes, another shader)."""
+    tree = getattr(material, "node_tree", None)
+    if tree is None:
+        return None
+    return next((n for n in tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree is not None
+                 and n.node_tree.name.startswith(SHADER_PREFIX)), None)
+
+
+def _source(socket):
+    """What feeds a linked input, reroutes followed: (node, output socket), or (None, None)."""
+    link = socket.links[0]
+    while link.from_node.bl_idname == "NodeReroute":
+        if not link.from_node.inputs[0].links:
+            return None, None
+        link = link.from_node.inputs[0].links[0]
+    return link.from_node, link.from_socket
+
+
+def _image(socket):
+    """The name of the picture a linked input reads (through an Invert, as Ekur plugs a transparent part's ASG), or None."""
+    if socket is None or not socket.is_linked:
+        return None
+    node, _ = _source(socket)
+    if node is not None and node.bl_idname == "ShaderNodeInvert":
+        return _image(node.inputs[1])
+    return node.image.name if node is not None and node.bl_idname == "ShaderNodeTexImage" and node.image else None
+
+
+def _value(socket):
+    v = socket.default_value
+    try:
+        return [float(x) for x in v][:3]
+    except TypeError:
+        return float(v)
+
+
+def amount(socket):
+    """A number input as Blender reads it: its own value, or what is plugged in: a number, or a colour's luminance."""
+    if not socket.is_linked:
+        return float(socket.default_value)
+    node, out = _source(socket)
+    if node is None or node.bl_idname != "ShaderNodeGroup":
+        return 0.0
+    # A swatch's output passes one of its inputs through: the input of the same name
+    value = node.inputs.get(_SWATCH_INPUT_OF.get(out.name, out.name))
+    if value is None:
+        return 0.0
+    v = _value(value)
+    return sum(c * w for c, w in zip(v, _LUMINANCE)) if isinstance(v, list) else v
+
+
+# A swatch group's (Ekur's Layer) outputs that pass an input through, by the input's name
+_SWATCH_INPUT_OF = {"TopColor": "TopColor", "MidColor": "MidColor", "BotColor": "BotColor", "Scratch Color": "Scratch Color",
+                    "Scratch Metallic": "Scratch Metallic", "Scratch Roughness": "Scratch Roughness", "Metallic": "Metallic"}
+
+
+def _swatch(shader, prefix):
+    """The swatch node a zone's pattern comes from, or None (a zone Ekur left empty)."""
+    socket = shader.inputs.get(f"{prefix} Gradient Out")
+    if socket is None or not socket.is_linked:
+        return None
+    node, _ = _source(socket)
+    return node if node is not None and node.bl_idname == "ShaderNodeGroup" else None
+
+
+def _pictures(swatch):
+    found = {}
+    for n in swatch.node_tree.nodes:
+        if n.bl_idname == "ShaderNodeTexImage" and n.image:
+            found[n.label or n.name] = n.image.name
+    return found
+
+
+def _zone(shader, k):
+    prefix = f"Zone {k + 1}" if k < ZONES - 1 else "Grime"
+    swatch = _swatch(shader, prefix)
+    if swatch is None:
+        return None
+    s = {i.name: _value(i) for i in swatch.inputs if not i.is_linked}
+    pictures = _pictures(swatch)
+    # Zone 1's toggle is the panel's nameless first input; grime has none
+    toggle = shader.inputs.get(f"{prefix} Toggle")
+    on = True if k == 0 or k == ZONES - 1 or toggle is None else bool(toggle.default_value)
+    emissive = shader.inputs.get(f"{prefix} Emissive Amount")
+    return {
+        "on": on,
+        "gradient": pictures.get("Gradient Map"),
+        "normal": pictures.get("Normal Map"),
+        "gradientScale": [s["Gradient-Scale_X"], s["Gradient-Scale_Y"]],
+        "normalScale": [s["Normal-Scale_X"], s["Normal-Scale_Y"]],
+        "top": s["TopColor"], "mid": s["MidColor"], "bot": s["BotColor"],
+        "roughness": s["Roughness"], "roughnessBlack": s["Roughness Black"], "roughnessWhite": s["Roughness White"],
+        "metallic": s["Metallic"],
+        "scratchColor": s["Scratch Color"], "scratchMetallic": s["Scratch Metallic"], "scratchRoughness": s["Scratch Roughness"],
+        "emissive": amount(emissive) if emissive is not None else 0.0,
+        # the part's texel density and the material's offset (the same on every zone of a part)
+        "density": [s["Base-Scale_X"], s["Base-Scale_Y"]],
+        "offset": [s["Material Transform X"], s["Material Transform Y"]],
+    }
+
+
+def read(material):
+    """An Ekur material's coating: its pictures (by name: the part's ASG, masks and normal map, each zone's two), each
+    zone's numbers and the part's; None for a material that is not Ekur's layered shader or has no zone 1."""
+    shader = shader_of(material)
+    if shader is None:
+        return None
+    zones = [_zone(shader, k) for k in range(ZONES)]
+    if zones[0] is None:
+        return None
+    first = zones[0]
+    inputs = shader.inputs
+    return {
+        "asg": _image(inputs.get("ASG Texture")),
+        "mask0": _image(inputs.get("Mask 0")),
+        "mask1": _image(inputs.get("Mask 1")),
+        "normal": _image(inputs.get("Normal")),
+        "density": first["density"],
+        "offset": first["offset"],
+        "grime": amount(inputs["Grime Amount"]),
+        "scratch": amount(inputs["Zone 1 Scratch Amount"]),
+        "ao": amount(inputs["AO Amount"]),
+        "detailNormals": bool(inputs["Detail Normal Toggle"].default_value),
+        "zones": [None if z is None else {key: value for key, value in z.items() if key not in ("density", "offset")} for z in zones],
+    }
+
+
+class Table:
+    """The coatings of a model, each once (by the Ekur material it was read from), indexed."""
+
+    def __init__(self):
+        self.coatings, self._index = [], {}
+
+    def index(self, material):
+        """The index of `material`'s coating, read once; -1 for a material without one."""
+        key = material.name
+        if key not in self._index:
+            coating = read(material)
+            if coating is None:
+                self._index[key] = -1
+            else:
+                self._index[key] = len(self.coatings)
+                self.coatings.append(coating)
+        return self._index[key]
+
+
+def mark(mesh, slots, table):
+    """Each face of `mesh` gets the index of the coating its material slot wears (ATTRIBUTE): kept through bakes and joins."""
+    of_slot = [table.index(s.material) if s.material else -1 for s in slots]
+    faces = [0] * len(mesh.polygons)
+    mesh.polygons.foreach_get("material_index", faces)
+    attribute = mesh.attributes.get(ATTRIBUTE) or mesh.attributes.new(ATTRIBUTE, "INT", "FACE")
+    attribute.data.foreach_set("value", [of_slot[i] if 0 <= i < len(of_slot) else -1 for i in faces])
+
+
+def split(bpy, mesh, material):
+    """`mesh` wears `material` alone (a bake's or an atlas's): made one copy of it per coating its faces wear
+    (material_name), each face on its own; faces without one keep `material`. Without the attribute, nothing changes."""
+    attribute = mesh.attributes.get(ATTRIBUTE)
+    if attribute is None:
+        return
+    values = [0] * len(mesh.polygons)
+    attribute.data.foreach_get("value", values)
+    coatings = sorted({v for v in values if v >= 0})
+    if not coatings:
+        return
+    mesh.materials.clear()
+    mesh.materials.append(material)
+    slot = {-1: 0}
+    for k in coatings:
+        copy = bpy.data.materials.get(material_name(material.name, k)) or material.copy()
+        copy.name = material_name(material.name, k)
+        slot[k] = len(mesh.materials)
+        mesh.materials.append(copy)
+    mesh.polygons.foreach_set("material_index", [slot.get(v, 0) for v in values])
+
+
+def pictures_of(coating):
+    """The part's pictures and the zones', by kind: ({"asg"|"mask0"|"mask1"|"normal": name}, [zone pictures])."""
+    part = {key: coating[key] for key in ("asg", "mask0", "mask1", "normal") if coating.get(key)}
+    zones = [name for z in coating["zones"] if z for name in (z["gradient"], z["normal"]) if name]
+    return part, zones
+
+
+def texcoord(meshes):
+    """The texture coordinate set UV is exported as. Blender's glTF exporter writes every UV layer of a mesh, layer i as
+    TEXCOORD_i (io_scene_gltf2 blender/exp/primitive_extract.py: tex_coord_max = len(uv_layers)), so it is UV's place
+    among the layers. None when no mesh has UV; ValueError when the meshes have it in different places, which one
+    index in the extension could not say."""
+    places = {m.uv_layers.find(UV) for m in meshes} - {-1}
+    if len(places) > 1:
+        raise ValueError(f"{UV} is at different places among the meshes' UV layers: {sorted(places)}")
+    return places.pop() if places else None
+
+
+def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb):
+    """The GLB `data` with each material named for a coating (material_name) carrying EXTENSION: the coating's numbers,
+    its pictures as textures (image_bytes(name, kind) -> PNG or JPEG bytes or None; kind: "mask", "normal", "swatch" or
+    "swatchNormal") and `uv_set`, the
+    TEXCOORD set they are read through (texcoord). Unchanged when no material wears one, or there is no such set."""
+    if uv_set is None:
+        return data
+    doc, binary = glb_chunks(data)
+    embed = embedder(doc, bytearray(binary), lambda key: image_bytes(*key))
+    used = False
+    for material in doc.get("materials", []):
+        k = coating_of(material.get("name"))
+        if k is None or k >= len(coatings):
+            continue
+        coating = coatings[k]
+        part = {key: embed.texture((coating[key], "normal" if key == "normal" else "mask"), _REPEAT) for key in ("asg", "mask0", "mask1", "normal") if coating.get(key)}
+        zones = []
+        for z in coating["zones"]:
+            if z is None:
+                zones.append(None)
+                continue
+            zone = {key: value for key, value in z.items() if key not in ("gradient", "normal")}
+            zone["gradient"] = embed.texture((z["gradient"], "swatch"), _REPEAT) if z["gradient"] else None
+            zone["normal"] = embed.texture((z["normal"], "swatchNormal"), _REPEAT) if z["normal"] else None
+            zones.append(zone)
+        material.setdefault("extensions", {})[EXTENSION] = {
+            "texCoord": uv_set,
+            "textures": {key: index for key, index in part.items() if index is not None},
+            "density": coating["density"], "offset": coating["offset"],
+            "grime": coating["grime"], "scratch": coating["scratch"], "ao": coating["ao"], "detailNormals": coating["detailNormals"],
+            "zones": zones,
+        }
+        used = True
+    if not used:
+        return data
+    out = embed.binary + b"\0" * (-len(embed.binary) % 4)
+    doc["buffers"] = doc.get("buffers") or [{}]
+    doc["buffers"][0]["byteLength"] = len(out)
+    if EXTENSION not in doc.setdefault("extensionsUsed", []):
+        doc["extensionsUsed"].append(EXTENSION)
+    return glb(doc, bytes(out))
+
