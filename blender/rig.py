@@ -1091,6 +1091,16 @@ def load_uvs(uvs, data):
     return True
 
 
+def read_through(tree, texture, uv_map):
+    # A texture node read through the UV layer `uv_map` (a UV Map node into its Vector), not the active one: the glTF
+    # exporter then gives its texture that layer's TEXCOORD set ("Fixed": io_scene_gltf2 blender/exp/material/
+    # texture_info.py), where a texture without one takes the active render layer's, the game's UV0 once that is kept too
+    uv = tree.nodes.new("ShaderNodeUVMap")
+    uv.uv_map = uv_map
+    tree.links.new(uv.outputs["UV"], texture.inputs["Vector"])
+    return uv
+
+
 def keep_only_uv(layers, name, also=None):
     # The export carries the bake unwrap, which the baked textures are read through, and `also` (the game's UV0, which
     # the coating is read through: coating.py) when given. Blender lists its own edit-mode data (.uv_select_vert, ...)

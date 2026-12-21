@@ -365,6 +365,7 @@ def atlas_material(bpy, atlases, uv_layer):
     for m, image in atlases.items():
         textures[m] = tree.nodes.new("ShaderNodeTexImage")
         textures[m].image = image
+        rig.read_through(tree, textures[m], uv_layer)
     tree.links.new(textures["color"].outputs["Color"], shader.inputs["Base Color"])
     split = tree.nodes.new("ShaderNodeSeparateColor")
     tree.links.new(textures["orm"].outputs["Color"], split.inputs["Color"])

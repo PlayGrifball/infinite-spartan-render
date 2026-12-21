@@ -104,13 +104,15 @@ def test_an_ekur_material_reads_as_its_pictures_its_zones_and_the_parts_numbers(
 
     assert {key: read[key] for key in ("asg", "mask0", "mask1", "normal")} == {"asg": "asg", "mask0": "mask0", "mask1": "mask1", "normal": "normal"}, \
         "the ASG through its Invert, Mask 0 through a reroute"
-    assert (read["density"], read["offset"], read["grime"], read["scratch"], read["ao"], read["detailNormals"]) == ([4.0, 2.0], [0.0, 1.0], 0.85, 0.8, 1.0, True)
+    assert read["density"] == pytest.approx([4.0, 2.0]) and read["offset"] == pytest.approx([0.0, 1.0])
+    assert (read["grime"], read["scratch"], read["ao"]) == pytest.approx((0.85, 0.8, 1.0))
+    assert read["detailNormals"] is True
     zones = read["zones"]
     assert len(zones) == coating.ZONES
     assert [z is not None for z in zones] == [True, True, False, False, False, False, False, True], "two zones, then grime"
     first = zones[0]
     assert (first["gradient"], first["normal"], first["gradientScale"], first["normalScale"]) == ("grad0", "norm0", [2.0, 3.0], [5.0, 6.0])
-    assert (first["roughness"], first["roughnessBlack"], first["roughnessWhite"], first["metallic"]) == (0.8, 0.1, 0.9, 0.3)
+    assert (first["roughness"], first["roughnessBlack"], first["roughnessWhite"], first["metallic"]) == pytest.approx((0.8, 0.1, 0.9, 0.3))
     assert first["mid"] == pytest.approx([0.2, 0.4, 0.6]), "a colour without its alpha"
     assert (first["scratchColor"], first["scratchMetallic"], first["scratchRoughness"]) == ([0.5, 0.5, 0.5], 1.0, 0.2)
     assert zones[1]["on"] and zones[7]["gradient"] == "gradG"

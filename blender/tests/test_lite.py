@@ -436,8 +436,10 @@ def test_the_one_material_reads_the_atlases_with_roughness_in_green_and_metal_in
     links = []
     material = lite.atlas_material(_material_blender(links), {"color": "c", "orm": "o", "normal": "n", "emit": "e"}, "bake")
 
-    assert links == [("BSDF", "Surface"), ("Color", "Base Color"), ("Color", "Color"), ("Green", "Roughness"), ("Blue", "Metallic"),
+    assert links == [("BSDF", "Surface"), *[("UV", "Vector")] * 4, ("Color", "Base Color"), ("Color", "Color"), ("Green", "Roughness"), ("Blue", "Metallic"),
                      ("Color", "Color"), ("Normal", "Normal"), ("Color", "Emission Color")]
+    # Every atlas is read through the bake unwrap by name: the game's UV0 is exported beside it (the coating's)
+    assert [n.uv_map for n in material.all_nodes if n.kind == "ShaderNodeUVMap"] == ["bake"] * 4
     assert sorted(n.image for n in material.all_nodes if n.kind == "ShaderNodeTexImage") == ["c", "e", "n", "o"]
     assert next(n for n in material.all_nodes if n.kind == "ShaderNodeNormalMap").uv_map == "bake"
     assert next(n for n in material.all_nodes if n.kind == "ShaderNodeBsdfPrincipled").inputs["Emission Strength"].default_value == pytest.approx(1.0)

@@ -336,21 +336,28 @@ public class IntegrationTests
         var materials = gltf.GetProperty("materials").EnumerateArray().ToList();
         var coated = materials.Select((m, i) => (m, i)).Where(x => x.m.TryGetProperty("extensions", out var e) && e.TryGetProperty(CoatingExtension, out _)).ToList();
         var textures = gltf.GetProperty("textures").GetArrayLength();
-        Assert.That(coated, Has.Count.GreaterThanOrEqualTo(10), $"{model}: its parts' coatings");
-        Assert.That(gltf.GetProperty("extensionsUsed").EnumerateArray().Select(e => e.GetString()), Does.Contain(CoatingExtension));
-        foreach (var (material, index) in coated)
+        using (Assert.EnterMultipleScope())
         {
-            var ext = material.GetProperty("extensions").GetProperty(CoatingExtension);
-            var set = $"TEXCOORD_{ext.GetProperty("texCoord").GetInt32()}";
-            var primitives = gltf.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray())
-                .Where(p => p.TryGetProperty("material", out var used) && used.GetInt32() == index).ToList();
-            Assert.That(primitives, Is.Not.Empty, $"{model}: {material.GetProperty("name")} is worn");
-            Assert.That(primitives.All(p => p.GetProperty("attributes").TryGetProperty(set, out _)), Is.True, $"{model}: {set} on every primitive of {material.GetProperty("name")}");
-            var zone1 = ext.GetProperty("zones")[0];
-            Assert.That(zone1.GetProperty("gradient").GetInt32(), Is.InRange(0, textures - 1));
-            Assert.That(ext.GetProperty("zones").GetArrayLength(), Is.EqualTo(8));
-            foreach (var picture in ext.GetProperty("textures").EnumerateObject())
-                Assert.That(picture.Value.GetInt32(), Is.InRange(0, textures - 1), picture.Name);
+            Assert.That(coated, Has.Count.GreaterThanOrEqualTo(10), $"{model}: its parts' coatings");
+            Assert.That(gltf.GetProperty("extensionsUsed").EnumerateArray().Select(e => e.GetString()), Does.Contain(CoatingExtension));
+            foreach (var (material, index) in coated)
+            {
+                var ext = material.GetProperty("extensions").GetProperty(CoatingExtension);
+                var set = $"TEXCOORD_{ext.GetProperty("texCoord").GetInt32()}";
+                var primitives = gltf.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray())
+                    .Where(p => p.TryGetProperty("material", out var used) && used.GetInt32() == index).ToList();
+                Assert.That(primitives, Is.Not.Empty, $"{model}: {material.GetProperty("name")} is worn");
+                Assert.That(primitives.All(p => p.GetProperty("attributes").TryGetProperty(set, out _)), Is.True, $"{model}: {set} on every primitive of {material.GetProperty("name")}");
+                // The baked pictures read the bake unwrap, never the game's UV0: read through the wrong set they are scrambled
+                var baked = material.GetProperty("pbrMetallicRoughness").GetProperty("baseColorTexture");
+                var bakedSet = baked.TryGetProperty("texCoord", out var t) ? t.GetInt32() : 0;
+                Assert.That(bakedSet, Is.Not.EqualTo(ext.GetProperty("texCoord").GetInt32()), $"{model}: {material.GetProperty("name")}'s baked pictures read their own set");
+                var zone1 = ext.GetProperty("zones")[0];
+                Assert.That(zone1.GetProperty("gradient").GetInt32(), Is.InRange(0, textures - 1));
+                Assert.That(ext.GetProperty("zones").GetArrayLength(), Is.EqualTo(8));
+                foreach (var picture in ext.GetProperty("textures").EnumerateObject())
+                    Assert.That(picture.Value.GetInt32(), Is.InRange(0, textures - 1), picture.Name);
+            }
         }
     }
     private static readonly string[] SpartanAndRifle = ["Spartan", "VK78 Commando Rifle"];
@@ -380,8 +387,9 @@ public class IntegrationTests
             Assert.That(weapons.All(n => gripChildren.Contains(nodes.IndexOf(n))), Is.True, "under the grip bone");
             Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
             Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.GreaterThanOrEqualTo(1));
-            // The light model's budget (lite.TRIANGLES, TILE, ATLAS) with three weapons, its meshes compressed: about 5 MB
-            Assert.That(new FileInfo(light).Length, Is.LessThan(9_000_000));
+            // The light model's budget (lite.TRIANGLES, TILE, ATLAS) with three weapons, its meshes compressed, and its
+            // coatings (coating.SIZES, a desktop's: a phone takes the copy)
+            Assert.That(new FileInfo(light).Length, Is.LessThan(30_000_000));
         }
     }
 
