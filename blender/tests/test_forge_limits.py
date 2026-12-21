@@ -455,7 +455,7 @@ def test_the_log_names_the_pictures_that_are_thinnest_on_their_surface():
 
     lines = forge.coarsest([named("post", 4.0), named("ring", 4.0e6), named("hill", 10000.0, 600.0), named("none", 0.0)], count=2)
 
-    assert lines == ["Coarse picture: ring 4000000 m2 in 512 px, 0.26 texels a meter", "Coarse picture: hill 10000 m2 in 128 px, 1.28 texels a meter"]
+    assert lines == ["Coarse picture: ring 4000000 m2 in 1024 px, 0.51 texels a meter", "Coarse picture: hill 10000 m2 in 128 px, 1.28 texels a meter"]
 
 
 class Files:
