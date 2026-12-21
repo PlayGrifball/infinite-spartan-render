@@ -22,14 +22,23 @@ WEAPONS = ("Gravity Hammer", "Energy Sword")
 PADS = {7291560: "l_shoulder_pad", -1236654186: "r_shoulder_pad"}
 # The ids Ekur gives a piece the data names no permutation for
 PLACEHOLDER = 1120495519
-# Close to the camera, the arms keep every triangle up to this many, and each weapon this many (the light model's 3,000
-# would show its facets a hand's length from the eye)
+# Close to the camera, the arms keep every triangle up to this many, and each weapon this many: a hammer's head fills
+# half the view, and at 12,000 its facets showed (the light model's 3,000 would show them a hand's length from the eye)
 ARMS_TRIANGLES = 60000
-WEAPON_TRIANGLES = 12000
+WEAPON_TRIANGLES = 40000
 WEAPON_PART_FLOOR = 200
-# The textures: the light model's tiles (lite.TILE, at most 256 px a part), in an atlas large enough that no arm piece
-# is shrunk below that to fit
+# The textures, the largest square a part gets: a weapon's part 1024 (it is nearest the eye and fills half the view),
+# an arm piece 512 (at the light model's 256 both were a blur on a desktop), in the atlas the arms had (2048 a side:
+# a 4096 one was ~340 MB of a viewer's graphics memory a player, and three times the file). When the squares overflow
+# it, the arm pieces give way first: a weapon's part halves only once every arm piece is at the smallest.
+WEAPON_TILE = 1024
+ARMS_TILE = 512
 ATLAS = 2048
+
+
+def tile_rule(weapon):
+    """A part's (largest square, kept first) in the arms' atlas (lite.tile_sizes): a weapon's part or an arm piece."""
+    return (WEAPON_TILE, True) if weapon else (ARMS_TILE, False)
 # The joined arms' mesh
 ARMS = "Arms"
 
@@ -144,7 +153,9 @@ def make(bpy, bmesh, np, arms, weapons, extent_of):
         lite.simplify(bpy, bmesh, obj, lite.BLADE_RATIO)
     parts = [x for group, _, _ in groups for x in group]
     layer = parts[0].data.uv_layers.active.name
-    atlases = lite.build_atlas(bpy, np, parts, images, lambda x: extent_of([x]), extent_of(body), atlas=ATLAS)
+    weapon_parts = {x for group, _, _ in groups[1:] for x in group}
+    atlases = lite.build_atlas(bpy, np, parts, images, lambda x: extent_of([x]), extent_of(body), atlas=ATLAS,
+                               rule_of=lambda x: tile_rule(x in weapon_parts))
     material = lite.atlas_material(bpy, atlases, layer)
     made = [lite.join(bpy, body, ARMS, material)]
     for (name, (node, _)), (baked, _, _) in zip(weapons.items(), groups[1:]):

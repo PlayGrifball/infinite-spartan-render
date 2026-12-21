@@ -91,3 +91,17 @@ def test_a_weapons_node_is_named_as_in_the_light_model():
 def test_the_weapon_root_is_the_clips():
     assert fparms.WEAPON_ROOT == "b_c_root"
     assert fparms.HAND == "b_r_hand"
+
+
+def test_the_arms_atlas_keeps_a_weapons_parts_largest_and_its_arm_pieces_give_way_first():
+    import lite
+
+    assert fparms.ATLAS == 2048, "the atlas the arms had: the same graphics memory and file size"
+    weapon, arm = fparms.tile_rule(True), fparms.tile_rule(False)
+    assert weapon == (fparms.WEAPON_TILE, True) and arm == (fparms.ARMS_TILE, False)
+    # A hammer of three parts and eight arm pieces: the hammer keeps 1024 a part, the arms make the room
+    rules = [weapon] * 3 + [arm] * 8
+    sizes = lite.tile_sizes([0.2] * 3 + [0.1] * 8, [2048] * 11, atlas=fparms.ATLAS, largest=[r[0] for r in rules], kept_first=[r[1] for r in rules])
+
+    assert sizes[:3] == [1024] * 3 and any(s < fparms.ARMS_TILE for s in sizes[3:])
+    assert sum(s * s for s in sizes) <= fparms.ATLAS * fparms.ATLAS
