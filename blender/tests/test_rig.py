@@ -101,6 +101,9 @@ def test_export_selects_everything_and_writes_a_rigged_glb_with_nla_clips():
     assert options["export_anim_slide_to_zero"] is True, "keys start at frame 1: a looping clip would hold its first pose a frame longer"
     assert options["export_optimize_disable_viewport"] is True, "sampling a clip's bones need not deform the meshes on every frame"
     assert options["export_optimize_animation_keep_anim_object"] is True, "a weapon's one-key visibility clips are constant, and dropped otherwise"
+    # Close up, a normal map's JPEG blocks shade as lumps: high quality, and the tangents its bake used
+    assert options["export_jpeg_quality"] >= 95
+    assert options["export_tangents"] is True
 
 
 def test_the_model_is_exported_with_no_more_options_and_the_light_model_with_its_own():
@@ -897,6 +900,12 @@ def test_the_export_carries_only_the_bake_unwrap_and_renders_with_it():
 
     assert layers.names == [".uv_select_vert", "bake"]
     assert layers.render == "bake"
+
+
+def test_first_person_parts_are_baked_at_the_size_their_tiles_keep():
+    # Baked at 512, a weapon's 1024 px tile in the arms' atlas was 512 px enlarged
+    assert rig.first_person_texture_size(weapon=True) == 1024
+    assert rig.first_person_texture_size(weapon=False) == 512
 
 
 def test_a_big_weapon_keeps_the_full_texture_size():

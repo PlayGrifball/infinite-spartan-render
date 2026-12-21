@@ -105,3 +105,10 @@ def test_the_arms_atlas_keeps_a_weapons_parts_largest_and_its_arm_pieces_give_wa
 
     assert sizes[:3] == [1024] * 3 and any(s < fparms.ARMS_TILE for s in sizes[3:])
     assert sum(s * s for s in sizes) <= fparms.ATLAS * fparms.ATLAS
+
+
+def test_the_arms_bake_sizes_are_their_largest_tiles():
+    import rig
+
+    assert rig.first_person_texture_size(weapon=True) == fparms.WEAPON_TILE
+    assert rig.first_person_texture_size(weapon=False) == fparms.ARMS_TILE
