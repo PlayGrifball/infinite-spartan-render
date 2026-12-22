@@ -18,6 +18,7 @@ What is exact and what is inferred:
   scales (32 / 33) and, at the end, that the colour matrix and the brightness exponent are the identity (no camera effect
   sets them): the shader's last step is out = M * o + t, then out * max(1e-5, dot(out, 0.333)) ** exponent.
 - not ported: the shader's debug switch (psHdrDebugParams.w == 1 writes the RRT's output instead)."""
+import itertools
 import numpy
 
 N = 33  # the lookup bitmaps' side
@@ -63,13 +64,11 @@ def sample(lut, uvw):
     i0 = numpy.minimum(numpy.floor(t).astype(int), N - 2)
     f = (t - i0)[..., None]
     x, y, z = (i0[..., k] for k in range(3))
+    # Each axis's two weights (the near texel's, the far one's), then the eight corners' products
+    weights = [(1 - f[..., k, :], f[..., k, :]) for k in range(3)]
     out = 0.0
-    for dz in (0, 1):
-        for dy in (0, 1):
-            for dx in (0, 1):
-                w = (f[..., 2, :] if dz else 1 - f[..., 2, :]) * (f[..., 1, :] if dy else 1 - f[..., 1, :]) \
-                    * (f[..., 0, :] if dx else 1 - f[..., 0, :])
-                out = out + w * lut[z + dz, y + dy, x + dx]
+    for dx, dy, dz in itertools.product((0, 1), repeat=3):
+        out = out + weights[0][dx] * weights[1][dy] * weights[2][dz] * lut[z + dz, y + dy, x + dx]
     return out
 
 
