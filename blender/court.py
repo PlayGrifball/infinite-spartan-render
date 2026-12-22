@@ -517,7 +517,7 @@ def hard_light_meshes(objects, lights):
         mesh, scale = obj.data, tuple(abs(v) for v in obj.scale)
         per_loop = numpy.zeros((len(mesh.loops), 2), dtype=numpy.float32)
         for poly in mesh.polygons:
-            per_loop[poly.loop_start:poly.loop_start + poly.loop_total] = hardlight.face_scale(tuple(poly.normal), scale)
+            per_loop[poly.loop_start:poly.loop_start + poly.loop_total] = hardlight.scale_uv(hardlight.face_scale(tuple(poly.normal), scale))
         mesh.uv_layers.new(name=hardlight.SCALE_UV, do_init=False).data.foreach_set("uv", per_loop.ravel())
         made.setdefault(shader, set()).add(mesh.name)
     return made

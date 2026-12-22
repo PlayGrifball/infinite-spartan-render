@@ -32,6 +32,12 @@ def face_scale(normal, scale):
     return scale[0], scale[2] if a[1] > a[0] and a[1] > a[2] else scale[1]
 
 
+def scale_uv(scales):
+    """The two scales as the UV layer holds them, so that the file has them as they are: Blender's glTF exporter writes
+    a layer's v as 1 - v (io_scene_gltf2's uv conversion), so v is stored that way round."""
+    return scales[0], 1.0 - scales[1]
+
+
 def add_hard_lights(data, lights, uv_sets, image_bytes, embedder, glb_chunks, glb):
     """The GLB `data` with each material named for a hard light (forge.hard_light_of) carrying EXTENSION: the light's
     fields ({name: [floats]}), its pictures as textures (image_bytes(path, slot) -> PNG bytes or None) and the texture

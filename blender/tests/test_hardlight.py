@@ -21,6 +21,11 @@ def test_a_face_takes_the_two_scales_it_spans_as_the_shader_picks_them():
     assert hardlight.face_scale((0.6, 0.0, 0.8), scale) == (3.0, 5.0)
 
 
+def test_the_scales_are_stored_so_the_exporters_v_flip_gives_them_back():
+    stored = hardlight.scale_uv((2.5, 3.0))
+    assert (stored[0], 1.0 - stored[1]) == (2.5, 3.0)
+
+
 def test_a_panel_reads_every_field_by_its_offset_and_its_pictures():
     light = forge.hard_light(probed(), lambda bitmap: Path(f"/data/probe/bitmaps/{bitmap}_0.png"))
 
