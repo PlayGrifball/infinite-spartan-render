@@ -4,17 +4,23 @@ as the dump tool's probe writes it (header included). Pure; environment_dump.py 
 The tag's layout is TheHaloArchive/TagStructs' Structs/bitm.xml (BitmapGroup, its "bitmaps" block at 0xD4 of
 BitmapData elements: width @0, height @2, format @8, mipmap count @0xC). The pixels are the tag's last bytes, every
 mip of the first bitmap from the largest down (checked on the beam's picture, bitm -1520873208: read the other way
-round its rows break apart at the mip edges)."""
+round its rows break apart at the mip edges). A bigger bitmap keeps its pixels in resource chunks of its own instead
+(the dump tool's probe writes them beside the tag as <tag>_resource_<n>.bin): one chunk a mip from the mip tail up, so
+the largest mip is the chunk of exactly its size.
+
+Formats: BC3 (dxt5), BC7 (bc7.py), BC5 signed (bc5_snorm: a UV distortion map's two signed channels, written as
+128 + 127·value in red and green, to the nearest step; blue 128, alpha 255) and r16 grey."""
 import struct
 import zlib
 
 import numpy
 
+import bc7
 from dws import TagFile
 
 BITMAPS = 0xD4
-BC3, R16_UNORM_RRR0 = 16, 32  # BitmapFormat: bc3_unorm (dxt5), r16_unorm_rrr0 (L16)
-BYTES_PER_BLOCK = {BC3: 16}
+BC3, R16_UNORM_RRR0, BC5_SNORM, BC7 = 16, 32, 39, 49  # BitmapFormat: bc3_unorm (dxt5), r16_unorm_rrr0 (L16), bc5_snorm (dxn), bc7_unorm
+BYTES_PER_BLOCK = {BC3: 16, BC5_SNORM: 16, BC7: 16}
 BYTES_PER_PIXEL = {R16_UNORM_RRR0: 2}
 
 
@@ -70,17 +76,58 @@ def decode_bc3(block_bytes, width, height):
     return picture[:height, :width]
 
 
-def decode(data):
-    """The tag's first bitmap's largest mip as uint8 RGBA (height, width, 4). ValueError for a format not read here."""
+def decode_bc4_snorm(block_bytes):
+    """BC4 signed blocks (8 bytes each) to values -1..1, (blocks, 16): endpoints int8 (-128 reads as -127), 8 steps when
+    the first is the greater, else 6 steps and -1, 1."""
+    blocks = numpy.frombuffer(block_bytes, dtype=numpy.uint8).reshape(-1, 8)
+    e0 = numpy.maximum(blocks[:, 0].astype(numpy.int8).astype(float), -127)
+    e1 = numpy.maximum(blocks[:, 1].astype(numpy.int8).astype(float), -127)
+    eight = numpy.stack([e0, e1] + [((7 - i) * e0 + i * e1) / 7 for i in range(1, 7)], axis=-1)
+    six = numpy.stack([e0, e1] + [((5 - i) * e0 + i * e1) / 5 for i in range(1, 5)] + [numpy.full_like(e0, -127), numpy.full_like(e0, 127)], axis=-1)
+    steps = numpy.where((e0 > e1)[:, None], eight, six)
+    bits = numpy.zeros(len(blocks), dtype=numpy.uint64)
+    for k in range(6):
+        bits |= blocks[:, 2 + k].astype(numpy.uint64) << numpy.uint64(8 * k)
+    index = ((bits[:, None] >> (numpy.arange(16, dtype=numpy.uint64) * numpy.uint64(3))) & numpy.uint64(7)).astype(int)
+    return steps[numpy.arange(len(blocks))[:, None], index] / 127.0
+
+
+def decode_bc5_snorm(block_bytes, width, height):
+    """BC5 signed (two BC4 signed channels a block) to RGBA 0-255: 128 + 127·value in red and green, blue 128, alpha 255."""
+    blocks = numpy.frombuffer(block_bytes, dtype=numpy.uint8).reshape(-1, 16)
+    red, green = decode_bc4_snorm(blocks[:, :8].tobytes()), decode_bc4_snorm(blocks[:, 8:].tobytes())
+    texels = numpy.stack([128 + 127 * red, 128 + 127 * green, numpy.full_like(red, 128), numpy.full_like(red, 255)], axis=-1)
+    across = max(1, (width + 3) // 4)
+    picture = texels.reshape(-1, across, 4, 4, 4).transpose(0, 2, 1, 3, 4).reshape(-1, across * 4, 4)
+    return picture[:height, :width]
+
+
+def largest_mip(data, fmt, width, height, mips, resources=()):
+    """The bytes of the largest mip: the resource chunk of exactly its size, else the tag's last bytes (every mip,
+    the largest first). ValueError when neither holds it."""
+    size = mip_bytes(fmt, width, height)
+    for chunk in resources:
+        if len(chunk) == size:
+            return chunk
+    total = sum(mip_bytes(fmt, max(1, width >> m), max(1, height >> m)) for m in range(mips))
+    if resources or total > len(data):
+        raise ValueError("neither the tag nor its resource chunks hold the largest mip")
+    return data[len(data) - total:][:size]
+
+
+def decode(data, resources=()):
+    """The tag's first bitmap's largest mip as uint8 RGBA (height, width, 4), its pixels from the tag or from its
+    resource chunks (bytes each). ValueError for a format not read here."""
     width, height, fmt, mips = describe(data)
     if fmt not in BYTES_PER_BLOCK and fmt not in BYTES_PER_PIXEL:
         raise ValueError(f"bitmap format {fmt} is not read here")
-    total = sum(mip_bytes(fmt, max(1, width >> m), max(1, height >> m)) for m in range(mips))
-    if total > len(data):
-        raise ValueError("the tag is shorter than its pixels")
-    first = data[len(data) - total:][:mip_bytes(fmt, width, height)]
+    first = largest_mip(data, fmt, width, height, mips, resources)
     if fmt == BC3:
         rgba = decode_bc3(first, width, height)
+    elif fmt == BC7:
+        return bc7.decode(first, width, height)
+    elif fmt == BC5_SNORM:
+        rgba = decode_bc5_snorm(first, width, height)
     else:
         grey = numpy.frombuffer(first, dtype="<u2").reshape(height, width) / 257.0
         # r16_unorm_rrr0: the value in red, green and blue, alpha 0 (shown here as the value itself, so a picture
