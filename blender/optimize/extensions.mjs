@@ -103,13 +103,15 @@ export function texturePlaces(def) {
 const at = (def, place) => place.reduce((o, key) => o?.[key], def);
 const put = (def, place, value) => { place.slice(0, -1).reduce((o, key) => (o[key] ??= {}), def)[place.at(-1)] = value; };
 
-/** A material's PLAYGRIFBALL_infinite_coating: its JSON as it is, and the textures it names, by their place in it. */
-export class InfiniteCoating extends ExtensionProperty {
-  static EXTENSION_NAME = INFINITE_COATING;
+/** A material extension of ours that is JSON naming textures (texturePlaces): the gltf-transform property that keeps its
+ *  JSON as it is and its textures by their place in it, and the extension that reads and writes it. */
+function jsonExtension(NAME, propertyType) {
+  class Property extends ExtensionProperty {
+  static EXTENSION_NAME = NAME;
 
   init() {
-    this.extensionName = INFINITE_COATING;
-    this.propertyType = 'InfiniteCoating';
+    this.extensionName = NAME;
+    this.propertyType = propertyType;
     this.parentTypes = [PropertyType.MATERIAL];
   }
 
@@ -143,9 +145,9 @@ export class InfiniteCoating extends ExtensionProperty {
   }
 }
 
-export class InfiniteCoatingExtension extends Extension {
-  static EXTENSION_NAME = INFINITE_COATING;
-  extensionName = INFINITE_COATING;
+class Ext extends Extension {
+  static EXTENSION_NAME = NAME;
+  extensionName = NAME;
   prereadTypes = [PropertyType.MESH];
   prewriteTypes = [PropertyType.MESH];
 
@@ -160,16 +162,16 @@ export class InfiniteCoatingExtension extends Extension {
   preread(context) {
     const json = context.jsonDoc.json;
     (json.materials ?? []).forEach((materialDef, index) => {
-      const def = materialDef.extensions?.[INFINITE_COATING];
+      const def = materialDef.extensions?.[NAME];
       if (!def) return;
-      const coating = new InfiniteCoating(this.document.getGraph()).setDef(structuredClone(def));
+      const coating = new Property(this.document.getGraph()).setDef(structuredClone(def));
       for (const place of texturePlaces(def)) {
         const textureIndex = at(def, place);
         const key = place.join('.');
         coating.setTexture(key, context.textures[json.textures[textureIndex].source]);
         context.setTextureInfo(coating.getTextureInfo(key), { index: textureIndex });
       }
-      context.materials[index].setExtension(INFINITE_COATING, coating);
+      context.materials[index].setExtension(NAME, coating);
     });
     return this;
   }
@@ -177,7 +179,7 @@ export class InfiniteCoatingExtension extends Extension {
   prewrite(context) {
     const json = context.jsonDoc.json;
     for (const material of this.document.getRoot().listMaterials()) {
-      const coating = material.getExtension(INFINITE_COATING);
+      const coating = material.getExtension(NAME);
       if (!coating) continue;
       const def = structuredClone(coating.getDef());
       for (const key of coating.listPlaces()) {
@@ -185,11 +187,18 @@ export class InfiniteCoatingExtension extends Extension {
         put(def, place, context.createTextureInfoDef(coating.getTexture(key), coating.getTextureInfo(key)).index);
       }
       const materialDef = json.materials[context.materialIndexMap.get(material)];
-      materialDef.extensions = { ...materialDef.extensions, [INFINITE_COATING]: def };
+      materialDef.extensions = { ...materialDef.extensions, [NAME]: def };
     }
     return this;
   }
 }
+  return [Property, Ext];
+}
+
+export const [InfiniteCoating, InfiniteCoatingExtension] = jsonExtension(INFINITE_COATING, 'InfiniteCoating');
+export const HARD_LIGHT = 'PLAYGRIFBALL_hard_light';
+/** A light bridge panel's PLAYGRIFBALL_hard_light (blender/hardlight.py): its fields and its pictures by slot. */
+export const [HardLight, HardLightExtension] = jsonExtension(HARD_LIGHT, 'HardLight');
 
 /** A primitive's look and layout: two with the same can be one. */
 const signature = (p) => [p.getMode(), p.listTargets().length, p.getIndices() ? 1 : 0,
@@ -220,15 +229,19 @@ export function mergePrimitives(document) {
   return merged;
 }
 
-/** The coatings left out of `document` (a phone draws the bake), and the pictures only they held with them. */
+/** The coatings and hard lights left out of `document` (a phone draws the bake and the flat look), and the pictures
+ *  only they held with them. How many it left out. */
 export async function withoutCoatings(document) {
+  // A phone draws neither a coating nor a hard light: it shows the flat look the file has besides
   let removed = 0;
   for (const material of document.getRoot().listMaterials()) {
-    if (!material.getExtension(INFINITE_COATING)) continue;
-    material.setExtension(INFINITE_COATING, null);
-    removed++;
+    for (const name of [INFINITE_COATING, HARD_LIGHT]) {
+      if (!material.getExtension(name)) continue;
+      material.setExtension(name, null);
+      removed++;
+    }
   }
-  document.getRoot().listExtensionsUsed().find((e) => e.extensionName === INFINITE_COATING)?.dispose();
+  for (const name of [INFINITE_COATING, HARD_LIGHT]) document.getRoot().listExtensionsUsed().find((e) => e.extensionName === name)?.dispose();
   // The light model's mesh is split by coating, one copy of its material each: alike again, they are one material and
   // the mesh's primitives one draw
   await document.transform(dedup({ propertyTypes: [PropertyType.MATERIAL] }));
@@ -237,4 +250,4 @@ export async function withoutCoatings(document) {
   return removed;
 }
 
-export const EXTENSIONS = [EnergySwordExtension, InfiniteCoatingExtension];
+export const EXTENSIONS = [EnergySwordExtension, InfiniteCoatingExtension, HardLightExtension];

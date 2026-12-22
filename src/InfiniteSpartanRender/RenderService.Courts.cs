@@ -27,12 +27,12 @@ public sealed partial class RenderService
     // The court renderer and the game data: what the files in the courts folder were made with.
     private CacheGeneration.Generation CourtGeneration => new(_courtRenderer.Value, data.Version);
 
-    // The court script, forge.py and rig.py (the bake helpers) and coating.py (the near surfaces' coatings) beside it, the optimisation step and its pinned modules, the Ekur commit and the game data: a change to any changes every court id.
+    // The court script, forge.py and rig.py (the bake helpers) coating.py (the near surfaces' coatings) and hardlight.py (the light bridges') beside it, the optimisation step and its pinned modules, the Ekur commit and the game data: a change to any changes every court id.
     private readonly Lazy<string> _courtRenderer = new(() =>
     {
         var script = options.Value.CourtScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "environment.py"), Path.Combine(folder, "ekur.version"), Path.Combine(folder, "post.py"), Path.Combine(folder, "coating.py"), Path.Combine(folder, "optimize", "optimize.mjs"), Path.Combine(folder, "optimize", "extensions.mjs"), Path.Combine(folder, "optimize", "phone.mjs"), Path.Combine(folder, "optimize", "package-lock.json")), data.Version);
+        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "environment.py"), Path.Combine(folder, "ekur.version"), Path.Combine(folder, "post.py"), Path.Combine(folder, "coating.py"), Path.Combine(folder, "hardlight.py"), Path.Combine(folder, "optimize", "optimize.mjs"), Path.Combine(folder, "optimize", "extensions.mjs"), Path.Combine(folder, "optimize", "phone.mjs"), Path.Combine(folder, "optimize", "package-lock.json")), data.Version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
     // Courts have a folder of their own in the cache, so a court's id never answers for a Spartan's file.

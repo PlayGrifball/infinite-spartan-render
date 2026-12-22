@@ -247,6 +247,27 @@ Ekur's Forge import makes the layer a material reads; its swatches name `UV0`. S
 `UV1` and the bake's layer, in that order: `swatchTexCoord` 0, `texCoord` 1, the bake 2. A court's masks are kept at
 1024 (one picture holds a whole block's trims); its phone copy leaves the coatings out with their pictures.
 
+## Hard light
+
+A Forge light bridge (the court's see-through walls) is two layers the game draws with shaders Ekur has no reader
+for: the panel's hard light (shader 1814234000) and a light beam added over it (1924643363). Without more, each is one
+flat see-through colour (`forge.bridge_look`, `forge.beam_look`, from the dump tool's probe). Their materials also carry
+the `PLAYGRIFBALL_hard_light` extension (`blender/hardlight.py`), for a viewer to draw them as the game does (Grif's
+`hardLight.ts` ports both shaders' forward passes, read from their bytecode: the `shbc` tags the dump tool's probe writes
+at `--probe-depth 1`, whose `$Globals` layout names every field):
+
+| key | |
+|---|---|
+| `shader` | `hardLight` or `lightBeam` |
+| `texCoord`, `texCoord1`, `scaleTexCoord` | the sets the layer is read through: UV0, UV1 and the object's scales per face (a beam reads UV0 alone, which all three name) |
+| `values` | the shader's fields by their names in its buffer (`forge.HARD_LIGHT_FIELDS`, `forge.LIGHT_BEAM_FIELDS`), each a list of numbers |
+| `textures` | its pictures by slot: `pattern`, `circuits`, `energy`, `uvd`, `edgeNoise`, `border`; a beam's `diffuse1`, `diffuse2`, `mask`, `alpha`, `uvd` |
+
+The hard light tiles its pattern, circuits and energy as large as the object is scaled: the shader scales UV0 about its
+middle by the two of the object's scales the face spans (`hardlight.face_scale`). That is per face and per placed object,
+so each hard light panel has a mesh of its own, with the two scales as a UV layer. The game's colours are before its
+camera's exposure, which the file does not carry. The phone copy leaves the extension out.
+
 ## First person
 
 A replay's first-person view, as the game's theater shows it: the watched player's own arms (their gloves, lower and

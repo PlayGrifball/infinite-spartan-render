@@ -4,6 +4,7 @@ made from the constants and pictures of a shader Ekur does not describe,
 or a flat stand-in when the data does not describe it. court.py does the Blender part."""
 import json
 import math
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -703,6 +704,8 @@ class Paint(NamedTuple):
     graph: Graph = None
     tiles: tuple = None
     name: str = None
+    # A light bridge's hard light as its shader draws it (a HardLight), for a viewer that draws it per pixel
+    hard_light: tuple = None
 
 
 class Skin:
@@ -893,6 +896,41 @@ ICICLE_AT = SimpleNamespace(bottom=576, mid=560, top=544, control=588, normal=25
 GLASS_AT = SimpleNamespace(bottom=112, mid=96, top=80, control=160, black=64, white=60, metallic=76, alpha=192)
 # Color_Emissive, Emissive_Mult, Density_Add, Global_Opacity
 BRIDGE_AT = SimpleNamespace(glow=48, strength=60, least=112, opacity=456)
+# The light bridge's hard light shader (1814234000) as its pixel shader reads its buffer ($Globals in its bytecode: the
+# field, its byte offset and how many floats): every field its colour and opacity are made of. A viewer draws it per
+# pixel from these (Grif's hardLight.ts is a port of the shader's forward pass).
+HARD_LIGHT_FIELDS = (
+    ("Edge_Lerp_Mult", 0, 1), ("Density_Mult", 4, 1), ("Reveal_Pattern_Lead", 8, 1), ("Pattern_Tex_Mult", 12, 1),
+    ("Pattern_transform", 32, 4), ("Color_Emissive", 48, 3), ("Emissive_Mult", 60, 1),
+    ("Circuits_Tex_Mult", 64, 1), ("Circuits_Tile", 68, 2), ("Circuits_transform", 96, 4),
+    ("Density_Add", 112, 1), ("Energy_1_Scroll", 116, 2), ("Energy_1_Tile", 128, 2), ("Energy_transform", 160, 4),
+    ("UVD_Tile", 176, 2), ("Energy_2_Scroll", 184, 2), ("Energy_2_Tile", 192, 2), ("UVD_transform", 224, 4),
+    ("Energy_UVD_Mult", 240, 1), ("Energy_Mult", 244, 1), ("UVD_Scroll", 248, 2), ("Pulse_UVD_Mult", 256, 1),
+    ("Reveal_TValue", 260, 1), ("Pulse_Time_Mult", 264, 1), ("Reveal_Softness", 268, 1), ("Pulse_Tile_Mult", 272, 1),
+    ("Pulse_Pow", 276, 1), ("Pulse_Mult", 280, 1), ("LongEdge_Steepness", 284, 1), ("LongEdge_Offset", 288, 1),
+    ("ShortEdge_Steepness", 292, 1), ("ShortEdge_Offset", 296, 1), ("Color_Pulse", 304, 3), ("Reveal_Edge_Pow", 316, 1),
+    ("Reveal_Edge_Mult", 320, 1), ("Reveal_UVD_Mult", 324, 1), ("Circuit_Parallax", 328, 1), ("Pattern_Tile", 336, 2),
+    ("Energy_Parallax", 344, 1), ("EdgeNoise_transform", 368, 4), ("EdgeNoise_Scroll", 384, 2), ("EdgeNoise_Tile", 392, 2),
+    ("EdgeNoise_Pow", 400, 1), ("EdgeNoise_Mult", 404, 1), ("LongEdge_Offset_02", 408, 1), ("Border_transform", 432, 4),
+    ("Border_Tex_Pow", 448, 1), ("Border_Tex_Mult", 452, 1), ("Global_Opacity", 456, 1),
+)
+# Its pictures, by the byte offset of their index in the buffer
+HARD_LIGHT_TEXTURES = (("pattern", 16), ("circuits", 76), ("energy", 136), ("uvd", 200), ("edgeNoise", 348), ("border", 412))
+# The light beam shader (1924643363) the game adds over a light bridge's panel, read the same way: two tinted pictures
+# blended by a mask, an alpha picture, all scrolled and warped by a distortion picture, and a fresnel. A count of 0
+# marks a whole number (a flag) the buffer holds as its bits.
+LIGHT_BEAM_FIELDS = (
+    ("diffuse_texture1_transform", 32, 4), ("diffuse_texture1_tint", 48, 3), ("diffuse_texture1_intensity", 60, 1),
+    ("diffuse_texture2_transform", 80, 4), ("diffuse_texture2_tint", 96, 3), ("diffuse_texture2_intensity", 108, 1),
+    ("mask_texture_transform", 128, 4), ("mask_texture_bias", 144, 1), ("alpha_map_transform", 160, 4),
+    ("use_alpha_map_red", 176, 0), ("keep_diffuse_textures_alphas", 180, 0), ("alpha_multiplier", 188, 1),
+    ("fresnel_intensity", 192, 1), ("fresnel_power", 196, 1), ("fresnel_inv", 200, 1),
+    ("map_slide_u", 208, 1), ("map_slide_v", 212, 1), ("map_scale_u", 216, 1), ("map_scale_v", 220, 1),
+    ("map_random_offset", 232, 0), ("map_random_seed", 236, 1), ("uv_distortion_map_transform", 256, 4),
+    ("uv_distortion_map_slide_u", 272, 1), ("uv_distortion_map_slide_v", 276, 1), ("basemap_uv_distortion_strength", 280, 1),
+    ("alpha_map_uv_distortion_strength", 284, 1), ("mask_texture_uv_distortion_strength", 288, 1), ("time_multiplier", 292, 1),
+)
+LIGHT_BEAM_TEXTURES = (("diffuse1", 12), ("diffuse2", 68), ("mask", 116), ("alpha", 148), ("uvd", 240))
 # diffuse_texture1_tint, alpha_map, alpha_multiplier, mask_texture, mask_texture_bias
 BEAM_AT = SimpleNamespace(tint=48, alpha=148, strength=188, mask=116, bias=144)
 SHADERS = {WATER_SHADER: ("water_look", WATER_AT), ROCK_SHADER: ("layer_look", ROCK_AT), SNOW_SHADER: ("layer_look", SNOW_AT),
@@ -926,6 +964,47 @@ class Probed(NamedTuple):
     def one(self, offset):
         value = self.at(offset)
         return None if value is None else value[0]
+
+
+HARD_LIGHT_SUFFIX = "|hardlight:"
+
+
+def hard_light_name(base, index):
+    """The name of `base`'s material that draws hard light `index`."""
+    return f"{base}{HARD_LIGHT_SUFFIX}{index}"
+
+
+def hard_light_of(name):
+    """The hard light a material draws, by its name (hard_light_name); None for one that draws none."""
+    head, _, tail = (name or "").rpartition(HARD_LIGHT_SUFFIX)
+    return int(tail) if head and tail.isdigit() else None
+
+
+class HardLight(NamedTuple):
+    """A light bridge layer's fields ((name, numbers)...) and pictures ((slot, picture path)...), as its shader reads
+    them: `shader` is "hardLight" (the panel) or "lightBeam" (the glow over it)."""
+    values: tuple
+    textures: tuple
+    shader: str = "hardLight"
+
+
+def _buffer_field(probed, offset, count):
+    """`count` floats at an offset of the buffer, or for 0 the whole number its four bytes are; None past its end."""
+    if count:
+        return probed.at(offset, count)
+    value = probed.at(offset)
+    return None if value is None else (struct.unpack("<i", struct.pack("<f", value[0]))[0],)
+
+
+def hard_light(probed, picture, shader="hardLight"):
+    """A light bridge layer from its probed material (picture(bitmap) -> its file, or None); None when its buffer lacks
+    a field or the data folder a picture."""
+    fields, slots = (HARD_LIGHT_FIELDS, HARD_LIGHT_TEXTURES) if shader == "hardLight" else (LIGHT_BEAM_FIELDS, LIGHT_BEAM_TEXTURES)
+    values = tuple((name, _buffer_field(probed, offset, count)) for name, offset, count in fields)
+    textures = tuple((slot, picture(probed.textures.get(offset))) for slot, offset in slots)
+    if any(v is None for _, v in values) or any(p is None for _, p in textures):
+        return None
+    return HardLight(values, tuple((slot, str(path)) for slot, path in textures), shader)
 
 
 def read_probed(found):
@@ -1075,6 +1154,8 @@ class Materials:
         self.frames = {}
         self.repeating = []
         self.bare = {}
+        # The light bridges' hard lights, numbered as their materials name them (hard_light_name)
+        self.hard_lights = {}
 
     def picture(self, bitmap):
         """A bitmap's picture: the one the dumper's research mode wrote for a shader the dump does not describe, else
@@ -1235,7 +1316,8 @@ class Materials:
         if None in (glow, strength, least, opacity):
             return None
         colour = _colour(c * strength for c in glow)
-        return Paint(Look(colour, emissive=colour, alpha=round(_clamp(least * opacity), 2)), "its hard light shader's colour and least density")
+        return Paint(Look(colour, emissive=colour, alpha=round(_clamp(least * opacity), 2)), "its hard light shader's colour and least density",
+                     hard_light=hard_light(probed, self.picture))
 
     def beam_look(self, probed, at):
         """A light bridge's beam, which the game adds to what is behind it: its tint as a glow (at the tint itself at
@@ -1246,7 +1328,8 @@ class Materials:
             return None
         colour = _colour(tint)
         alpha = soft[0] * _clamp(mask[0] + bias) * strength
-        return Paint(Look(colour, emissive=colour, alpha=round(_clamp(alpha), 2)), "its light beam shader's tint, alpha picture and mask")
+        return Paint(Look(colour, emissive=colour, alpha=round(_clamp(alpha), 2)), "its light beam shader's tint, alpha picture and mask",
+                     hard_light=hard_light(probed, self.picture, "lightBeam"))
 
     def shaded(self, name):
         """A material of a shader the dump does not describe, from what the dumper's research mode wrote of it; None
@@ -1284,7 +1367,7 @@ class Materials:
             self.paints[key] = self.decide(*key)
         return self.paints[key]
 
-    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0, coating=-1):
+    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0, coating=-1, hard_light=None):
         """The Blender material of a look: one for each look, shared by everything that looks so; a baked one is its
         skin's alone (one for each coating its slots wear, named for it: coating.material_name), and a tiled one is
         shared by everything that repeats the same pictures the same way. A tiled one is made for the first that asks,
@@ -1296,6 +1379,9 @@ class Materials:
             name += f"-t{skin}"
             if coating >= 0:
                 name = infinite_coating.material_name(name, coating)
+        elif hard_light is not None:
+            # Each hard light's own: its flat look stays for a viewer that does not draw the extension
+            name = hard_light_name(name, self.hard_lights.setdefault(hard_light, len(self.hard_lights)))
         if name not in self.made:
             self.made[name] = self.blender.new_material(name, look, pictures) if tiles is None else self.blender.new_tiled(name, look, tiles, distance)
         return self.made[name]
@@ -1331,6 +1417,8 @@ class Materials:
     def unbaked(self, instance, mesh, paint, scale, skinned):
         """The material of a slot that is not baked: its tiled one, with the coordinates that needs, when the mesh
         can carry them, else its flat one."""
+        if paint.hard_light is not None:
+            return self.material(paint.look, hard_light=paint.hard_light)
         if paint.tiles is None or skinned or self.frames.setdefault(mesh.name, paint.tiles[3:]) != paint.tiles[3:]:
             return self.material(paint.look)
         self.blender.tile(instance, paint.tiles, scale)

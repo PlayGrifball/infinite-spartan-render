@@ -161,6 +161,26 @@ public class CourtIntegrationTests
         }
     }
 
+    private const string HardLightExtension = "PLAYGRIFBALL_hard_light";
+
+    // A light bridge's panels (blender/hardlight.py): each material named for a hard light carries it, with its fields
+    // and pictures, and every primitive that wears it has the three sets it is read through
+    private static void AssertHardLights(List<System.Text.Json.JsonElement> materials, List<System.Text.Json.JsonElement> primitives)
+    {
+        using var scope = Assert.EnterMultipleScope();
+        foreach (var (material, index) in materials.Select((m, i) => (m, i)).Where(x => x.m.GetProperty("name").GetString()!.Contains("|hardlight:")))
+        {
+            var name = material.GetProperty("name").GetString();
+            Assert.That(material.TryGetProperty("extensions", out var e) && e.TryGetProperty(HardLightExtension, out _), Is.True, $"{name} carries its hard light");
+            if (!material.TryGetProperty("extensions", out var extensions) || !extensions.TryGetProperty(HardLightExtension, out var ext)) continue;
+            var slots = ext.GetProperty("shader").GetString() == "lightBeam" ? new[] { "diffuse1", "diffuse2", "mask", "alpha", "uvd" } : new[] { "pattern", "circuits", "energy", "uvd", "edgeNoise", "border" };
+            Assert.That(ext.GetProperty("textures").EnumerateObject().Select(t => t.Name), Is.EquivalentTo(slots), $"{name}: its pictures");
+            var sets = new[] { "texCoord", "texCoord1", "scaleTexCoord" }.Select(k => $"TEXCOORD_{ext.GetProperty(k).GetInt32()}").ToList();
+            var worn = primitives.Where(p => p.TryGetProperty("material", out var m) && m.GetInt32() == index).ToList();
+            Assert.That(worn.All(p => sets.All(s => p.GetProperty("attributes").TryGetProperty(s, out _))), Is.True, $"{name}: every set on every primitive");
+        }
+    }
+
     [Test]
     public async Task AForgeMap_IsExportedAsAGlb_WithWhatWasPlaced()
     {
@@ -186,6 +206,7 @@ public class CourtIntegrationTests
             Assert.That(primitives.Where(p => p.TryGetProperty("material", out var m) && textured.Contains(m.GetInt32())), Is.Not.Empty.And.All.Matches<System.Text.Json.JsonElement>(
                 p => p.GetProperty("attributes").TryGetProperty($"TEXCOORD_{BakedSet(materials[p.GetProperty("material").GetInt32()])}", out _)));
             AssertCourtCoatings(gltf, materials, primitives);
+            AssertHardLights(materials, primitives);
             // Every material that glows by a picture has the factor that lets it show
             Assert.That(materials.Where(m => m.TryGetProperty("emissiveTexture", out _)), Is.All.Matches<System.Text.Json.JsonElement>(m => m.TryGetProperty("emissiveFactor", out _)));
             // Nothing a viewer cannot read: no number that is not finite reaches the file

@@ -22,6 +22,7 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import coating as infinite_coating  # noqa: E402
 import environment  # noqa: E402
+import hardlight  # noqa: E402
 import forge  # noqa: E402
 import post  # noqa: E402
 import rig  # noqa: E402
@@ -491,7 +492,47 @@ if problem:
 scene.collection.children.unlink(collection)
 
 baked = materials.bake()
+
+
+def hard_light_meshes(objects, lights):
+    """The meshes of the placed objects that show a light bridge's layer (forge.hard_light_of), by its shader
+    ({shader: names}): a light beam's mesh as it is (it reads UV0 alone); a hard light's object gets a mesh of its own,
+    with the two of its scales each face spans (hardlight.face_scale) as a UV layer (hardlight.SCALE_UV)."""
+    made = {}
+    for obj in objects:
+        found = [forge.hard_light_of(slot.material.name) for slot in obj.material_slots if slot.material] if obj.type == "MESH" else []
+        shaders = {lights[k].shader for k in found if k is not None and k < len(lights)}
+        if not shaders:
+            continue
+        shader = shaders.pop()
+        if shader == "lightBeam":
+            if hardlight.UVS[0] in obj.data.uv_layers:
+                made.setdefault(shader, set()).add(obj.data.name)
+            continue
+        if any(name not in obj.data.uv_layers for name in hardlight.UVS):
+            print(f"ISR_HARD_LIGHT_NO_UV {obj.name}", flush=True)
+            continue
+        obj.data = obj.data.copy()
+        # The scales as lengths, as the shader reads them from the object's matrix: a mirrored object's too
+        mesh, scale = obj.data, tuple(abs(v) for v in obj.scale)
+        per_loop = numpy.zeros((len(mesh.loops), 2), dtype=numpy.float32)
+        for poly in mesh.polygons:
+            per_loop[poly.loop_start:poly.loop_start + poly.loop_total] = hardlight.face_scale(tuple(poly.normal), scale)
+        mesh.uv_layers.new(name=hardlight.SCALE_UV, do_init=False).data.foreach_set("uv", per_loop.ravel())
+        made.setdefault(shader, set()).add(mesh.name)
+    return made
+
+
+lit_meshes = hard_light_meshes(list(collection.all_objects), list(materials.hard_lights))
+hard_meshes = set().union(*lit_meshes.values()) if lit_meshes else set()
 for mesh in bpy.data.meshes:
+    if mesh.name in lit_meshes.get("hardLight", ()):
+        # A hard light's panel keeps its own two sets and the scales, which the extension is read through
+        rig.keep_only_uv(mesh.uv_layers, hardlight.UVS[0], also=(hardlight.UVS[1], hardlight.SCALE_UV))
+        continue
+    if mesh.name in lit_meshes.get("lightBeam", ()):
+        rig.keep_only_uv(mesh.uv_layers, hardlight.UVS[0])
+        continue
     # The file carries one set of texture coordinates: the bake's or the tiles', and none for a mesh of flat colours
     kept = next((name for name in (BAKE_UV, TILE_UV) if name in mesh.uv_layers), None)
     if kept:
@@ -523,6 +564,22 @@ if COATINGS.coatings:
             lambda name, k: rig.coating_picture(bpy, name, sizes[k], folder, k in infinite_coating.JPEG_KINDS),
             rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=infinite_coating.place(coated, infinite_coating.UV)))
     print(f"ISR_COURT_COATINGS {len(COATINGS.coatings)} meshes {len(coated)}", flush=True)
+if hard_meshes:
+    of = lambda shader: [mesh for mesh in bpy.data.meshes if mesh.name in lit_meshes.get(shader, ())]
+    try:
+        # The sets each shader's material is read through: a beam has UV0 alone, which stands for all three
+        sets = {"hardLight": [infinite_coating.place(of("hardLight"), name) for name in (*hardlight.UVS, hardlight.SCALE_UV)],
+                "lightBeam": [infinite_coating.place(of("lightBeam"), hardlight.UVS[0])] * 3}
+    except ValueError as e:
+        print(f"ISR_HARD_LIGHT_SETS {e}", flush=True)
+        sets = None
+    with tempfile.TemporaryDirectory(prefix="isr-hardlight-") as folder:
+        # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
+        Path(out).write_bytes(hardlight.add_hard_lights(  # NOSONAR
+            Path(out).read_bytes(), list(materials.hard_lights), sets,  # NOSONAR
+            lambda path, slot: rig.scaled_picture(bpy, path, hardlight.SIZES[slot], folder),
+            rig._Embedder, rig._glb_chunks, rig._glb))
+    print(f"ISR_COURT_HARD_LIGHTS {len(materials.hard_lights)} meshes {len(hard_meshes)} sets {sets}", flush=True)
 sky = None
 if not ball_only:
     try:

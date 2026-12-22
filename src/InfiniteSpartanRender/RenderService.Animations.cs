@@ -30,12 +30,12 @@ public sealed partial class RenderService
         return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "firstperson.py")), data.Version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
-    // The ball is made by the court script (court.py, with forge.py, rig.py and coating.py beside it) and the game data.
+    // The ball is made by the court script (court.py, with forge.py, rig.py, coating.py and hardlight.py beside it) and the game data.
     private readonly Lazy<string> _ballRenderer = new(() =>
     {
         var script = options.Value.CourtScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "coating.py")), data.Version);
+        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "coating.py"), Path.Combine(folder, "hardlight.py")), data.Version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
     // The ball's file name starts with this (not "ball-": those are the animations of the ball weapon class) and it is kept in a folder of its own.

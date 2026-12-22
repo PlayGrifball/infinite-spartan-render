@@ -1120,6 +1120,14 @@ def coating_picture(bpy, name, size, folder, jpeg):
     if path is None or not path.is_file():
         print(f"ISR_COATING_MISSING {name}", flush=True)
         return None
+    return scaled_picture(bpy, path, size, folder, jpeg, name)
+
+
+def scaled_picture(bpy, path, size, folder, jpeg=False, name=None):
+    """A picture file's bytes, no larger than `size`, as a PNG or (`jpeg`) a JPEG: as it is when it already fits as a
+    PNG, else scaled and written to `folder` (named after `name`, or the file)."""
+    path = Path(path)
+    name = name or path.stem
     img = bpy.data.images.load(str(path), check_existing=False)
     try:
         w, h = img.size
