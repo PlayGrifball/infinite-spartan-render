@@ -114,6 +114,37 @@ def test_the_maps_time_of_day_is_added_only_when_it_is_an_hour():
     assert "timeOfDay" not in base, "the kept environment is not changed"
 
 
+class Bond:
+    """A Bond value as Ekur's madeleine reader gives one: an id, a type (by name) and a value."""
+
+    def __init__(self, id_, kind, value):
+        self.id, self.value = id_, value
+        self.type = type("T", (), {"name": kind})()
+
+
+# The test map's #1/#39 (b529f70d), as far as these fields go
+LIGHTING = Bond(39, "Struct", [
+    Bond(0, "Float", 5.0), Bond(1, "Int32", 103), Bond(2, "Struct", [Bond(0, "Float", 210.0), Bond(1, "Float", 35.0)]),
+    Bond(3, "Float", 0.5), Bond(5, "Float", 100.0), Bond(9, "Struct", [Bond(1, "Float", 90.0)]), Bond(10, "Float", 1.0),
+    Bond(11, "Set", [Bond(0, "Int32", 0), Bond(0, "Int32", 1)]), Bond(16, "Float", 25.0), Bond(17, "Float", 100.0),
+    Bond(18, "Int32", 1), Bond(31, "Float", 5.0), Bond(32, "Float", 300.0), Bond(34, "Float", 1500.0), Bond(38, "Float", 0.5)])
+
+
+def test_the_maps_light_and_atmosphere_settings_are_named_and_kept_whole():
+    sky = environment.with_map({"sun": {}}, 13.5, environment.plain(LIGHTING))["mapLighting"]
+
+    assert (sky["sunIntensity"], sky["sunColorIndex"], sky["sunDirection"]) == (5.0, 103.0, {"yaw": 210.0, "pitch": 35.0})
+    assert sky["windDirection"] == {"yaw": None, "pitch": 90.0}, "a field the map leaves out is None"
+    assert sky["skyRendering"] == {"rayleighIntensity": 25.0, "mieIntensity": 100.0, "tintIndex": 1.0}
+    assert (sky["atmosphericFog"]["offset"], sky["atmosphericFog"]["depthScale"], sky["atmosphericFog"]["intensity"]) == (5.0, 1500.0, None)
+    assert sky["fields"]["11"] == [0, 1], "every field as the file has it, those not named too"
+
+
+def test_a_map_without_light_settings_keeps_the_levels_sky():
+    assert "mapLighting" not in environment.with_map({"sun": {}}, 13.5, None)
+    assert environment.plain(None) is None
+
+
 def glb(document, binary=b"\x01\x02\x03\x04"):
     body = json.dumps(document).encode()
     body += b" " * (-len(body) % 4)

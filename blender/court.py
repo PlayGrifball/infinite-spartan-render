@@ -588,7 +588,8 @@ if not ball_only:
             settings = importlib.import_module(src + ".madeleine.madeleine").get_base_struct(map_file).get_by_id(1)
         kept = settings.get_by_id(0).get_by_id(0)
         hour = settings.get_by_id(46)
-        sky = environment.with_map(environment.read_environment(DATA, kept.value), hour.value if hour else None)
+        sky = environment.with_map(environment.read_environment(DATA, kept.value), hour.value if hour else None,
+                                   environment.plain(settings.get_by_id(39)))
         if sky:
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR

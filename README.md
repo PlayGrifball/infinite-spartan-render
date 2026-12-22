@@ -688,6 +688,34 @@ after the export (`environment.py`); a level without them in the data folder has
 | `LigS` (3624 bytes) | raw | no values of use: floats of 1, 4 and 0 and padding, both settings of the canvas equal but for their id |
 | `dwsg` (the dynamic sky's time-of-day graph, 7428 bytes) | raw | not decoded: it holds the runtime sky (sun colour 1, 0.947, 0.807 at 880 is a guess) |
 
+**The game's sky.** The sky Halo Infinite draws is its Dynamic World State's: the sky shader
+(`sky_atmospheric_scattering_rendering`, a Bruneton & Neyret atmosphere over lookup tables the game builds at load) fed by
+the level's `dwsg` and what the map sets. The environment carries both, for a viewer to draw that sky:
+
+- `dws` (with `environment_dump.py --dwsg`, `blender/dws.py`): the level's dynamic sun (`color`, `intensity`,
+  `timeOfDayAngle`, `latitudeModifier`, `azimuth`, `seasonModifier`, `size`...), dynamic sky (tints, axis colours,
+  `intensity`) and atmosphere (`sunDiskSize`, `atmosphereDensity`, `aerosolDensity`, `ozoneContribution`,
+  `rayleighScale`, `mieScale`, the Rayleigh and Mie tints and strengths, `autoExposureScalar`, the falloffs). Exact:
+  read at TheHaloArchive/TagStructs' offsets, the tag's struct table checked.
+- `mapLighting` (`environment.map_lighting`): the map's Light & Atmosphere settings (`#1/#39`), named after the game's
+  own Forge menu (the Lua tag `forge_menu_mapproperties_dws`: its entries' names and ranges, in menu order). The map file
+  numbers its fields; each name is matched by order, type and range, so the matches are not all equally sure, and every
+  field is also kept as the file has it under `fields`:
+
+| Name | Field | Test map | Evidence |
+|------|-------|----------|----------|
+| `sunIntensity` | #0 | 5 | the menu's first entry; equals the dwsg's sun intensity |
+| `sunColorIndex` | #1 | 103 | an index into a Forge colour palette, like the menu's colour entries; which palette is not confirmed |
+| `sunDirection.yaw`, `.pitch` | #2 | 210, 35 | the menu's third entry, a pair; azimuth yaw + 180 matches the sun in the game's own picture of the map, which is not confirmed |
+| `lightBounceIntensity`, `skyLightIntensity` | #3, #5 | 0.5, 100 | menu order |
+| `windDirection`, `windSpeed` | #9, #10 | pitch 90, 1 | equal the dwsg's wind |
+| `skyRendering` (`rayleighIntensity`, `mieIntensity`, `tintIndex`) | #16, #17, #18 | 25, 100, 1 | the menu ("Sky Intensity uses Rayleigh, Sun Intensity uses Mie", 0..100); #13..#17 may instead be volumetric fog |
+| `atmosphericFog` | #31..#38 | 5, 300, 1, 1500, 5, 5, 120, 0.5 | the menu's order and ranges exactly; 1 and 0.5 equal the dwsg's |
+
+Not named yet: #11, #12 (sets), #23, #24, #27, #30, and `#1/#28`, `#29`, `#46`. How the game turns these into its
+shader's constants (the sun's colour and direction, the exposure, the lookup tables' parameters) is native code, being
+traced.
+
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 
 ## Settings (`Render:` section / `Render__X` environment)

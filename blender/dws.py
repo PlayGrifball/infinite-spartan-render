@@ -1,0 +1,92 @@
+"""A level's Dynamic World State globals (its `dwsg` tag) as far as its sky needs them: the sun, the dynamic sky and the
+atmosphere the game's sky shader (sky_atmospheric_scattering_rendering) draws with. Pure; environment_dump.py calls it
+with the raw tag the dump tool's probe writes (header included).
+
+The tag file's layout is infinite-rs's (TheHaloArchive/infinite-rs, src/tag): an 80-byte header; dependencies (24 bytes
+each), data blocks (16), structs (32), data references (20) and tag references (16); then the data, from header_size.
+The main struct is the struct table's entry of type 0; a block field's elements are in the data block of the entry whose
+parent is the field's struct and whose field_offset is the field's place in that struct. The fields' offsets are those
+of TheHaloArchive/TagStructs' Structs/dwsg.xml (DynamicWorldStateGlobals, game version 6.10025.16143.0), checked against
+the tag's struct table: its main struct is 0x1888 bytes."""
+import struct
+
+MAIN_SIZE = 0x1888
+GLOBAL_STATE = 0x48
+# Within the global state (StateDefinition)
+DYNAMIC_SUNS, DYNAMIC_SKY, DYNAMIC_ATMOSPHERE = 12, 32, 260
+SUN_SIZE = 52
+# (name, offset, kind): f a float, c an RGB colour (3 floats), v a vector (3 floats)
+SUN_FIELDS = (("color", 4, "c"), ("intensity", 20, "f"), ("intensityEvScalar", 24, "f"), ("distance", 28, "f"),
+              ("timeOfDayAngle", 32, "f"), ("latitudeModifier", 36, "f"), ("azimuth", 40, "f"), ("seasonModifier", 44, "f"),
+              ("size", 48, "f"))
+SKY_FIELDS = (("staticTint", 4, "c"), ("staticTintIntensity", 16, "f"), ("skyTint", 20, "c"), ("colorPositiveZ", 32, "c"),
+              ("colorPositiveX", 44, "c"), ("colorNegativeX", 56, "c"), ("colorPositiveY", 68, "c"),
+              ("colorNegativeY", 80, "c"), ("intensity", 92, "f"))
+ATMOSPHERE_FIELDS = (
+    ("sunLightColor", 4, "c"), ("wavelengthVariance", 16, "v"), ("sunDiskSize", 28, "f"), ("atmosphereDensity", 32, "f"),
+    ("aerosolDensity", 36, "f"), ("ozoneContribution", 40, "f"), ("cameraHeight", 44, "f"), ("rayleighScale", 48, "f"),
+    ("mieScale", 52, "f"), ("rayleighMultipliedTintStrength", 56, "f"), ("rayleighMultipliedTint", 60, "c"),
+    ("rayleighAdditiveTintStrength", 72, "f"), ("rayleighAdditiveTint", 76, "c"), ("mieMultipliedTintStrength", 88, "f"),
+    ("mieMultipliedTint", 92, "c"), ("mieAdditiveTintStrength", 104, "f"), ("mieAdditiveTint", 108, "c"),
+    ("atmosphericScatteringAlpha", 120, "f"), ("falloffMinAlpha", 124, "f"), ("falloffStart", 128, "f"),
+    ("falloffEnd", 132, "f"), ("autoExposureScalar", 136, "f"), ("falloffDirection", 140, "v"))
+
+
+class TagFile:
+    """A tag file's data blocks and struct table."""
+
+    def __init__(self, data):
+        if len(data) < 80 or data[:4] != b"ucsh":
+            raise ValueError("not a tag file")
+        (deps, blocks, structs, _, _, _, _, _, header_size) = struct.unpack_from("<IIIIIIIII", data, 24)
+        self.data, self.header_size = data, header_size
+        at = 80 + deps * 24
+        self.blocks = [struct.unpack_from("<IHHQ", data, at + i * 16) for i in range(blocks)]
+        at += blocks * 16
+        self.structs = [struct.unpack_from("<HHiiI", data, at + i * 32 + 16) for i in range(structs)]
+
+    def block(self, index):
+        """A data block's start in the file and its size."""
+        size, _, _, offset = self.blocks[index]
+        return self.header_size + offset, size
+
+    def main(self):
+        """The main struct's index in the struct table, its start and its size."""
+        index = next(i for i, s in enumerate(self.structs) if s[0] == 0)
+        start, size = self.block(self.structs[index][2])
+        return index, start, size
+
+    def elements(self, parent, field_offset):
+        """The start of a block field's elements (None when it has none) and how many the field says."""
+        _, start, _ = self.main()
+        count = struct.unpack_from("<I", self.data, start + field_offset + 16)[0] if parent == self.main()[0] else 0
+        for kind, _, target, field_block, offset in self.structs:
+            if kind == 1 and field_block == parent and offset == field_offset and target >= 0:
+                return self.block(target)[0], count
+        return None, 0
+
+
+def _fields(data, at, fields):
+    out = {}
+    for name, offset, kind in fields:
+        if kind == "f":
+            out[name] = round(struct.unpack_from("<f", data, at + offset)[0], 6)
+        else:
+            out[name] = [round(v, 6) for v in struct.unpack_from("<3f", data, at + offset)]
+    return out
+
+
+def read_dwsg(data):
+    """A dwsg tag's sun (its primary dynamic sun, or None), dynamic sky and atmosphere: {"sun", "sky", "atmosphere"}.
+    ValueError for a file that is not a tag, or whose main struct is not DynamicWorldStateGlobals' size."""
+    tag = TagFile(data)
+    index, start, size = tag.main()
+    if size != MAIN_SIZE:
+        raise ValueError(f"the main struct is {size} bytes, not DynamicWorldStateGlobals' {MAIN_SIZE}")
+    state = start + GLOBAL_STATE
+    suns, count = tag.elements(index, GLOBAL_STATE + DYNAMIC_SUNS)
+    return {
+        "sun": _fields(data, suns, SUN_FIELDS) if suns is not None and count else None,
+        "sky": _fields(data, state + DYNAMIC_SKY, SKY_FIELDS),
+        "atmosphere": _fields(data, state + DYNAMIC_ATMOSPHERE, ATMOSPHERE_FIELDS),
+    }

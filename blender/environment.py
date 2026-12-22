@@ -30,13 +30,62 @@ def read_environment(data, level_id):
     return environment
 
 
-def with_map(environment, time_of_day=None):
-    """The environment with what the map itself sets: the time of day in hours (a guess, see the README)."""
+def plain(value):
+    """A Bond value (Ekur's madeleine reader: .id, .type.name, .value) as plain data: a struct as {field id: value}, a list
+    or set as a list, anything else as its value; None stays None."""
+    if value is None:
+        return None
+    kind = getattr(getattr(value, "type", None), "name", "")
+    if kind == "Struct":
+        return {element.id: plain(element) for element in value.value}
+    if kind in ("List", "Set"):
+        return [plain(element) for element in value.value]
+    return value.value
+
+
+def _number(fields, key):
+    v = fields.get(key)
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+# The map's "Light & Atmosphere" settings (#1/#39 of a Forge map file), named after the game's own Forge menu (the Lua tag
+# ui\olympus\hud\player_huds\forge\nodegraphs\forge_menu_mapproperties_dws: its entries' names and ranges in menu
+# order). The file has field numbers, not names: each is matched to the menu by order, type and range (README, "Sky").
+LIGHTING = {"sunIntensity": 0, "sunColorIndex": 1, "lightBounceIntensity": 3, "skyLightIntensity": 5, "windSpeed": 10}
+SKY_RENDERING = {"rayleighIntensity": 16, "mieIntensity": 17, "tintIndex": 18}
+ATMOSPHERIC_FOG = {"offset": 31, "nearFalloff": 32, "intensity": 33, "depthScale": 34, "falloffUp": 35, "falloffDown": 36,
+                   "skyFogIntensity": 37, "inscattering": 38}
+
+
+def map_lighting(fields):
+    """A map's Light & Atmosphere settings (plain #1/#39: {field id: value}) by name, with every field as the file has it
+    under "fields" (those not named yet included); None for a map without them."""
+    if not isinstance(fields, dict):
+        return None
+    named = {name: _number(fields, key) for name, key in LIGHTING.items()}
+    direction = fields.get(2)
+    if isinstance(direction, dict):
+        named["sunDirection"] = {"yaw": _number(direction, 0), "pitch": _number(direction, 1)}
+    wind = fields.get(9)
+    if isinstance(wind, dict):
+        named["windDirection"] = {"yaw": _number(wind, 0), "pitch": _number(wind, 1)}
+    named["skyRendering"] = {name: _number(fields, key) for name, key in SKY_RENDERING.items()}
+    named["atmosphericFog"] = {name: _number(fields, key) for name, key in ATMOSPHERIC_FOG.items()}
+    named["fields"] = {str(key): value for key, value in sorted(fields.items())}
+    return named
+
+
+def with_map(environment, time_of_day=None, lighting=None):
+    """The environment with what the map itself sets: the time of day in hours (a guess, see the README) and its Light &
+    Atmosphere settings (plain #1/#39, as "mapLighting": map_lighting)."""
     if environment is None:
         return None
     result = dict(environment)
     if isinstance(time_of_day, (int, float)) and not isinstance(time_of_day, bool) and 0 <= time_of_day <= 24:
         result["timeOfDay"] = float(time_of_day)
+    named = map_lighting(lighting)
+    if named is not None:
+        result["mapLighting"] = named
     return result
 
 
