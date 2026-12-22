@@ -23,13 +23,11 @@ jobs:
           global-json-file: global.json
       - run: dotnet test InfiniteSpartanRender.slnx -c Release --collect:"XPlat Code Coverage"
       # Blender 5.0.1's own Python and numpy (what the render runs): the same versions here
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11.13"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # The Blender script's rig and export helpers take Blender as an argument, so they test without it.
       # numpy is the one Blender carries: the light model's texture atlas is built with it.
       - run: |
-          python3 -m venv "$RUNNER_TEMP/py"
+          uv venv --python 3.11.13 --seed "$RUNNER_TEMP/py"
           "$RUNNER_TEMP/py/bin/pip" install --quiet pytest==8.4.2 numpy==1.26.4
           "$RUNNER_TEMP/py/bin/pytest" blender/tests
       # The court GLB's post-export step, on a small synthetic court: the modules are the lockfile's, as in the image
