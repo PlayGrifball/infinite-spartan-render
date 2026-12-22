@@ -162,6 +162,9 @@ public class CourtIntegrationTests
     }
 
     private const string HardLightExtension = "PLAYGRIFBALL_hard_light";
+    private static readonly string[] HardLightSlots = ["pattern", "circuits", "energy", "uvd", "edgeNoise", "border"];
+    private static readonly string[] LightBeamSlots = ["diffuse1", "diffuse2", "mask", "alpha", "uvd"];
+    private static readonly string[] HardLightSets = ["texCoord", "texCoord1", "scaleTexCoord"];
 
     // A light bridge's panels (blender/hardlight.py): each material named for a hard light carries it, with its fields
     // and pictures, and every primitive that wears it has the three sets it is read through
@@ -173,9 +176,9 @@ public class CourtIntegrationTests
             var name = material.GetProperty("name").GetString();
             Assert.That(material.TryGetProperty("extensions", out var e) && e.TryGetProperty(HardLightExtension, out _), Is.True, $"{name} carries its hard light");
             if (!material.TryGetProperty("extensions", out var extensions) || !extensions.TryGetProperty(HardLightExtension, out var ext)) continue;
-            var slots = ext.GetProperty("shader").GetString() == "lightBeam" ? new[] { "diffuse1", "diffuse2", "mask", "alpha", "uvd" } : new[] { "pattern", "circuits", "energy", "uvd", "edgeNoise", "border" };
+            var slots = ext.GetProperty("shader").GetString() == "lightBeam" ? LightBeamSlots : HardLightSlots;
             Assert.That(ext.GetProperty("textures").EnumerateObject().Select(t => t.Name), Is.EquivalentTo(slots), $"{name}: its pictures");
-            var sets = new[] { "texCoord", "texCoord1", "scaleTexCoord" }.Select(k => $"TEXCOORD_{ext.GetProperty(k).GetInt32()}").ToList();
+            var sets = HardLightSets.Select(k => $"TEXCOORD_{ext.GetProperty(k).GetInt32()}").ToList();
             var worn = primitives.Where(p => p.TryGetProperty("material", out var m) && m.GetInt32() == index).ToList();
             Assert.That(worn.All(p => sets.All(s => p.GetProperty("attributes").TryGetProperty(s, out _))), Is.True, $"{name}: every set on every primitive");
         }
