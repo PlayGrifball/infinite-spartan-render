@@ -24,6 +24,7 @@ import coating as infinite_coating  # noqa: E402
 import beams  # noqa: E402
 import environment  # noqa: E402
 import hardlight  # noqa: E402
+import lights  # noqa: E402
 import forge  # noqa: E402
 import post  # noqa: E402
 import rig  # noqa: E402
@@ -586,7 +587,8 @@ if not ball_only:
     try:
         # the level the map is made on and the hour it sets: a map without an environment in the data folder has none in its file
         with open(map_path, "rb") as map_file:  # NOSONAR
-            settings = importlib.import_module(src + ".madeleine.madeleine").get_base_struct(map_file).get_by_id(1)
+            base = importlib.import_module(src + ".madeleine.madeleine").get_base_struct(map_file)
+        settings = base.get_by_id(1)
         kept = settings.get_by_id(0).get_by_id(0)
         hour = settings.get_by_id(46)
         sky = environment.with_map(environment.read_environment(DATA, kept.value), hour.value if hour else None,
@@ -594,6 +596,11 @@ if not ball_only:
         if sky:
             # Where the map's Forge beacons shoot their beams from (the level's environment says how they look)
             sky["beacons"] = beams.beacons(level.objects, forge.to_viewer, forge.usable)
+            # The lights the map places, with their settings as its file has them (Ekur reads no light settings)
+            placed = base.get_by_id(3)
+            sky["lights"] = lights.forge_lights(level.objects, lights.settings_of(placed.get_elements() if placed else [], environment.plain),
+                                                forge.to_viewer, forge.usable)
+            print(f"ISR_COURT_LIGHTS {len(sky['lights'])}", flush=True)
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
