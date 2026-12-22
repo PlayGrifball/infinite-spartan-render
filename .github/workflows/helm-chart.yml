@@ -237,7 +237,15 @@ jobs:
           sed -i -E "s/^appVersion: .*/appVersion: \"$IMAGE_TAG\"/" "$CHART/Chart.yaml"
           grep -qx "  digest: \"$IMAGE_DIGEST\"" "$CHART/values.yaml"
           helm package "$CHART" --version "$VERSION" -d dist
-          helm push "dist/infinite-spartan-render-$VERSION.tgz" "$CHART_REPO" 2>&1 | tee push.txt
+          # ghcr.io can refuse to tag a chart it has just taken ("failed to perform \"Tag\" on destination: <digest>: not
+          # found": the manifest is there, untagged; 2026-12-22, three runs in a row). The same push again, after a pause,
+          # is the same chart and the same digest
+          for attempt in 1 2 3 4 5; do
+            if helm push "dist/infinite-spartan-render-$VERSION.tgz" "$CHART_REPO" 2>&1 | tee push.txt; then break; fi
+            [ "$attempt" -lt 5 ] || exit 1
+            echo "helm push failed (attempt $attempt of 5); again in 30 s"
+            sleep 30
+          done
           digest=$(sed -n 's/^Digest: *//p' push.txt)
           test -n "$digest"
           ref="${CHART_REPO#oci://}/infinite-spartan-render@$digest"
