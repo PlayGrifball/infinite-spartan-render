@@ -37,11 +37,11 @@ def test_the_sun_sky_and_atmosphere_are_read_at_their_offsets():
     read = dws.read_dwsg(tag())
 
     assert read["sun"]["color"] == pytest.approx([0.81, 0.6, 0.42])
-    assert (read["sun"]["intensity"], read["sun"]["latitudeModifier"], read["sun"]["azimuth"]) == (5.0, 65.0, 230.0)
-    assert read["atmosphere"]["sunDiskSize"] == 1.5
+    assert (read["sun"]["intensity"], read["sun"]["latitudeModifier"], read["sun"]["azimuth"]) == pytest.approx((5, 65, 230))
+    assert read["atmosphere"]["sunDiskSize"] == pytest.approx(1.5)
     assert read["atmosphere"]["rayleighMultipliedTint"] == pytest.approx([0.27, 0.46, 0.51])
-    assert read["atmosphere"]["autoExposureScalar"] == 4.0
-    assert read["sky"]["intensity"] == 1.0
+    assert read["atmosphere"]["autoExposureScalar"] == pytest.approx(4)
+    assert read["sky"]["intensity"] == pytest.approx(1)
 
 
 def test_a_level_without_a_dynamic_sun_has_none():

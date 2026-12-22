@@ -35,7 +35,8 @@ def main(argv):
     out.mkdir(parents=True, exist_ok=True)  # NOSONAR
     png, environment = hdrsky.describe(numpy.nan_to_num(read_cube(raw), nan=0.0, posinf=1e4), picture="--picture" in argv)
     if "--dwsg" in argv:
-        environment["dws"] = dws.read_dwsg(Path(argv[argv.index("--dwsg") + 1]).read_bytes())  # NOSONAR: the build's own probe file
+        # The build's own probe file (an operator tool run on paths it is given)
+        environment["dws"] = dws.read_dwsg(Path(argv[argv.index("--dwsg") + 1]).read_bytes())  # NOSONAR
     if png:
         (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR
