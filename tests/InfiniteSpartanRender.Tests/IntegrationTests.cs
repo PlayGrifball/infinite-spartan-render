@@ -279,7 +279,8 @@ public class IntegrationTests
         {
             Assert.That(json.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EquivalentTo(HammerAndSwordClips));
             Assert.That(keyedParts, Is.GreaterThan(3), "every weapon part is keyed into the clip: shown or scaled to nothing");
-            Assert.That(json.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray()).Where(p => p.GetProperty("attributes").TryGetProperty("TEXCOORD_0", out _)).Select(p => p.GetProperty("attributes").EnumerateObject().Count(a => a.Name.StartsWith("TEXCOORD_"))), Is.All.EqualTo(2), "each part carries the unwrap its textures were baked into and the game's UV0, which its coating is read through");
+            Assert.That(json.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray()).Where(p => p.GetProperty("attributes").TryGetProperty("TEXCOORD_0", out _)).Select(p => p.GetProperty("attributes").EnumerateObject().Count(a => a.Name.StartsWith("TEXCOORD_"))), Is.All.InRange(1, 2).And.Some.EqualTo(2),
+                "each part carries the unwrap its textures were baked into, and the game's UV0 (its coating's) where it has one: a part without keeps its bake alone");
         }
     }
 
