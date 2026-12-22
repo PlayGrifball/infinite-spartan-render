@@ -67,7 +67,7 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
         return await ReadAsync<SpartanCatalog>(response, cancellationToken);
     }
 
-    /// <summary>Asks for the seven files of a Spartan: body and head in a stance and in the neutral one, one rigged GLB and its light model, and its first-person arms.</summary>
+    /// <summary>Asks for the files of a Spartan: body and head in a stance and in the neutral one, one rigged GLB, its light model and that model's phone copy, and its first-person arms.</summary>
     public async Task<SpartanSet> SubmitSetAsync(SpartanSetRequest request, CancellationToken cancellationToken = default)
     {
         using var response = await http.PostAsJsonAsync("spartan-sets", request, Json, cancellationToken);
@@ -159,6 +159,11 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
     /// <summary>The finished GLB of a done court.</summary>
     public async Task<byte[]> GetCourtFileAsync(string id, CancellationToken cancellationToken = default) =>
         await DownloadAsync($"courts/{Uri.EscapeDataString(id)}/file", cancellationToken);
+
+    /// <summary>A finished court's phone copy: its pictures no larger than a phone shows (the court itself when the export
+    /// made none).</summary>
+    public async Task<byte[]> GetCourtPhoneFileAsync(string id, CancellationToken cancellationToken = default) =>
+        await DownloadAsync($"courts/{Uri.EscapeDataString(id)}/file?phone=true", cancellationToken);
 
     private async Task<byte[]> DownloadAsync(string path, CancellationToken cancellationToken)
     {

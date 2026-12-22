@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 
+import post
+
 # An engine unit is 10 ft; the GLB is in meters.
 ENGINE_UNIT_METERS = 3.048
 
@@ -789,42 +791,27 @@ def picture_counts(sides):
     return dict(sorted(counts.items()))
 
 
-# The post-export step (optimize/optimize.mjs, run by Node in the same image): what it may take, and the objects it may
-# draw as instances are those further than CLOSE_METERS from the court's centre.
-OPTIMIZE_SECONDS = 180
+# The post-export step (optimize/optimize.mjs, run by Node in the same image; post.py): what it may take, and the
+# objects it may draw as instances are those further than CLOSE_METERS from the court's centre.
+OPTIMIZE_SECONDS = post.SECONDS
 
 
-def optimize_command(node, script, source, target, centre):
-    """The command that optimises the GLB `source` into `target` around `centre` (x, z of the GLB's ground)."""
-    return [str(node), str(script), str(source), str(target), "--centre", f"{centre[0]:.4f}", f"{centre[1]:.4f}", "--far", f"{CLOSE_METERS:g}"]
+def optimize_command(node, script, source, target, centre, phone=None):
+    """The command that optimises the GLB `source` into `target` around `centre` (x, z of the GLB's ground), and
+    writes its phone copy to `phone` when given."""
+    command = [str(node), str(script), str(source), str(target), "--centre", f"{centre[0]:.4f}", f"{centre[1]:.4f}", "--far", f"{CLOSE_METERS:g}"]
+    return command + ["--phone", str(phone)] if phone else command
 
 
 def optimize_failed(reason):
-    """The line the export's log gets when the optimisation failed and the plain GLB is kept: one line, whatever the
-    reason's text."""
-    return "ISR_COURT_OPTIMIZE_FAILED " + " ".join(str(reason).split())[:300]
+    """The line the export's log gets when the optimisation failed and the plain GLB is kept."""
+    return post.failed("ISR_COURT", reason)
 
 
-def optimize_court(run, command, target, files, skip=None):
-    """Runs the optimisation (`run(command)` gives the finished process: returncode, stdout, stderr) and puts its
-    output `target` in the plain GLB's place (`files`: exists, replace, remove). It never fails the court: whatever
-    goes wrong (`skip`: a reason not to try at all; Node missing; a timeout; a file it could not read) the plain GLB
-    stays and the lines say ISR_COURT_OPTIMIZE_FAILED and why. Returns the lines for the export's log."""
-    try:
-        if skip:
-            raise RuntimeError(skip)
-        done = run(command)
-        if done.returncode != 0 or not files.exists(target):
-            raise RuntimeError(f"exit {done.returncode}: {(done.stderr or done.stdout or '').strip()[-300:]}")
-        lines = [line for line in (done.stdout or "").splitlines() if line.startswith(("ISR_COURT_PICTURES", "ISR_COURT_OPTIMIZED"))]
-        files.replace(target)
-        return lines
-    except Exception as e:  # noqa: BLE001 a missing Node, a timeout, a file it could not read: the plain GLB is still the court
-        try:
-            files.remove(target)
-        except Exception:  # noqa: BLE001 nothing half-written to remove
-            pass
-        return [optimize_failed(f"{type(e).__name__}: {e}")]
+def optimize_court(run, command, target, files, skip=None, phone=None):
+    """Runs the optimisation and puts its output `target` in the plain GLB's place; it never fails the court
+    (post.run_step). Returns the lines for the export's log."""
+    return post.run_step(run, command, target, files, "ISR_COURT", skip=skip, phone=phone)
 
 
 def ground_of(engine):

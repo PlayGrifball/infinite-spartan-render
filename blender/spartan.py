@@ -6,9 +6,11 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import addon_utils
 import bmesh
@@ -18,9 +20,11 @@ import numpy
 
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import clips  # noqa: E402
+import coating as infinite_coating  # noqa: E402 - the loadout's coating is 'coating' below
 import floss  # noqa: E402
 import fparms  # noqa: E402
 import lite  # noqa: E402
+import post  # noqa: E402
 import rig  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
@@ -573,7 +577,8 @@ def posed(name):
         shown = clip_weapon.get(name) == wname
         if shown:
             place_weapon(entry)
-            placed.setdefault(wname, {x: x.matrix_basis.copy() for x in entry["rests"]})
+            if lite.places(name):
+                placed.setdefault(wname, {x: x.matrix_basis.copy() for x in entry["rests"]})
         for x, rest in entry["rests"].items():
             rig.key_clip(x, name, shown, bpy.data.actions.new, full=tuple(rest.to_scale()))
 
@@ -596,7 +601,7 @@ elif output == "glb":
     # and the import's thousands of marker empties made each bake pass 0.3 s slower
     rig.remove_all_but(bpy.data.objects, [*keep, *weapon_of, armature], bpy.data.batch_remove)
     neutral_path = rig.find_stance(DATA, DEFAULT_STANCE)
-    if neutral_path is None and not lite_only:
+    if neutral_path is None:
         sys.exit(f"The default stance {DEFAULT_STANCE} is missing from the data folder")
     pose_paths = [(title, rig.find_stance(DATA, stance)) for title, stance, _ in pose_list]
     absent = [title for title, path in pose_paths if path is None]
@@ -607,10 +612,10 @@ elif output == "glb":
         x.parent, x.parent_type, x.parent_bone = armature, "BONE", rig.WEAPON_BONE
     bpy.context.view_layer.update()
     rig.set_frame_rate(sc)
-    # The light model made on its own keys the stance and, to place each other weapon in the hand, the first pose that holds it
+    # The light model made on its own keys the neutral pose and, to place each weapon in the hand, the first pose that holds it
     every_clip = [("neutral", neutral_path), ("stance", stance_path), *pose_paths, *[(name, None) for name in OWN_CLIPS]]
-    placing = {title for title, _, _ in rig.placing_poses(pose_list, {weapon} if weapon else set())}
-    lite_clips = [(lite.CLIP, stance_path), *[(title, path) for title, path in pose_paths if title in placing]]
+    placing = {title for title, _, _ in rig.placing_poses(pose_list, set())}
+    lite_clips = [(lite.CLIP, neutral_path), *[(title, path) for title, path in pose_paths if title in placing]]
     rig.add_pose_clips(armature, lite_clips if lite_only else every_clip, load_clip, posed)
 else:
     load_clip(stance_path, "stance")
@@ -712,6 +717,35 @@ def blade_png(bitmap, size, folder):
     return scaled.read_bytes()
 
 
+# The coatings of the model's parts, each once: kept through the bake as a face attribute, put in the GLB at export
+COATINGS = infinite_coating.Table()
+
+
+def coating_picture(name, size, folder, jpeg):
+    """An Ekur picture (by name) for the GLB's coating, no larger than `size`, as a PNG or (`jpeg`) a JPEG: read from its
+    file, as Ekur loaded it, and written to `folder`. None for one without a file."""
+    image = bpy.data.images.get(name)
+    path = Path(bpy.path.abspath(image.filepath)) if image is not None and image.filepath else None
+    if path is None or not path.is_file():
+        print(f"ISR_COATING_MISSING {name}", flush=True)
+        return None
+    img = bpy.data.images.load(str(path), check_existing=False)
+    try:
+        w, h = img.size
+        fit = rig.fit_size(w, h, size)
+        if fit == (w, h) and path.suffix.lower() == ".png" and not jpeg:
+            return path.read_bytes()
+        if fit != (w, h):
+            img.scale(*fit)
+        scaled = folder / f"coating-{re.sub(r'[^A-Za-z0-9._-]+', '-', name)}-{size}.{'jpg' if jpeg else 'png'}"
+        img.filepath_raw = str(scaled)
+        img.file_format = "JPEG" if jpeg else "PNG"
+        img.save(quality=95)
+        return scaled.read_bytes()
+    finally:
+        bpy.data.images.remove(img)
+
+
 def bake_to_plain_materials(size):
     # Ekur's shader graph is not glTF-exportable: bake what it shows into plain textures on a Principled BSDF.
     sc.render.engine = "CYCLES"
@@ -726,6 +760,8 @@ def bake_to_plain_materials(size):
             plain_blade(obj)
             continue
         rig.own_mesh(obj)
+        # Which coating each face wears, read from its Ekur material before the bake replaces it
+        infinite_coating.mark(obj.data, obj.material_slots, COATINGS)
         rig.bake_layer(obj.data.uv_layers, BAKE_UV)
         part_size = (fparms.bake_size(obj in weapon_of) if first_person
                      else rig.part_texture_size(size, obj in weapon_of, extent([obj]), body_height))
@@ -766,6 +802,8 @@ def bake_to_plain_materials(size):
         for key, img in images.items():
             t = nt.nodes.new("ShaderNodeTexImage")
             t.image = img
+            # The bake unwrap, named: the game's UV0 is exported too (the coating's)
+            rig.read_through(nt, t, BAKE_UV)
             tex[key] = t
         nt.links.new(tex["color"].outputs["Color"], bsdf.inputs["Base Color"])
         split = nt.nodes.new("ShaderNodeSeparateColor")
@@ -788,12 +826,23 @@ def bake_to_plain_materials(size):
         obj.data.materials.clear()
         obj.data.materials.append(plain)
         obj.data.polygons.foreach_set("material_index", [0] * len(obj.data.polygons))
-        rig.keep_only_uv(obj.data.uv_layers, BAKE_UV)
+        infinite_coating.split(bpy, obj.data, plain)
+        rig.keep_only_uv(obj.data.uv_layers, BAKE_UV, also=infinite_coating.UV)
         print("BAKED", obj.name, flush=True)
 
 
-def export_model(path, objects, texture, **options):
+def export_model(path, objects, texture, kind, **options):
+    # kind: which pictures sizes the coating has (infinite_coating.SIZES: model, lite, arms)
     rig.export_glb(bpy.ops.export_scene.gltf, path, objects, armature, **options)
+    glb = Path(path)
+    sizes = infinite_coating.SIZES[kind]
+    meshes = [o.data for o in objects if o.type == "MESH"]
+    # The pictures are scaled in a folder of their own, gone after: never beside the job's file, in the cache
+    with tempfile.TemporaryDirectory(prefix="isr-coating-") as folder:
+        # NOSONAR below: path is the render job's own output path, given by the service, which the exporter just wrote
+        glb.write_bytes(infinite_coating.add_coatings(glb.read_bytes(), COATINGS.coatings, infinite_coating.texcoord(meshes),  # NOSONAR
+                                                      lambda name, k: coating_picture(name, sizes[k], Path(folder), k in infinite_coating.JPEG_KINDS),
+                                                      rig._Embedder, rig._glb_chunks, rig._glb))
     if blades:
         # NOSONAR below: path is the render job's own output path, given by the service, which the exporter just wrote
         glb = Path(path)
@@ -809,18 +858,35 @@ def export_lite(path):
     def rigid(location, rotation):
         return mathutils.Matrix.LocRotScale(location, rotation, mathutils.Vector((1, 1, 1)))
 
-    for name in held:
+    # Grifball's weapons alone: the stance's own (a rifle, say) is never in a Grifball player's hands
+    for name in lite.carried(held, fparms.WEAPONS, placed):
         for x, basis in placed[name].items():
             x.matrix_basis = basis
         frame = lite.frame_of(next(iter(placed[name].values())), rigid)
         weapons.append((name, list(placed[name]), frame, {x: lite.local_of(frame, basis) for x, basis in placed[name].items()}))
     body = [x for x in keep if x not in weapon_of]
     light, groups = lite.make(bpy, bmesh, numpy, body, weapons, armature, extent, rig.WEAPON_BONE)
-    lite.key_stance(groups, weapon, rig.key_clip, bpy.data.actions.new)
     rig.select_only(bpy.data.objects, [])
-    export_model(path, light, lite.TILE, **lite.EXPORT)
+    export_model(path, light, lite.TILE, "lite", **lite.EXPORT)
     glb = Path(path)
     glb.write_bytes(rig.mark_weapons(glb.read_bytes(), list(groups)))  # NOSONAR - the path the service gave this run, which the exporter just wrote
+    optimize_lite(path)
+
+
+LITE_STEP = Path(__file__).resolve().parent / "optimize" / "spartan.mjs"
+NODE = os.environ.get("ISR_NODE", "node")
+
+
+def optimize_lite(path):
+    """The light model's meshes compressed by Node (optimize/spartan.mjs), and its phone copy beside it
+    (post.phone_path), whose pictures are small. Never fails the light model (post.run_step): the plain GLB stays when it
+    does, with no phone copy, and a phone is given the light model itself."""
+    target = path + ".optimized"
+    phone = post.phone_path(path)
+    files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
+    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
+    for line in post.run_step(run, [NODE, str(LITE_STEP), path, target, "--phone", phone], target, files, "ISR_LITE", phone=phone):
+        print(line, flush=True)
 
 
 def export_first_person(path):
@@ -828,7 +894,7 @@ def export_first_person(path):
     weapons = {name: (weapon_nodes[name], [x for x in weapon_of if weapon_of[x][0] == name]) for name in held}
     made = fparms.make(bpy, bmesh, numpy, [x for x in keep if x not in weapon_of], weapons, extent)
     rig.select_only(bpy.data.objects, [])
-    export_model(path, made, lite.TILE)
+    export_model(path, made, lite.TILE, "arms")
     glb = Path(path)
     glb.write_bytes(rig.mark_weapons(glb.read_bytes(), list(weapon_nodes)))  # NOSONAR - the path the service gave this run, which the exporter just wrote
 
@@ -845,7 +911,7 @@ if output == "glb":
         phase("export")
         sys.exit(0)
     if not lite_only:
-        export_model(out, keep, rig.texture_size(full))
+        export_model(out, keep, rig.texture_size(full), "model")
         phase("export")
     if lite_only:
         export_lite(lite_path)
@@ -859,6 +925,7 @@ if output == "glb":
         except Exception as e:  # noqa: BLE001 - the model asked for is written: a light model not made is made by its own job
             print("LITE FAILED", e, flush=True)
             Path(lite_path).unlink(missing_ok=True)  # NOSONAR - the path the service gave this run for the light model
+            Path(post.phone_path(lite_path)).unlink(missing_ok=True)  # NOSONAR - its phone copy, beside it
     sys.exit(0)
 
 depsgraph = bpy.context.evaluated_depsgraph_get()

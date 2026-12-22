@@ -1,10 +1,11 @@
 // The court GLB's step after the export (run by court.py with Node, in the same image; no network):
-//   node optimize.mjs in.glb out.glb --centre <x> <z> [--far 150]
+//   node optimize.mjs in.glb out.glb --centre <x> <z> [--far 150] [--phone phone.glb]
 // 1. Objects that stand only far from the court (beyond --far meters from --centre on the ground, to their nearest
 //    corner, the way the export measures it) and share a mesh with another such object become one EXT_mesh_gpu_instancing
 //    node. Objects nearer are left as they are: a viewer hides single near walls and pieces that stand between the camera
 //    and a player, by mesh.
 // 2. Meshes are quantized (KHR_mesh_quantization) and compressed (EXT_meshopt_compression).
+// 3. With --phone, a copy whose pictures are PHONE_SIDE at most (phone.mjs) is written there too.
 // Prints "ISR_COURT_OPTIMIZED ..." with what it did; exits non-zero (and writes nothing) when it could not.
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -13,8 +14,13 @@ import { ALL_EXTENSIONS, EXTMeshGPUInstancing } from '@gltf-transform/extensions
 import { meshopt } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import { mat3, mat4, quat } from 'gl-matrix';
+import { pictureSize, shrinkPictures } from './phone.mjs';
+
+export { pictureSize };
 
 export const FAR_METERS = 150;
+/** The largest side of a phone copy's pictures: what a phone shows a court's at (the Grif theater's phone cap). */
+export const PHONE_SIDE = 256;
 
 function cross(o, a, b) {
   return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
@@ -134,18 +140,6 @@ export function instanceFar(document, centre, far = FAR_METERS) {
   return { groups: groups.size, instances, nearest };
 }
 
-/** A picture's width and height from its PNG or JPEG header. */
-export function pictureSize(bytes) {
-  if (bytes[0] === 0x89) return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
-  for (let i = 2; i + 9 < bytes.length;) {
-    if (bytes[i] !== 0xff) { i++; continue; }
-    const marker = bytes[i + 1];
-    if (marker >= 0xc0 && marker <= 0xc2) return [bytes.readUInt16BE(i + 7), bytes.readUInt16BE(i + 5)];
-    i += 2 + bytes.readUInt16BE(i + 2);
-  }
-  return [0, 0];
-}
-
 /** The file's pictures: how many there are of each side (the longer one) and what they take decoded (RGBA8 with mips, MB). */
 export function pictures(document) {
   const sides = {};
@@ -188,7 +182,9 @@ export async function optimize(document, { centre, far = FAR_METERS }) {
 async function main(argv) {
   const [source, target] = argv;
   const at = argv.indexOf('--centre');
-  if (!source || !target || at < 0) throw new Error('usage: optimize.mjs in.glb out.glb --centre <x> <z> [--far <meters>]');
+  const phoneAt = argv.indexOf('--phone');
+  const phone = phoneAt < 0 ? null : argv[phoneAt + 1];
+  if (!source || !target || at < 0 || (phoneAt >= 0 && !phone)) throw new Error('usage: optimize.mjs in.glb out.glb --centre <x> <z> [--far <meters>] [--phone phone.glb]');
   const centre = [Number(argv[at + 1]), Number(argv[at + 2])];
   if (centre.some((v) => !Number.isFinite(v))) throw new Error('--centre needs two numbers');
   const farAt = argv.indexOf('--far');
@@ -197,8 +193,17 @@ async function main(argv) {
   const document = await client.read(source);
   document.setLogger(new Logger(Logger.Verbosity.ERROR));
   const result = await optimize(document, { centre, far });
-  // always a GLB, whatever the target's name: NodeIO writes a .gltf and its files beside it for any other extension
-  await writeFile(target, await client.writeBinary(document));
+  // always a GLB, whatever the target's name: NodeIO writes a .gltf and its files beside it for any other extension.
+  // Both made before either is written: a failure leaves neither
+  const court = await client.writeBinary(document);
+  let small = null, shrunk = 0;
+  if (phone) {
+    shrunk = shrinkPictures(document, PHONE_SIDE);
+    small = await client.writeBinary(document);
+  }
+  await writeFile(target, court);
+  if (small) await writeFile(phone, small);
+  if (small) console.log(`ISR_COURT_PHONE bytes ${small.length} pictures_shrunk ${shrunk}`);
   console.log(`ISR_COURT_PICTURES ${JSON.stringify(result.pictures.sides)} count ${result.pictures.count} rgba8_mips_mb ${result.pictures.megabytes}`);
   console.log(`ISR_COURT_OPTIMIZED nodes ${result.before.nodes}->${result.after.nodes} draw_calls ${result.before.calls}->${result.after.calls} instanced_meshes ${result.groups} instances ${result.instances} nearest_instance_m ${result.nearest === null ? 'none' : result.nearest.toFixed(1)} largest_picture ${Math.max(0, ...Object.keys(result.pictures.sides).map(Number))}`);
 }

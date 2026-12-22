@@ -901,6 +901,12 @@ def test_the_export_carries_only_the_bake_unwrap_and_renders_with_it():
     assert layers.names == [".uv_select_vert", "bake"]
     assert layers.render == "bake"
 
+    # The game's UV0 is kept beside it when asked: the coating's pictures are read through it
+    layers = Layers(["UV0", ".uv_select_vert", "UV1", "bake"])
+    rig.keep_only_uv(layers, "bake", also="UV0")
+    assert layers.names == ["UV0", ".uv_select_vert", "bake"]
+    assert layers.render == "bake"
+
 
 def test_a_big_weapon_keeps_the_full_texture_size():
     # The gravity hammer is big on screen: at half size its baked texture is a blur
@@ -1536,3 +1542,15 @@ def test_each_weapon_is_placed_by_the_first_pose_that_holds_it_unless_one_alread
     assert rig.placing_poses(poses, {"VK78 Commando Rifle"}) == [("Captain's Pride", -1, "Energy Sword"), ("War Club", 4, "Gravity Hammer")]
     assert rig.placing_poses(poses, set()) == [poses[0], poses[3], poses[4]]
     assert rig.placing_poses([], {"x"}) == []
+
+
+def test_a_texture_read_through_a_named_uv_layer_is_fed_by_a_uv_map_node():
+    made, links = [], []
+    tree = SimpleNamespace(nodes=SimpleNamespace(new=lambda kind: made.append(SimpleNamespace(kind=kind, uv_map=None, outputs={"UV": "uv-out"})) or made[-1]),
+                           links=SimpleNamespace(new=lambda a, b: links.append((a, b))))
+    texture = SimpleNamespace(inputs={"Vector": "vector-in"})
+
+    uv = rig.read_through(tree, texture, "bake")
+
+    assert (uv.kind, uv.uv_map) == ("ShaderNodeUVMap", "bake")
+    assert links == [("uv-out", "vector-in")]

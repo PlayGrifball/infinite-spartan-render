@@ -1,7 +1,9 @@
 # The light model (blender/spartan.py): the same Spartan for a viewer that shows several at once. Its parts are welded
-# and decimated, joined into one skinned mesh whose textures are one atlas a map, and it carries the stance clip only.
+# and decimated, joined into one skinned mesh whose textures are one atlas a map, and it carries the neutral pose only
+# and Grifball's weapons (the hammer and the sword): the game's Grifball clips move a theater's Spartan.
 # Blender (bpy, bmesh) and numpy are handed in, so the decisions here test without them.
 
+import coating
 import rig
 
 # About how many triangles the Spartan keeps, and the weapon it holds: a rifle has more triangles than a suit of armor
@@ -20,10 +22,11 @@ BLADE_RATIO = 0.5
 ATLAS = 2048
 TILE = 512
 SMALLEST_TILE = 32
-# The one clip the light model carries
-CLIP = "stance"
+# The one clip the light model carries: the neutral pose. A theater shows it only until the game's own Grifball clips
+# move the Spartan (the film says what is in their hands), so not the player's stance, nor the weapon it holds
+CLIP = "neutral"
 # What its export adds to the model's (rig.export_glb): every second frame of the clip is keyed, 15 a second, which a
-# viewer blends between. A stance is slow, and its keys are a third of the file otherwise.
+# viewer blends between. The pose is slow, and its keys are a third of the file otherwise.
 EXPORT = {"export_frame_step": 2}
 # Vertices of a part closer than this (in its own units) are one: the game's meshes are split nearly face by face,
 # and a split mesh cannot be decimated
@@ -364,6 +367,7 @@ def atlas_material(bpy, atlases, uv_layer):
     for m, image in atlases.items():
         textures[m] = tree.nodes.new("ShaderNodeTexImage")
         textures[m].image = image
+        rig.read_through(tree, textures[m], uv_layer)
     tree.links.new(textures["color"].outputs["Color"], shader.inputs["Base Color"])
     split = tree.nodes.new("ShaderNodeSeparateColor")
     tree.links.new(textures["orm"].outputs["Color"], split.inputs["Color"])
@@ -390,6 +394,8 @@ def join(bpy, objects, name, material):
     first.data.materials.clear()
     first.data.materials.append(material)
     first.data.polygons.foreach_set("material_index", [0] * len(first.data.polygons))
+    # The faces keep their coatings (coating.ATTRIBUTE): a copy of the material for each
+    coating.split(bpy, first.data, material)
     return first
 
 
@@ -437,12 +443,16 @@ def group_weapon(bpy, armature, name, members, grip, rests, bone):
     return group
 
 
-def key_stance(groups, shown, key, new_action):
-    """The stance clip shows the weapon the stance holds (its group, keyed at full size for the clip); the other groups have
-    no key. `key` is rig.key_clip. (In the file every group is at scale 0 outside the clip.)"""
-    for name, group in groups.items():
-        if name == shown:
-            key(group, CLIP, True, new_action, tuple(group.scale))
+def places(clip):
+    """Whether a clip's hold places a weapon for the light model: any but the stance's. The light model made alone has no
+    stance clip, so a weapon the stance holds is placed by its own pose in both runs: one file whichever run makes it."""
+    return clip != "stance"
+
+
+def carried(held, wanted, placed):
+    """The weapons the light model carries: of those the scene holds (`held`), the ones a theater shows (`wanted`,
+    Grifball's: fparms.WEAPONS) that a clip placed in the hand (`placed`), in `wanted`'s order."""
+    return [name for name in wanted if name in held and name in placed]
 
 
 def make(bpy, bmesh, np, body, weapons, armature, extent_of, bone):

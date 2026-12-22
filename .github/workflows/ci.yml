@@ -79,6 +79,13 @@ jobs:
           else
             echo "::warning::Halo's map storage did not give the map: the court tests are ignored this run"
           fi
+      # The steps after the export (blender/optimize: the court's and the light model's, with their phone copies) run with
+      # Node and the lockfile's modules, as in the image: without them a step fails quietly and keeps the plain file
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+        working-directory: blender/optimize
       - run: dotnet test InfiniteSpartanRender.slnx -c Release --filter "TestCategory=Integration"
       # Blender writes a backtrace to /tmp when it crashes; keep them to read
       - if: failure()
@@ -122,6 +129,20 @@ jobs:
         if: ${{ !cancelled() && hashFiles('renders/mark-vii-lite-look.png') != '' }}
         with:
           path: renders/mark-vii-lite-look.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/mark-vii-phone-shape.png') != '' }}
+        with:
+          path: renders/mark-vii-phone-shape.png
+          archive: false
+          retention-days: 30
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('renders/mark-vii-phone-look.png') != '' }}
+        with:
+          path: renders/mark-vii-phone-look.png
           archive: false
           retention-days: 30
           overwrite: true
@@ -267,6 +288,8 @@ jobs:
               fp-hammer-look.png) label='First-person gravity hammer, its materials (PNG)' ;;
               mark-vii-lite-shape.png) label='Mark VII light model, its shape (PNG)' ;;
               mark-vii-lite-look.png) label='Mark VII light model, its materials (PNG)' ;;
+              mark-vii-phone-shape.png) label='Mark VII phone copy, its shape (PNG)' ;;
+              mark-vii-phone-look.png) label='Mark VII phone copy, its materials (PNG)' ;;
               fp-arms.glb) label='First-person arms with the hammer and sword (GLB, download)' ;;
               light-alone.glb) label='Mark VII light model with a rifle (GLB, download)' ;;
               court-shape.png) label='Court up close, its shape (PNG)' ;;

@@ -19,6 +19,8 @@ public class CourtTests
         public int MostAtOnce;
         public int Cancelled;
         public bool Fail;
+        // The export writes its phone copy beside the court, as court.py does (post.phone_path)
+        public bool Phone;
         public string? Refuse;
         public string? FailWith;
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> Order = new();
@@ -69,6 +71,7 @@ public class CourtTests
         {
             Courts.Add((court, await File.ReadAllBytesAsync(court.Map, cancellationToken)));
             LastPath = outputPath;
+            if (Phone) await File.WriteAllTextAsync(RenderService.PhonePath(outputPath), "phone court", cancellationToken);
             await Work(cancellationToken);
             Order.Enqueue($"court {court.Radius}");
             if (Refuse is not null) throw new CourtRefusedException(Refuse);
@@ -964,6 +967,53 @@ public class CourtTests
             Assert.That(CourtFiles(), Is.EquivalentTo(new[] { fresh + ".glb", fresh + ".json" }));
             Assert.That((await _client.GetAsync($"/courts/{fresh}/file")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
         }
+    }
+
+    [Test]
+    public async Task ACourtsPhoneCopy_IsServedToAPhone_AndTheCourtWhenThereIsNone()
+    {
+        _runner.Phone = true;
+        var id = await Post();
+        await WhenIn(id, "done");
+        _runner.Phone = false;
+        var plain = await Post(Body(radius: 20));
+        await WhenIn(plain, "done");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(await _client.GetStringAsync($"/courts/{id}/file?phone=true"), Is.EqualTo("phone court"));
+            Assert.That(await _client.GetStringAsync($"/courts/{id}/file"), Is.EqualTo("court 30 False"));
+            Assert.That(await _client.GetStringAsync($"/courts/{plain}/file?phone=true"), Is.EqualTo("court 20 False"), "its step failed: a phone still gets a court");
+            Assert.That(CourtFiles(), Does.Contain(id + ".phone.glb").And.Not.Contain(plain + ".phone.glb"));
+        }
+    }
+
+    [Test]
+    public async Task AFailedCourt_LeavesNoPhoneCopyBehind()
+    {
+        _runner.Phone = true;
+        _runner.Fail = true;
+        var id = await Post();
+        await WhenIn(id, "failed");
+
+        Assert.That(Directory.GetFiles(Path.Combine(_cache, "courts"), "*.phone.glb"), Is.Empty);
+    }
+
+    [Test]
+    public async Task ACourtsPhoneCopy_GoesWithItsCourt_InTheSweep()
+    {
+        _runner.Phone = true;
+        var kept = await Post();
+        var old = await Post(Body(radius: 20));
+        await WhenIn(kept, "done");
+        await WhenIn(old, "done");
+        // A court asked for again is touched, its copy is not: the copy is as old as its court
+        Age(kept, ".phone.glb");
+        foreach (var file in Directory.GetFiles(Path.Combine(_cache, "courts"), old + ".*")) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-40));
+
+        _factory.Services.GetRequiredService<RenderService>().Sweep(DateTimeOffset.UtcNow);
+
+        Assert.That(CourtFiles(), Is.EquivalentTo(new[] { kept + ".glb", kept + ".json", kept + ".phone.glb" }));
     }
 
     private void Age(string id, string extension) => File.SetLastWriteTimeUtc(Path.Combine(_cache, "courts", id + extension), DateTime.UtcNow.AddDays(-40));

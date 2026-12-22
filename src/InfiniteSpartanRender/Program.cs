@@ -114,18 +114,22 @@ app.MapGet("/spartans/{id}", (string id, RenderService service) =>
     .Produces<JobStatusResponse>()
     .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
 
-app.MapGet("/spartans/{id}/file", (string id, RenderService service) =>
+app.MapGet("/spartans/{id}/file", (string id, bool? phone, RenderService service) =>
 {
     if (!IsId(id) || service.Status(id) is not { State: JobState.Done }) return Results.NotFound();
     foreach (var (output, type) in new[] { ("png", "image/png"), ("glb", "model/gltf-binary") })
     {
         var path = service.CachedPath(id, output);
-        if (File.Exists(path)) return Results.File(path, type, $"spartan-{id}.{output}");
+        if (!File.Exists(path)) continue;
+        // A light model's phone copy; the model itself when none was made (its step failed: it says so in the log)
+        if (phone == true && output == "glb" && RenderService.PhonePath(path) is var small && File.Exists(small))
+            return Results.File(small, type, $"spartan-{id}.phone.glb");
+        return Results.File(path, type, $"spartan-{id}.{output}");
     }
     return Results.NotFound();
 })
     .WithName("GetSpartanFile")
-    .WithSummary("The finished PNG or GLB")
+    .WithSummary("The finished PNG or GLB; ?phone=true: a light model's copy with pictures no larger than a phone shows (the model when it has none)")
     .Produces(StatusCodes.Status200OK, contentType: "image/png", additionalContentTypes: "model/gltf-binary")
     .Produces(StatusCodes.Status404NotFound);
 
@@ -153,7 +157,7 @@ app.MapGet("/spartan-sets/{id}", (string id, RenderService service) =>
         ? Results.Ok(ToResponse(set))
         : Results.NotFound(new ErrorResponse("No such set. Sets do not survive a restart: POST the request again.")))
     .WithName("GetSpartanSet")
-    .WithSummary("The state of a set and the url of each of its seven files")
+    .WithSummary("The state of a set and the url of each of its files")
     .Produces<SetResponse>()
     .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
 
@@ -238,15 +242,18 @@ app.MapGet("/courts/{id}", (string id, RenderService service) =>
     .Produces<CourtResponse>()
     .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
 
-app.MapGet("/courts/{id}/file", (string id, RenderService service) =>
+app.MapGet("/courts/{id}/file", (string id, bool? phone, RenderService service) =>
 {
     if (!IsId(id) || service.CourtStatusOf(id) is not { State: JobState.Done } court) return Results.NotFound();
     // A court that is fetched is in use, like one posted again: the sweep keeps it
     service.CourtFetched(court.Id, id);
+    // Its phone copy, when asked and made; the court itself otherwise
+    if (phone == true && File.Exists(service.CourtPhonePath(court.Id)))
+        return Results.File(service.CourtPhonePath(court.Id), "model/gltf-binary", $"court-{court.Id}.phone.glb");
     return Results.File(service.CourtPath(court.Id), "model/gltf-binary", $"court-{court.Id}.glb");
 })
     .WithName("GetCourtFile")
-    .WithSummary("The finished GLB")
+    .WithSummary("The finished GLB; ?phone=true: its copy with pictures no larger than a phone shows (the court when it has none)")
     .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
     .Produces(StatusCodes.Status404NotFound);
 
@@ -265,7 +272,8 @@ static IResult Exported(AnimationsAnswer answer, HttpResponse response, string f
 }
 
 static SetResponse ToResponse(SpartanSetStatus set) => new(set.Id, set.State,
-    set.Items.Select(i => new SetItemResponse(i.Name, i.Status.State.ToString().ToLowerInvariant(), i.Output, $"/spartans/{i.Id}/file")).ToList());
+    set.Items.Select(i => new SetItemResponse(i.Name, i.Status.State.ToString().ToLowerInvariant(), i.Output,
+        i.Name == SpartanSetRequest.PhoneModel ? $"/spartans/{i.Id}/file?phone=true" : $"/spartans/{i.Id}/file")).ToList());
 
 app.Run();
 

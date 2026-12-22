@@ -279,7 +279,8 @@ public class IntegrationTests
         {
             Assert.That(json.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EquivalentTo(HammerAndSwordClips));
             Assert.That(keyedParts, Is.GreaterThan(3), "every weapon part is keyed into the clip: shown or scaled to nothing");
-            Assert.That(json.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray()).Where(p => p.GetProperty("attributes").TryGetProperty("TEXCOORD_0", out _)).Select(p => p.GetProperty("attributes").EnumerateObject().Count(a => a.Name.StartsWith("TEXCOORD_"))), Is.All.EqualTo(1), "each part carries just the unwrap its textures were baked into");
+            Assert.That(json.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray()).Where(p => p.GetProperty("attributes").TryGetProperty("TEXCOORD_0", out _)).Select(p => p.GetProperty("attributes").EnumerateObject().Count(a => a.Name.StartsWith("TEXCOORD_"))), Is.All.InRange(1, 2).And.Some.EqualTo(2),
+                "each part carries the unwrap its textures were baked into, and the game's UV0 (its coating's) where it has one: a part without keeps its bake alone");
         }
     }
 
@@ -293,8 +294,75 @@ public class IntegrationTests
     private static string[] JointNames(System.Text.Json.JsonElement json)
         => [.. json.GetProperty("skins")[0].GetProperty("joints").EnumerateArray().Select(j => json.GetProperty("nodes")[j.GetInt32()].GetProperty("name").GetString()!).Order()];
 
-    private static readonly string[] StanceOnly = ["stance"];
-    private static readonly string[] SpartanAndRifle = ["Spartan", "VK78 Commando Rifle"];
+    // The light model's one clip: a theater shows it only until the game's Grifball clips move the Spartan
+    private static readonly string[] NeutralOnly = ["neutral"];
+    private static readonly string[] MeshoptOnly = ["EXT_meshopt_compression"];
+
+    // The longer side of each picture in a GLB, from its JPEG or PNG header
+    private static List<int> PictureSides(byte[] glb)
+    {
+        var json = GlbJson(glb);
+        var jsonLength = BitConverter.ToInt32(glb, 12);
+        var bin = 20 + jsonLength + 8;
+        var sides = new List<int>();
+        foreach (var image in json.GetProperty("images").EnumerateArray())
+        {
+            var view = json.GetProperty("bufferViews")[image.GetProperty("bufferView").GetInt32()];
+            var start = bin + (view.TryGetProperty("byteOffset", out var offset) ? offset.GetInt32() : 0);
+            var bytes = glb.AsSpan(start, view.GetProperty("byteLength").GetInt32());
+            sides.Add(PictureSide(bytes));
+        }
+        return sides;
+    }
+
+    private static int PictureSide(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes[0] == 0x89) return Math.Max(System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes[16..]), System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes[20..]));
+        for (var i = 2; i + 9 < bytes.Length;)
+        {
+            if (bytes[i] != 0xff) { i++; continue; }
+            if (bytes[i + 1] is >= 0xc0 and <= 0xc2)
+                return Math.Max(System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(bytes[(i + 5)..]), System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(bytes[(i + 7)..]));
+            i += 2 + System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(bytes[(i + 2)..]);
+        }
+        return 0;
+    }
+
+    private const string CoatingExtension = "PLAYGRIFBALL_infinite_coating";
+
+    // A model's coatings (blender/coating.py): every part of a Mark VII is Ekur's layered shader, so most of its materials
+    // carry one; each names a texture coordinate set its primitives have (the game's UV0, beside the bake unwrap), the
+    // part's pictures and zone 1's swatch, as textures of the file
+    private static void AssertCoatings(System.Text.Json.JsonElement gltf, string model)
+    {
+        var materials = gltf.GetProperty("materials").EnumerateArray().ToList();
+        var coated = materials.Select((m, i) => (m, i)).Where(x => x.m.TryGetProperty("extensions", out var e) && e.TryGetProperty(CoatingExtension, out _)).ToList();
+        var textures = gltf.GetProperty("textures").GetArrayLength();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(coated, Has.Count.GreaterThanOrEqualTo(10), $"{model}: its parts' coatings");
+            Assert.That(gltf.GetProperty("extensionsUsed").EnumerateArray().Select(e => e.GetString()), Does.Contain(CoatingExtension));
+            foreach (var (material, index) in coated)
+            {
+                var ext = material.GetProperty("extensions").GetProperty(CoatingExtension);
+                var set = $"TEXCOORD_{ext.GetProperty("texCoord").GetInt32()}";
+                var primitives = gltf.GetProperty("meshes").EnumerateArray().SelectMany(m => m.GetProperty("primitives").EnumerateArray())
+                    .Where(p => p.TryGetProperty("material", out var used) && used.GetInt32() == index).ToList();
+                Assert.That(primitives, Is.Not.Empty, $"{model}: {material.GetProperty("name")} is worn");
+                Assert.That(primitives.All(p => p.GetProperty("attributes").TryGetProperty(set, out _)), Is.True, $"{model}: {set} on every primitive of {material.GetProperty("name")}");
+                // The baked pictures read the bake unwrap, never the game's UV0: read through the wrong set they are scrambled
+                var baked = material.GetProperty("pbrMetallicRoughness").GetProperty("baseColorTexture");
+                var bakedSet = baked.TryGetProperty("texCoord", out var t) ? t.GetInt32() : 0;
+                Assert.That(bakedSet, Is.Not.EqualTo(ext.GetProperty("texCoord").GetInt32()), $"{model}: {material.GetProperty("name")}'s baked pictures read their own set");
+                var zone1 = ext.GetProperty("zones")[0];
+                Assert.That(zone1.GetProperty("gradient").GetInt32(), Is.InRange(0, textures - 1));
+                Assert.That(ext.GetProperty("zones").GetArrayLength(), Is.EqualTo(8));
+                foreach (var picture in ext.GetProperty("textures").EnumerateObject())
+                    Assert.That(picture.Value.GetInt32(), Is.InRange(0, textures - 1), picture.Name);
+            }
+        }
+    }
+    private static readonly string[] SpartanOnly = ["Spartan"];
 
     private static readonly string[] HammerAndSword = ["Energy Sword", "Gravity Hammer"];
 
@@ -315,14 +383,15 @@ public class IntegrationTests
         var gripChildren = grip.GetProperty("children").EnumerateArray().Select(c => c.GetInt32()).ToList();
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(weapons.Select(n => n.GetProperty("extras").GetProperty("weapon").GetString()), Is.EquivalentTo(HammerAndSword.Append("VK78 Commando Rifle")));
+            Assert.That(weapons.Select(n => n.GetProperty("extras").GetProperty("weapon").GetString()), Is.EquivalentTo(HammerAndSword), "never the stance's rifle: no Grifball player holds it");
             Assert.That(weapons.All(n => n.GetProperty("name").GetString()!.StartsWith("weapon:", StringComparison.Ordinal)), Is.True);
             Assert.That(weapons.All(n => n.GetProperty("scale").EnumerateArray().All(s => s.GetDouble() == 0)), Is.True, "hidden at rest");
             Assert.That(weapons.All(n => gripChildren.Contains(nodes.IndexOf(n))), Is.True, "under the grip bone");
-            Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
+            Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(NeutralOnly));
             Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.GreaterThanOrEqualTo(1));
-            // The light model's budget (lite.TRIANGLES, TILE, ATLAS) with three weapons: about 8 MB
-            Assert.That(new FileInfo(light).Length, Is.LessThan(14_000_000));
+            // The light model's budget (lite.TRIANGLES, TILE, ATLAS) with three weapons, its meshes compressed, and its
+            // coatings (coating.SIZES, a desktop's: a phone takes the copy)
+            Assert.That(new FileInfo(light).Length, Is.LessThan(30_000_000));
         }
     }
 
@@ -346,23 +415,40 @@ public class IntegrationTests
         {
             Assert.That(model.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EquivalentTo(Clips), "the model is as it was");
             Assert.That(Triangles(model), Is.GreaterThan(50_000));
-            Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
+            Assert.That(lite.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(NeutralOnly));
             Assert.That(lite.GetProperty("skins").GetArrayLength(), Is.EqualTo(1));
             Assert.That(JointNames(lite), Is.EqualTo(JointNames(model)), "the same skeleton, bone for bone");
-            Assert.That(meshNodes.Select(n => n.GetProperty("name").GetString()), Is.EquivalentTo(SpartanAndRifle));
-            Assert.That(meshNodes.Count(n => n.TryGetProperty("skin", out _)), Is.EqualTo(1), "the Spartan is skinned, the weapon rides the grip bone");
+            // Its stance holds a rifle, and it has no hammer or sword pose: no weapon at all
+            Assert.That(meshNodes.Select(n => n.GetProperty("name").GetString()), Is.EquivalentTo(SpartanOnly));
+            Assert.That(meshNodes.Count(n => n.TryGetProperty("skin", out _)), Is.EqualTo(1), "the Spartan is skinned");
             Assert.That(Triangles(lite), Is.InRange(20_000, 60_000));
-            Assert.That(lite.GetProperty("materials").GetArrayLength(), Is.EqualTo(1));
-            Assert.That(lite.GetProperty("images").GetArrayLength(), Is.InRange(3, 4), "one atlas a map");
-            Assert.That(lite.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()), Is.All.EqualTo("image/jpeg"));
-            Assert.That(lite.TryGetProperty("extensionsRequired", out _), Is.False, "plain glTF: nothing to decode");
-            Assert.That(new FileInfo(light).Length, Is.LessThan(14_000_000));
+            // The baked atlas, one a map, worn by every part; and a copy of its material for each coating the parts wear
+            Assert.That(lite.GetProperty("images").EnumerateArray().Count(i => i.GetProperty("mimeType").GetString() == "image/jpeg"), Is.GreaterThanOrEqualTo(3));
+            AssertCoatings(lite, "the light model");
+            AssertCoatings(model, "the model");
+            // Compressed by the step after the export (optimize/spartan.mjs): a viewer decodes it with meshopt
+            Assert.That(lite.GetProperty("extensionsRequired").EnumerateArray().Select(e => e.GetString()), Is.EqualTo(MeshoptOnly));
+            Assert.That(new FileInfo(light).Length, Is.LessThan(30_000_000), "its coatings' pictures included (a desktop's: a phone takes the copy)");
+            // Its phone copy beside it: the same model, its pictures no larger than a phone shows
+            Assert.That(File.Exists(RenderService.PhonePath(light)), Is.True, "the phone copy");
+            Assert.That(File.Exists(RenderService.PhonePath(alone)), Is.True, "asked for alone, it has its phone copy too");
             Assert.That(Triangles(own), Is.EqualTo(Triangles(lite)), "asked for alone it is the same model");
-            Assert.That(own.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(StanceOnly));
+            Assert.That(own.GetProperty("animations").EnumerateArray().Select(a => a.GetProperty("name").GetString()), Is.EqualTo(NeutralOnly));
             Assert.That(JointNames(own), Is.EqualTo(JointNames(model)));
         }
-        // For a person to look at: the light model, as the theater shows every Spartan
+        var phone = GlbJson(await File.ReadAllBytesAsync(RenderService.PhonePath(alone)));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Triangles(phone), Is.EqualTo(Triangles(own)), "the same model");
+            Assert.That(JointNames(phone), Is.EqualTo(JointNames(own)));
+            Assert.That(PictureSides(await File.ReadAllBytesAsync(RenderService.PhonePath(alone))), Is.All.LessThanOrEqualTo(128), "a phone shows a Spartan's pictures at 128 px");
+            Assert.That(PictureSides(await File.ReadAllBytesAsync(alone)).Max(), Is.EqualTo(2048), "the light model keeps its own");
+            Assert.That(new FileInfo(RenderService.PhonePath(alone)).Length, Is.LessThan(new FileInfo(alone).Length));
+        }
+        Keep(RenderService.PhonePath(alone));
+        // For a person to look at: the light model, as the theater shows every Spartan on a desktop, and its phone copy
         await ModelPictures.PictureAsync(_work, alone, "mark-vii-lite");
+        await ModelPictures.PictureAsync(_work, RenderService.PhonePath(alone), "mark-vii-phone");
     }
 
     [Test]

@@ -140,13 +140,16 @@ public sealed record SpartanSetRequest : SpartanBodyOptions
 }
 
 /// <summary>
-/// One of the seven files of a set: <see cref="Name"/> is glb, glb-lite (<see cref="LiteModel"/>: the GLB's light model, itself a GLB),
-/// fp-arms (<see cref="FirstPersonArms"/>: the first-person arms, a GLB), stance-body, stance-head, neutral-body or neutral-head.
+/// One of the files of a set: <see cref="Name"/> is glb, glb-lite (<see cref="LiteModel"/>: the GLB's light model, itself a GLB),
+/// glb-phone (<see cref="PhoneModel"/>: the light model with pictures no larger than a phone shows), fp-arms (<see cref="FirstPersonArms"/>: the first-person arms, a GLB), stance-body, stance-head, neutral-body or neutral-head.
 /// </summary>
 public sealed record SpartanSetItem(string Name, string State, string Output, string Url)
 {
     /// <summary>The <see cref="Name"/> of a set's light model. A service older than the light model has no such item.</summary>
     public const string LiteModel = "glb-lite";
+
+    /// <summary>The <see cref="Name"/> of a set's light model with phone-sized pictures. A service older than it has no such item.</summary>
+    public const string PhoneModel = "glb-phone";
 
     /// <summary>The <see cref="Name"/> of a set's first-person arms. A service older than the arms has no such item.</summary>
     public const string FirstPersonArms = "fp-arms";

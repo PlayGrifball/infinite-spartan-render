@@ -21,6 +21,7 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import environment  # noqa: E402
 import forge  # noqa: E402
+import post  # noqa: E402
 import rig  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
@@ -515,13 +516,15 @@ NODE = os.environ.get("ISR_NODE", "node")
 
 def optimize(path):
     """The exported GLB, made lighter by Node (optimize/optimize.mjs): instances for what only stands far from the court,
-    quantized and compressed meshes. Never fails the court (forge.optimize_court): the plain GLB stays when it does."""
+    quantized and compressed meshes; and its phone copy beside it (post.phone_path), whose pictures are small. Never
+    fails the court (forge.optimize_court): the plain GLB stays when it does, with no phone copy."""
     target = path + ".optimized"
     print("ISR_COURT_CENTRE %.2f %.2f" % forge.ground_of(court.centre), flush=True)
     files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
     run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=forge.OPTIMIZE_SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
-    for line in forge.optimize_court(run, forge.optimize_command(NODE, OPTIMIZE, path, target, forge.ground_of(court.centre)), target, files,
-                                     skip="the meshes are Draco-compressed already" if draco else None):
+    phone = post.phone_path(path)
+    for line in forge.optimize_court(run, forge.optimize_command(NODE, OPTIMIZE, path, target, forge.ground_of(court.centre), phone), target, files,
+                                     skip="the meshes are Draco-compressed already" if draco else None, phone=phone):
         print(line, flush=True)
 
 

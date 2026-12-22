@@ -15,6 +15,8 @@ public class ApiTests
         public int Calls;
         public bool Fail;
         public bool FailWarm;
+        // A light model's run writes its phone copy beside it, as spartan.py does (post.phone_path)
+        public bool Phone = true;
         public readonly System.Collections.Concurrent.ConcurrentBag<string> Warmed = new();
 
         public Task? Gate;
@@ -40,6 +42,7 @@ public class ApiTests
             LastPath = outputPath;
             if (Gate is not null) await Gate.WaitAsync(cancellationToken);
             await Task.Delay(20, cancellationToken);
+            if (Phone && loadout.Size == Loadout.Lite) await File.WriteAllTextAsync(RenderService.PhonePath(outputPath), "glbphone", cancellationToken);
             if (Fail) throw new InvalidOperationException("blender broke");
             await File.WriteAllTextAsync(outputPath, loadout.Output + loadout.Size, cancellationToken);
         }
@@ -193,7 +196,7 @@ public class ApiTests
         throw new TimeoutException("the set never finished");
     }
 
-    private static readonly string[] SetItems = ["glb", "glb-lite", "fp-arms", "stance-body", "stance-head", "neutral-body", "neutral-head"];
+    private static readonly string[] SetItems = ["glb", "glb-lite", "glb-phone", "fp-arms", "stance-body", "stance-head", "neutral-body", "neutral-head"];
 
     [Test]
     public async Task ASet_RendersOneGlbItsLightModelAndFourPngs_InTheStanceAndTheNeutralPose()
@@ -209,7 +212,9 @@ public class ApiTests
         {
             Assert.That(set.GetProperty("state").GetString(), Is.EqualTo("done"));
             Assert.That(items.Keys, Is.EquivalentTo(SetItems));
-            Assert.That(items.Values.Select(i => i.GetProperty("url").GetString()).Distinct().Count(), Is.EqualTo(7));
+            Assert.That(items.Values.Select(i => i.GetProperty("url").GetString()).Distinct().Count(), Is.EqualTo(8));
+            Assert.That(items["glb-phone"].GetProperty("url").GetString(), Is.EqualTo(items["glb-lite"].GetProperty("url").GetString() + "?phone=true"),
+                "the phone copy is the light model's job's file, not a render of its own");
         }
         foreach (var item in items.Values)
             Assert.That((await _client.GetAsync(item.GetProperty("url").GetString())).StatusCode, Is.EqualTo(HttpStatusCode.OK));
@@ -219,9 +224,50 @@ public class ApiTests
             var lite = await _client.GetAsync(items["glb-lite"].GetProperty("url").GetString());
             Assert.That(lite.Content.Headers.ContentType!.MediaType, Is.EqualTo("model/gltf-binary"));
             Assert.That(await lite.Content.ReadAsStringAsync(), Is.EqualTo("glblite"), "the light model is its own file");
+            Assert.That(await _client.GetStringAsync(items["glb-phone"].GetProperty("url").GetString()), Is.EqualTo("glbphone"));
             Assert.That(await _client.GetStringAsync(items["glb"].GetProperty("url").GetString()), Is.EqualTo("glbsmall"), "the model is as it was");
         }
         Assert.That(_runner.Calls, Is.EqualTo(7));
+    }
+
+    [Test]
+    public async Task ALightModelWithoutAPhoneCopy_IsGivenToAPhone_AndOtherFilesIgnoreThePhoneAsk()
+    {
+        _runner.Phone = false;
+        var id = (await (await _client.PostAsJsonAsync("/spartan-sets", SetBody())).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        var items = (await SetWhenDone(id)).GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("name").GetString()!, i => i.GetProperty("url").GetString()!);
+
+        using (Assert.EnterMultipleScope())
+        {
+            // Its step failed (the log says so): a phone still gets a model
+            Assert.That(await _client.GetStringAsync(items["glb-phone"]), Is.EqualTo("glblite"));
+            Assert.That(await _client.GetStringAsync(items["glb"] + "?phone=true"), Is.EqualTo("glbsmall"));
+            Assert.That(await _client.GetStringAsync(items["stance-body"] + "?phone=true"), Is.EqualTo("pngsmall"));
+        }
+    }
+
+    [Test]
+    public async Task ALightModelAskedForWithAStance_IsTheSameJobAsWithout()
+    {
+        var bare = await (await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", output = "glb", size = "lite" })).Content.ReadFromJsonAsync<JsonElement>();
+        var posed = await (await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", output = "glb", size = "lite", stance = 5 })).Content.ReadFromJsonAsync<JsonElement>();
+
+        // A light model shows neither (Loadout.AsLite): one file, the one a model's run writes too
+        Assert.That(posed.GetProperty("id").GetString(), Is.EqualTo(bare.GetProperty("id").GetString()));
+    }
+
+    [Test]
+    public async Task AFailedLightModelRun_LeavesNoPhoneCopyBehind()
+    {
+        _runner.Fail = true;
+        var id = (await (await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII", output = "glb", size = "lite" })).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        var state = await StateOf(id, "failed");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(state, Is.EqualTo("failed"));
+            Assert.That(Directory.GetFiles(_cache, "*.phone.glb", SearchOption.AllDirectories), Is.Empty);
+        }
     }
 
     [Test]
@@ -250,12 +296,15 @@ public class ApiTests
         var id = (await (await _client.PostAsJsonAsync("/spartan-sets", SetBody(5))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         await SetWhenDone(id);
 
-        Assert.That(_runner.Loadouts.Count(l => l.Stance is null), Is.EqualTo(3), "the neutral pictures and the first-person arms");
-        Assert.That(_runner.Loadouts.Count(l => l.Stance == 5), Is.EqualTo(4));
-        Assert.That(_runner.Loadouts.Count(l => l.Output == "glb"), Is.EqualTo(3));
-        Assert.That(_runner.Loadouts.Count(l => l.Size == "fp"), Is.EqualTo(1));
-        Assert.That(_runner.Loadouts.Count(l => l.Size == "lite"), Is.EqualTo(1));
-        Assert.That(_runner.Loadouts.Count(l => l.Framing == "head"), Is.EqualTo(2));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_runner.Loadouts.Count(l => l.Stance is null), Is.EqualTo(4), "the neutral pictures, the first-person arms and the light model");
+            Assert.That(_runner.Loadouts.Count(l => l.Stance == 5), Is.EqualTo(3));
+            Assert.That(_runner.Loadouts.Count(l => l.Output == "glb"), Is.EqualTo(3));
+            Assert.That(_runner.Loadouts.Count(l => l.Size == "fp"), Is.EqualTo(1));
+            Assert.That(_runner.Loadouts.Count(l => l.Size == "lite"), Is.EqualTo(1));
+            Assert.That(_runner.Loadouts.Count(l => l.Framing == "head"), Is.EqualTo(2));
+        }
     }
 
     [Test]
@@ -1095,9 +1144,10 @@ public class LoadoutTests
 
         using (Assert.EnterMultipleScope())
         {
-            foreach (var name in new[] { "stance-body", "stance-head", "glb", "glb-lite" })
+            foreach (var name in new[] { "stance-body", "stance-head", "glb" })
                 Assert.That((items[name].Weapon, items[name].WeaponCoating), Is.EqualTo(("VK78 Commando Rifle", "5")), name);
-            foreach (var name in new[] { "neutral-body", "neutral-head" })
+            // The light model carries Grifball's weapons alone, never the stance's
+            foreach (var name in new[] { "neutral-body", "neutral-head", "glb-lite", "glb-phone" })
                 Assert.That((items[name].Weapon, items[name].WeaponCoating), Is.EqualTo(((string?)null, (string?)null)), name);
             Assert.That(set.Validate(OnlyX, null, JustCommando), Is.Null);
             Assert.That((set with { Weapon = "Nope" }).Validate(OnlyX, null, JustCommando), Does.Contain("weapon"));
@@ -1116,16 +1166,18 @@ public class LoadoutTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(items[^1].Name, Is.EqualTo("glb-lite"), "after the model, whose run writes it");
-            Assert.That(lite, Is.EqualTo(model with { Size = "lite" }));
+            Assert.That(items[^2].Name, Is.EqualTo("glb-lite"), "after the model, whose run writes it");
+            Assert.That(items[^1], Is.EqualTo(("glb-phone", lite)), "its phone copy: the light model's job's file, not a render of its own");
+            // Neither the stance nor its weapon: the light model shows the neutral pose and Grifball's weapons
+            Assert.That(lite, Is.EqualTo(model with { Size = "lite", Stance = null, Weapon = null, WeaponCoating = null }));
             Assert.That(lite, Is.EqualTo(model.AsLite()));
             Assert.That(lite.Id(), Is.Not.EqualTo(model.Id()));
-            Assert.That((set with { Size = "small" }).Items()[^1].Loadout.Id(), Is.EqualTo(lite.Id()));
+            Assert.That((set with { Size = "small" }).Items()[^2].Loadout.Id(), Is.EqualTo(lite.Id()));
             var posed = (set with { ExtraPoses = SwordPose, WeaponCoatings = new() { ["Energy Sword"] = "9" } }).Items();
-            Assert.That(posed[^1].Loadout.ExtraPoses, Is.EqualTo(SwordPose), "the light model carries the weapons of the extra poses");
-            Assert.That(posed[^1].Loadout.WeaponCoatings, Is.EqualTo(new Dictionary<string, string> { ["Energy Sword"] = "9" }), "in their coatings");
-            Assert.That(posed[^1].Loadout, Is.EqualTo(posed.Single(i => i.Name == "glb").Loadout with { Size = "lite" }));
-            Assert.That(posed[^1].Loadout.Id(), Is.Not.EqualTo(lite.Id()), "a stored light model without them is made again");
+            Assert.That(posed[^2].Loadout.ExtraPoses, Is.EqualTo(SwordPose), "the light model carries the weapons of the extra poses");
+            Assert.That(posed[^2].Loadout.WeaponCoatings, Is.EqualTo(new Dictionary<string, string> { ["Energy Sword"] = "9" }), "in their coatings");
+            Assert.That(posed[^2].Loadout, Is.EqualTo(posed.Single(i => i.Name == "glb").Loadout with { Size = "lite", Stance = null, Weapon = null, WeaponCoating = null }));
+            Assert.That(posed[^2].Loadout.Id(), Is.Not.EqualTo(lite.Id()), "a stored light model without them is made again");
             Assert.That(lite.Validate(OnlyX, null, JustCommando), Is.Null);
         }
     }
@@ -1146,8 +1198,9 @@ public class LoadoutTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(items, Has.Count.EqualTo(7));
-            Assert.That(items[^1].Name, Is.EqualTo("glb-lite"));
+            Assert.That(items, Has.Count.EqualTo(8));
+            Assert.That(items.Select(i => i.Loadout).Distinct().Count(), Is.EqualTo(7), "seven renders: the phone copy is the light model's");
+            Assert.That(items[^2].Name, Is.EqualTo("glb-lite"));
             Assert.That((arms.Output, arms.Size, arms.Framing), Is.EqualTo(("glb", "fp", "body")));
             Assert.That((arms.Core, arms.Armor, arms.Coating, arms.BodyType, arms.RightArm), Is.EqualTo(("x", set.Armor, "3", "Small", "Full")));
             Assert.That((arms.Stance, arms.Weapon, arms.WeaponCoating, arms.ExtraPoses, arms.Visor), Is.EqualTo(((int?)null, (string?)null, (string?)null, (List<int>?)null, (string?)null)));
@@ -1210,6 +1263,8 @@ public class LoadoutTests
             var posed = lite with { ExtraPoses = [11], WeaponCoatings = new() { ["A"] = "1" } };
             Assert.That((posed with { Size = "full", Framing = "head" }).AsLite(), Is.EqualTo(posed), "it keeps the poses and the coatings");
             Assert.That(posed.Id(), Is.Not.EqualTo(lite.Id()));
+            // Another stance, or another weapon in it, is the same light model: one file, not another render
+            Assert.That((posed with { Stance = 7, Weapon = "VK78 Commando Rifle", WeaponCoating = "3" }).AsLite().Id(), Is.EqualTo(posed.Id()));
         }
     }
 

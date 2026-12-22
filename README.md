@@ -45,7 +45,7 @@ POST /spartan-sets
 GET /spartan-sets/{id}    -> the same; state is the worst of the seven: failed, else done when all are, else running or queued
 ```
 
-The seven items are `glb`, `glb-lite`, `fp-arms` (the first-person arms, see First person), `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and our own, scripted here: `Floss` (`blender/floss.py`) and `Dab`, `Salute` (held still), `Wave`, `Teabag`, `Twerk`, `Nod`, `Clap` and `Impatient` (`blender/clips.py`, a table of key poses each), so anyone can pose it or add their own animations; each
+The eight items are `glb`, `glb-lite`, `glb-phone` (the light model's phone copy, below), `fp-arms` (the first-person arms, see First person), `stance-body`, `stance-head`, `neutral-body` and `neutral-head`; the GLB is one skinned model with the game rig and three animation clips: `neutral` and `stance` (the game's full animations, at 30 frames a second; a PNG shows the first frame) and our own, scripted here: `Floss` (`blender/floss.py`) and `Dab`, `Salute` (held still), `Wave`, `Teabag`, `Twerk`, `Nod`, `Clap` and `Impatient` (`blender/clips.py`, a table of key poses each), so anyone can pose it or add their own animations; each
 `url` is a `/spartans/{id}/file`. They are ordinary jobs (the same cache, queue and limits), so a set whose pieces were
 rendered before costs nothing, and a GLB takes minutes. Sets, like jobs, do not survive a restart: post again.
 
@@ -161,9 +161,21 @@ a minute.
 | full  | 2100x3000, 128 samples | original textures                                |
 | lite  | -                      | the light model: one mesh, one atlas, one clip   |
 
+**The light model is compressed, and has a phone copy.** After the export, Node runs `blender/optimize/spartan.mjs` on it (as
+the court's step, in the same image): its meshes are compressed with `EXT_meshopt_compression` by meshopt's filters (no
+quantizing, which would move an animated node's mesh onto a new nameless child: a viewer finds a weapon by its node), about
+half the file, and a copy whose pictures are 128 px at most (`blender/optimize/phone.mjs`, a box filter; a phone shows a
+Spartan's pictures at that size) is written beside it, `x.phone.glb`: a phone never downloads, or decodes, a 2048 px atlas
+it would only shrink (eight decoded at once were more memory than a phone's tab has). The copy is the set's `glb-phone`
+item: the light model's job's file with `?phone=true`, not a render of its own. The `PLAYGRIFBALL_energy_sword` extension
+is kept through both. A step that fails never fails the light model: the plain file stays (`ISR_LITE_OPTIMIZE_FAILED` in
+the log) and `?phone=true` gives the light model itself.
+
 The light model (`"output": "glb", "size": "lite"`, and a set's `glb-lite` item) is the same Spartan for a viewer that shows
 several at once, where the model's 100,000 and more triangles, dozens of skinned meshes and around a hundred textures each
-are too much: about 19,000 triangles for the Spartan and, for each weapon it carries, about 3,000 (an energy sword's blade is outside that budget: about 8,000 with its hilt), so 22,000 to 34,000 triangles and 2 to 3.5 MB; the hammer and the sword together add about 1 MB to a model that holds a rifle (2.25 to 3.25 MB, 22,400 to 33,700 triangles). Each part
+are too much: about 50,000 triangles for the Spartan (`lite.TRIANGLES`) and, for each weapon it carries, about 8,000
+(`lite.WEAPON_TRIANGLES`; an energy sword's blade is outside that budget). With its coatings (Coatings) a Mark VII with
+the hammer and the sword is about 24 MB, its phone copy about 1.5 MB. Each part
 is welded and decimated (`blender/lite.py`: inside its UV islands first, across their borders only for what is still over
 its budget; no part of the Spartan goes below 150 triangles, none of a weapon below 60; an energy sword's blade keeps half
 of its own, outside the budget), the Spartan's parts are joined into one
@@ -174,9 +186,12 @@ from its surroundings. The skeleton is the model's, bone for bone, in
 the same place and scale, and the only clip is `stance` (the neutral stance when none was chosen), holding the weapon and
 keyed every second frame (15 a second).
 
-*Weapons.* The light model carries the weapon of its stance and every weapon the pose list `extraPoses` names (a request's
-`extraPoses` and `weaponCoatings` are the model's: Grifball's hammer and sword are the poses that hold them), each in the
-coating the request gives it, as one node under the right-hand grip bone `b_r_grip`:
+*Weapons and clip.* The light model is a theater's, and a theater moves it with the game's Grifball clips: its one clip is
+the `neutral` pose (shown only until those arrive), and it carries Grifball's weapons alone, the hammer and the sword,
+each placed in the hand by the first pose of `extraPoses` that holds it (a request's `extraPoses` and
+`weaponCoatings`: Grifball's hammer and sword are the poses that hold them), in the coating the request gives it. The
+stance's own weapon (a rifle, say) is not carried: no Grifball player holds it. Each is one node under the right-hand
+grip bone `b_r_grip`:
 
 | | |
 |---|---|
@@ -184,14 +199,14 @@ coating the request gives it, as one node under the right-hand grip bone `b_r_gr
 | `extras` (three.js: `node.userData`) | `{ "weapon": "<weapon name>" }`: the name as the catalog's `weapons` gives it. **Find a weapon by this**, `scene.traverse(o => o.userData.weapon === "Gravity Hammer")`, never by node name |
 | children | the weapon's mesh (named after the weapon) and, for an energy sword, its blade mesh with the `PLAYGRIFBALL_energy_sword` extension |
 | at rest | scale 0: hidden. Its translation and rotation are where the hand holds it, the same as in the full model's clip for that pose |
-| shown | scale (1, 1, 1): a viewer hides a weapon with `node.visible = false` and shows one with `node.visible = true; node.scale.set(1, 1, 1)`. The weapon of the stance is shown (scale 1) by the `stance` clip as before, so a viewer that wants none of the weapons hides it the same way (`visible = false`) |
+| shown | scale (1, 1, 1): a viewer hides a weapon with `node.visible = false` and shows one with `node.visible = true; node.scale.set(1, 1, 1)`. The `neutral` clip shows none |
 
 A viewer that shows one weapon at a time (the hammer or the sword the film names, none for the ball carrier) hides every
-node whose `userData.weapon` is set, then shows the one it wants. The weapons of `extraPoses` are in the file whether or not the
-stance holds one; `extraPoses` and `weaponCoatings` are part of the light model's id, so a Spartan asked for with other poses or
+node whose `userData.weapon` is set, then shows the one it wants. `extraPoses` and `weaponCoatings` are part of the light model's id, so a Spartan asked for with other poses or
 coatings is another file. Each weapon's textures share the atlas (a weapon's tiles are the same size as the Spartan's parts').
 
-It is plain glTF 2.0 with JPEG textures: no mesh or texture compression to decode. An energy sword's blade stays its own
+Its meshes are compressed: a viewer needs a meshopt decoder (`EXT_meshopt_compression` is required; three.js:
+`GLTFLoader.setMeshoptDecoder(MeshoptDecoder)`). Its baked atlases are JPEG; its coatings' pictures PNG and JPEG. An energy sword's blade stays its own
 mesh with the model's `PLAYGRIFBALL_energy_sword` extension. From a few metres it reads as the model; up close its
 silhouette is coarser (most on a weapon's thin parts) and its textures softer. It is a job like any other, with its own
 id and file; a model's run writes its waiting light model too (the scene is built and baked: about ten seconds more),
@@ -199,6 +214,29 @@ which is how a set makes it, and asked for alone it reuses the model's baked tex
 
 A PNG has a transparent background (RGBA); the scene is still lit by the grey world.
 
+
+## Coatings
+
+A part's look is baked into one picture per map (the GLB's plain material: for any glTF viewer, and a phone's small
+copy), but Halo Infinite draws its armour coatings per pixel: up to 7 zones and grime, each a small pattern picture and
+detail normal map tiled over the part, placed by the part's masks. Baked at 512 px, a chest plate keeps a few pixels of
+a pattern the game draws sharp at any distance. So each model (`glb`, `glb-lite`, `fp-arms`) also carries its parts'
+coatings in the `PLAYGRIFBALL_infinite_coating` material extension (`blender/coating.py`), for a viewer to draw them
+as the game does (Grif's `infiniteCoating.ts` is a port of Ekur's Halo Infinite Shader node groups):
+
+| key | |
+|---|---|
+| `texCoord` | the texture coordinate set the coating is read through: the game's `UV0`, kept beside the bake unwrap. Blender's exporter writes every UV layer, layer i as `TEXCOORD_i`, so it is `UV0`'s place among the mesh's layers |
+| `textures` | the part's `asg` (ambient occlusion, scratches, grime), `mask0` and `mask1` (zones 2-4, 5-7) and `normal`, as texture indices |
+| `density`, `offset` | the part's texel density (how often a swatch repeats over `UV0`) and offset |
+| `grime`, `scratch`, `ao`, `detailNormals` | the coating's grime and scratch amounts, the AO strength, and whether the swatches' normal maps are drawn |
+| `zones` | 8: zones 1-7, then grime; each null (unused) or its `gradient` and `normal` swatch textures, their scales, its ramp colours (`top`, `mid`, `bot`), roughness (`roughness`, `roughnessBlack`, `roughnessWhite`), `metallic`, scratch colour, metallic and roughness, `emissive` and whether it is `on` |
+
+Which coating a face wears is kept through the bake and the light model's and the arms' joins as a face attribute
+(`isr_coating`), and each model's material is split by it before export: `<material>|coating:<n>` wears coating n.
+The pictures are Ekur's own files, scaled: masks at 512, normal maps at 1024 and swatches at 512, in every model (the
+light model is a desktop's: a phone takes its copy, which has no coating). Normal maps are JPEG; masks and swatch patterns
+stay PNG, their channels being data each of their own that JPEG's colour subsampling would blur together.
 
 ## First person
 
@@ -318,7 +356,8 @@ POST /courts
 -> 202 { "id": "...", "state": "queued" }
 
 GET /courts/{id}        -> { "id", "state": queued|running|done|failed, "error", "objects", "placed", "skipped", "models" }
-GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done)
+GET /courts/{id}/file   -> the GLB, model/gltf-binary (404 until done); ?phone=true: its phone copy (pictures 256 px at
+                           most, written beside it by the court's step), or the court when the step made none
 ```
 
 A court is a job like a render: the one slot (a court and a Spartan never run at once), the same
