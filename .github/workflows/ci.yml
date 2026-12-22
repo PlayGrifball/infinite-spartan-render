@@ -22,6 +22,10 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet test InfiniteSpartanRender.slnx -c Release --collect:"XPlat Code Coverage"
+      # Blender 5.0.1's own Python and numpy (what the render runs): the same versions here
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11.13"
       # The Blender script's rig and export helpers take Blender as an argument, so they test without it.
       # numpy is the one Blender carries: the light model's texture atlas is built with it.
       - run: |
