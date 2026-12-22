@@ -21,6 +21,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import coating as infinite_coating  # noqa: E402
+import beams  # noqa: E402
 import environment  # noqa: E402
 import hardlight  # noqa: E402
 import forge  # noqa: E402
@@ -591,6 +592,8 @@ if not ball_only:
         sky = environment.with_map(environment.read_environment(DATA, kept.value), hour.value if hour else None,
                                    environment.plain(settings.get_by_id(39)))
         if sky:
+            # Where the map's Forge beacons shoot their beams from (the level's environment says how they look)
+            sky["beacons"] = beams.beacons(level.objects, forge.to_viewer, forge.usable)
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR

@@ -731,6 +731,24 @@ Forge level's defaults (weight 1, exposure 0, saturation 1, contrast 1, lift 0, 
 sampling scales 32 / 33, and that the shader's last colour matrix and brightness exponent are the identity. The
 shader's debug switch (HDR debug output) is not ported.
 
+**Tower beams.** The towers a map builds from Forge pieces carry a "Forerunner Beacon Flare Large" (Forge object
+`-374294945`) on top, which shoots a beam into the sky: that object's bloc (`1063257294`) attaches effect `-465505411` at
+its flare model's marker (0.2 units up, its forward straight up), whose tracer `-1175966207` is the beam and whose
+generator `977843245` the glow at its foot. `beams.py` gives the court's extras `environment.beacons` (each beacon's marker,
+in the file's meters) and, with `environment_dump.py --beam <tracer bitmap> <glow bitmap>`, the level's environment
+`beam`:
+
+| Key | From |
+|---|---|
+| `sides`, `profileSize` (m), `profileLifespan` (s), `acceleration`, `intensity`, `alpha`, `uvTiling` (per m), `uvScrolling` (per s), `blend` | the tracer tag (exact) |
+| `texture` | the tracer's bitmap `-1520873208` (512 x 64 BC3: the streak is in its alpha), PNG |
+| `glow`, `glowTexture` | the generator's quads: size, intensity, bitmap `1764148829` (64 x 64 r16 grey), PNG |
+| `length` (m) | inferred: the tip's rise from rest over a profile's life, 0.5 x 25 x 1.5^2 units |
+
+The beam's colour is not in these tags (every colour in the effect is white; the Forge object's default colours are
+named only), so a viewer chooses it. `bitmap.py` reads a bitmap tag's largest mip (BC3 and r16 grey; the pixels are
+the tag's last bytes, largest mip first).
+
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 
 ## Settings (`Render:` section / `Render__X` environment)

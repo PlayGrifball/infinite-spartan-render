@@ -1,0 +1,86 @@
+import struct
+import zlib
+
+import numpy
+import pytest
+
+import bitmap
+
+HEADER = 80
+
+
+def bitmap_tag(width, height, fmt, mips, pixels):
+    """A bitm tag as the dump tool's probe writes it: the main struct (0xE8 bytes) with one BitmapData element in a
+    block the struct table hangs on its "bitmaps" field, then the pixels as the tag's last bytes."""
+    main_size, element = 0xE8, 0x28
+    blocks = [(main_size, 1, 0), (element, 1, main_size)]
+    structs = [(0, 0, 0, -1, 0), (1, 0, 1, 0, bitmap.BITMAPS)]
+    header_size = HEADER + len(blocks) * 16 + len(structs) * 32
+    head = struct.pack("<4sIqq", b"ucsh", 27, 0, 0) + struct.pack("<IIIIIIIIIIII", 0, len(blocks), len(structs), 0, 0, 0, 0, 0,
+                                                                   header_size, 0, 0, 0) + bytes(8)
+    table = b"".join(struct.pack("<IHHQ", size, 0, section, offset) for size, section, offset in blocks)
+    table += b"".join(bytes(16) + struct.pack("<HHiiI", *s) for s in structs)
+    main = bytearray(main_size)
+    struct.pack_into("<I", main, bitmap.BITMAPS + 16, 1)
+    data = bytearray(element)
+    struct.pack_into("<HH", data, 0, width, height)
+    struct.pack_into("<H", data, 8, fmt)
+    data[0xC] = mips
+    return bytes(head + table + main + data + pixels)
+
+
+def bc3_block(alpha0, alpha1, alpha_indices, colour0, colour1, colour_indices):
+    alpha_bits = sum(i << (3 * k) for k, i in enumerate(alpha_indices))
+    colour_bits = sum(i << (2 * k) for k, i in enumerate(colour_indices))
+    return bytes([alpha0, alpha1]) + alpha_bits.to_bytes(6, "little") + struct.pack("<HHI", colour0, colour1, colour_bits)
+
+
+def test_bc3_reads_its_colours_and_eight_step_alpha_texel_by_texel():
+    # white and black end points; texel k takes colour index k % 4 and alpha index k % 8 (a0 > a1: 8 steps)
+    block = bc3_block(255, 0, [k % 8 for k in range(16)], 0xFFFF, 0x0000, [k % 4 for k in range(16)])
+    picture = bitmap.decode(bitmap_tag(4, 4, bitmap.BC3, 1, block))
+
+    assert picture.shape == (4, 4, 4)
+    assert list(picture[0, 0]) == [255, 255, 255, 255]
+    assert list(picture[0, 1]) == [0, 0, 0, 0]
+    assert list(picture[0, 2, :3]) == [170, 170, 170]  # two thirds of the way from black: (2 * c0 + c1) / 3
+    assert picture[0, 2, 3] == round(255 * 6 / 7)  # alpha step 2 of 8: (6 * a0 + a1) / 7
+
+
+def test_bc3_six_step_alpha_has_its_zero_and_full():
+    block = bc3_block(0, 200, [6, 7] + [0] * 14, 0, 0, [0] * 16)
+    picture = bitmap.decode(bitmap_tag(4, 4, bitmap.BC3, 1, block))
+    assert (picture[0, 0, 3], picture[0, 1, 3]) == (0, 255)
+
+
+def test_the_largest_mip_comes_first_of_the_tags_last_bytes():
+    big = bc3_block(255, 0, [0] * 16, 0xFFFF, 0xFFFF, [0] * 16) * 4  # 8 x 8: four white blocks
+    small = bc3_block(0, 0, [0] * 16, 0, 0, [0] * 16)  # 4 x 4: one black block
+    picture = bitmap.decode(bitmap_tag(8, 8, bitmap.BC3, 2, big + small))
+    assert picture.shape == (8, 8, 4)
+    assert picture.min() == 255
+
+
+def test_r16_grey_is_its_value_in_every_channel():
+    values = numpy.array([[0, 65535], [32896, 257]], dtype="<u2")
+    picture = bitmap.decode(bitmap_tag(2, 2, bitmap.R16_UNORM_RRR0, 1, values.tobytes()))
+    assert picture[:, :, 0].tolist() == [[0, 255], [128, 1]]
+    assert (picture[..., 0] == picture[..., 3]).all()
+
+
+def test_a_format_not_read_here_or_a_short_tag_is_refused():
+    with pytest.raises(ValueError):
+        bitmap.decode(bitmap_tag(4, 4, 49, 1, bytes(16)))  # bc7
+    with pytest.raises(ValueError):
+        bitmap.decode(bitmap_tag(4096, 4096, bitmap.BC3, 1, bytes(16)))
+
+
+def test_the_png_is_rgba_of_the_picture():
+    picture = numpy.array([[[1, 2, 3, 4], [5, 6, 7, 8]]], dtype=numpy.uint8)
+    png = bitmap.encode_png(picture)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height, depth, colour = struct.unpack(">IIBB", png[16:26])
+    assert (width, height, depth, colour) == (2, 1, 8, 6)
+    idat = png.index(b"IDAT")
+    length = struct.unpack(">I", png[idat - 4:idat])[0]
+    assert zlib.decompress(png[idat + 4:idat + 4 + length]) == b"\0" + picture.tobytes()
