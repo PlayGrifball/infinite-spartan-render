@@ -70,7 +70,7 @@ def test_r16_grey_is_its_value_in_every_channel():
 
 def test_a_format_not_read_here_or_a_short_tag_is_refused():
     with pytest.raises(ValueError):
-        bitmap.decode(bitmap_tag(4, 4, 14, 1, bytes(8)))  # bc1, not read here
+        bitmap.decode(bitmap_tag(4, 4, 47, 1, bytes(16)))  # bc6h, not read here
     with pytest.raises(ValueError):
         bitmap.decode(bitmap_tag(4096, 4096, bitmap.BC3, 1, bytes(16)))
 
@@ -116,3 +116,12 @@ def test_a_bitmap_in_resource_chunks_takes_the_chunk_of_its_largest_mips_size():
     assert picture.shape == (8, 8, 4) and picture.min() == 255
     with pytest.raises(ValueError):
         bitmap.decode(tag, [tail])
+
+
+def test_bc1_reads_four_colours_or_three_and_transparent_black():
+    four = struct.pack("<HHI", 0xFFFF, 0x0000, 0b11100100)  # texels 0..3: white, black, 2/3 white, 1/3 white
+    picture = bitmap.decode(bitmap_tag(4, 4, bitmap.BC1, 1, four))
+    assert picture[0, :4, 0].tolist() == [255, 0, 170, 85] and (picture[0, :4, 3] == 255).all()
+    three = struct.pack("<HHI", 0x0000, 0xFFFF, 0b11100100)  # c0 <= c1: black, white, half, transparent black
+    picture = bitmap.decode(bitmap_tag(4, 4, bitmap.BC1, 1, three))
+    assert picture[0, :4, 0].tolist() == [0, 255, 128, 0] and picture[0, :4, 3].tolist() == [255, 255, 255, 0]

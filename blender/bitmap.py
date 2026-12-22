@@ -8,7 +8,7 @@ round its rows break apart at the mip edges). A bigger bitmap keeps its pixels i
 (the dump tool's probe writes them beside the tag as <tag>_resource_<n>.bin): one chunk a mip from the mip tail up, so
 the largest mip is the chunk of exactly its size.
 
-Formats: BC3 (dxt5), BC7 (bc7.py), BC5 signed (bc5_snorm: a UV distortion map's two signed channels, written as
+Formats: BC1 (dxt1), BC3 (dxt5), BC7 (bc7.py), BC5 signed (bc5_snorm: a UV distortion map's two signed channels, written as
 128 + 127·value in red and green, to the nearest step; blue 128, alpha 255) and r16 grey."""
 import struct
 import zlib
@@ -19,8 +19,8 @@ import bc7
 from dws import TagFile
 
 BITMAPS = 0xD4
-BC3, R16_UNORM_RRR0, BC5_SNORM, BC7 = 16, 32, 39, 49  # BitmapFormat: bc3_unorm (dxt5), r16_unorm_rrr0 (L16), bc5_snorm (dxn), bc7_unorm
-BYTES_PER_BLOCK = {BC3: 16, BC5_SNORM: 16, BC7: 16}
+BC1, BC3, R16_UNORM_RRR0, BC5_SNORM, BC7 = 14, 16, 32, 39, 49  # BitmapFormat: bc1_unorm (dxt1), bc3_unorm (dxt5), r16_unorm_rrr0 (L16), bc5_snorm (dxn), bc7_unorm
+BYTES_PER_BLOCK = {BC1: 8, BC3: 16, BC5_SNORM: 16, BC7: 16}
 BYTES_PER_PIXEL = {R16_UNORM_RRR0: 2}
 
 
@@ -76,6 +76,28 @@ def decode_bc3(block_bytes, width, height):
     return picture[:height, :width]
 
 
+def decode_bc1(block_bytes, width, height):
+    """BC1 (DXT1) blocks to float RGBA 0-255: four colours when the first end point is the greater, else three and a
+    transparent black."""
+    blocks = numpy.frombuffer(block_bytes, dtype=numpy.uint8).reshape(-1, 8)
+    c0 = blocks[:, 0].astype(int) | blocks[:, 1].astype(int) << 8
+    c1 = blocks[:, 2].astype(int) | blocks[:, 3].astype(int) << 8
+    p0, p1 = _rgb565(c0), _rgb565(c1)
+    four = (c0 > c1)[:, None]
+    third = numpy.where(four, (2 * p0 + p1) / 3, (p0 + p1) / 2)
+    fourth = numpy.where(four, (p0 + 2 * p1) / 3, 0)
+    colours = numpy.stack([p0, p1, third, fourth], axis=1)
+    alphas = numpy.stack([numpy.full(len(blocks), 255.0)] * 3 + [numpy.where(four[:, 0], 255.0, 0.0)], axis=1)
+    bits = blocks[:, 4:8].astype(numpy.uint32)
+    bits = bits[:, 0] | bits[:, 1] << 8 | bits[:, 2] << 16 | bits[:, 3] << 24
+    index = (bits[:, None] >> (numpy.arange(16, dtype=numpy.uint32) * 2)) & 3
+    rows = numpy.arange(len(blocks))[:, None]
+    texels = numpy.concatenate([colours[rows, index], alphas[rows, index][..., None]], axis=-1)
+    across = max(1, (width + 3) // 4)
+    picture = texels.reshape(-1, across, 4, 4, 4).transpose(0, 2, 1, 3, 4).reshape(-1, across * 4, 4)
+    return picture[:height, :width]
+
+
 def decode_bc4_snorm(block_bytes):
     """BC4 signed blocks (8 bytes each) to values -1..1, (blocks, 16): endpoints int8 (-128 reads as -127), 8 steps when
     the first is the greater, else 6 steps and -1, 1."""
@@ -124,6 +146,8 @@ def decode(data, resources=()):
     first = largest_mip(data, fmt, width, height, mips, resources)
     if fmt == BC3:
         rgba = decode_bc3(first, width, height)
+    elif fmt == BC1:
+        rgba = decode_bc1(first, width, height)
     elif fmt == BC7:
         return bc7.decode(first, width, height)
     elif fmt == BC5_SNORM:

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Document, Logger } from '@gltf-transform/core';
 import { PNG } from 'pngjs';
-import { HARD_LIGHT, HardLight, HardLightExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension } from './extensions.mjs';
+import { DESKTOP_ONLY_ENVIRONMENT, HARD_LIGHT, HardLight, HardLightExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension, withoutDesktopEnvironment } from './extensions.mjs';
 import { decompose, drawCalls, farGroups, groundDistance, instanceFar, io, optimize, PHONE_SIDE, pictureSize } from './optimize.mjs';
 
 const SCRIPT = new URL('./optimize.mjs', import.meta.url).pathname;
@@ -136,7 +136,7 @@ test('with --phone, the court also gets a copy whose pictures are phone sized; t
   writeFileSync(source, await io().writeBinary(document));
 
   const said = execFileSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--phone', phone], { encoding: 'utf8' });
-  assert.match(said, /^ISR_COURT_PHONE bytes \d+ pictures_shrunk 1 coatings_left_out 0$/m);
+  assert.match(said, /^ISR_COURT_PHONE bytes \d+ pictures_shrunk 1 coatings_left_out 0 environment_left_out 0$/m);
   const sides = async (file) => (await io().read(file)).getRoot().listTextures().map((t) => pictureSize(Buffer.from(t.getImage()))[0]).sort((a, b) => a - b);
   assert.equal(Math.max(...await sides(target)), 512, 'the court itself keeps its pictures');
   assert.equal(Math.max(...await sides(phone)), PHONE_SIDE);
@@ -168,7 +168,7 @@ test('with --phone, the court keeps its coatings and hard lights with their pict
 
   const said = execFileSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--phone', phone], { encoding: 'utf8' });
 
-  assert.match(said, /coatings_left_out 2$/m);
+  assert.match(said, /coatings_left_out 2 environment_left_out 0$/m);
   const floorOf = async (file) => (await io().read(file)).getRoot().listMaterials().find((m) => m.getName() === 'floor-material');
   const kept = (await floorOf(target)).getExtension(INFINITE_COATING);
   assert.deepEqual([kept.getDef().texCoord, kept.getDef().swatchTexCoord, kept.listPlaces().sort()], [1, 0, ['textures.mask0', 'zones.0.gradient']]);
@@ -179,4 +179,19 @@ test('with --phone, the court keeps its coatings and hard lights with their pict
   assert.equal((await wallOf(phone)).getExtension(HARD_LIGHT), null);
   const names = async (file) => (await io().read(file)).getRoot().listTextures().map((t) => t.getName());
   assert.ok(!(await names(phone)).some((n) => ['mask0', 'tile', 'glyphs'].includes(n)), 'the phone copy has none of their pictures');
+});
+
+test('a phone copy leaves out the game sky, display transform and beacon effect, and keeps the rest of the environment', () => {
+  const document = new Document();
+  const scene = document.createScene('court');
+  scene.setExtras({ environment: { sun: { direction: [0, 0, 1] }, dws: {}, display: {}, beam: {}, mapLighting: {} }, other: 1 });
+
+  assert.equal(withoutDesktopEnvironment(document), 3);
+
+  assert.deepEqual(scene.getExtras(), { environment: { sun: { direction: [0, 0, 1] }, mapLighting: {} }, other: 1 });
+  assert.deepEqual(DESKTOP_ONLY_ENVIRONMENT, ['dws', 'display', 'beam']);
+  // A scene with no environment is left as it is
+  const plain = document.createScene('plain');
+  assert.equal(withoutDesktopEnvironment(document), 0);
+  assert.deepEqual(plain.getExtras(), {});
 });
