@@ -22,6 +22,7 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import coating as infinite_coating  # noqa: E402
 import beams  # noqa: E402
+import effects  # noqa: E402
 import environment  # noqa: E402
 import hardlight  # noqa: E402
 import lights  # noqa: E402
@@ -601,6 +602,10 @@ if not ball_only:
             sky["lights"] = lights.forge_lights(level.objects, lights.settings_of(placed.get_elements() if placed else [], environment.plain),
                                                 forge.to_viewer, forge.usable)
             print(f"ISR_COURT_LIGHTS {len(sky['lights'])}", flush=True)
+            # The map's effect objects (its waterfall): where each plays, its scale and colours
+            sky["placedEffects"] = effects.placed(level.objects, effects.settings_of(placed.get_elements() if placed else [], environment.plain),
+                                                  forge.to_viewer, forge.usable)
+            print(f"ISR_COURT_EFFECTS {len(sky['placedEffects'])}", flush=True)
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR

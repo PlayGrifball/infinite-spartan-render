@@ -767,6 +767,20 @@ range; every field is also kept as the file has it under `fields`:
 
 How the game turns these into light (units, falloff, the colours' values) is not read yet.
 
+**Waterfall.** A map's waterfall is Forge effect objects: "Steam Falling Large Unlit" (`1694480405`, effect
+`-590121296`, prt3 `208083685`) stacked down a cliff, and "Water Tubulent Splashes 4x16" (`-106979345`, effect
+`807061757`, prt3 `-1301286196`) at its foot. `effects.py` gives the court's extras `environment.placedEffects`: each
+object's marker (0.2 units up its up, as the beacon's), axes, FX scale (property block `#8/#25` key 7) and primary and
+secondary colours (keys 4 and 6, forge colours; inferred from the beacon, where they match its effect's colours); and,
+with `environment_dump.py --effects <probe tags folder>`, the level environment's `effects`: each particle system read
+from its tags (emitters, rate, lifespan, speed, gravity and drag, size and alpha over life, intensity, tint, the camera
+fades and the distance it is dropped at) and its flipbook as one picture (a 2D array bitmap: steam `631483598`, 15 frames
+of 512 pixels; splash `414382808`, 2 of 1024; laid out in a grid of 256-pixel cells). An array's pixels are the tag's
+last bytes mip by mip, each mip every layer in turn (`bitmap.decode_layers`).
+
+Not read yet: how the FX scale reaches the effect (taken as a uniform scale: positions, sizes and distances), the gravity
+constant the multiplier scales (taken as 4.1667 units/s²), and the optical-flow maps the flipbook's frames blend by.
+
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 
 ## Settings (`Render:` section / `Render__X` environment)

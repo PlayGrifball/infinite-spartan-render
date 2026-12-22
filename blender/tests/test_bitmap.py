@@ -9,7 +9,7 @@ import bitmap
 HEADER = 80
 
 
-def bitmap_tag(width, height, fmt, mips, pixels):
+def bitmap_tag(width, height, fmt, mips, pixels, depth=1, kind=0):
     """A bitm tag as the dump tool's probe writes it: the main struct (0xE8 bytes) with one BitmapData element in a
     block the struct table hangs on its "bitmaps" field, then the pixels as the tag's last bytes."""
     main_size, element = 0xE8, 0x28
@@ -26,6 +26,7 @@ def bitmap_tag(width, height, fmt, mips, pixels):
     struct.pack_into("<HH", data, 0, width, height)
     struct.pack_into("<H", data, 8, fmt)
     data[0xC] = mips
+    data[4], data[6] = depth, kind
     return bytes(head + table + main + data + pixels)
 
 
@@ -125,3 +126,22 @@ def test_bc1_reads_four_colours_or_three_and_transparent_black():
     three = struct.pack("<HHI", 0x0000, 0xFFFF, 0b11100100)  # c0 <= c1: black, white, half, transparent black
     picture = bitmap.decode(bitmap_tag(4, 4, bitmap.BC1, 1, three))
     assert picture[0, :4, 0].tolist() == [0, 255, 128, 0] and picture[0, :4, 3].tolist() == [255, 255, 255, 0]
+
+
+def test_an_array_is_read_mip_by_mip_each_mip_every_layer(monkeypatch):
+    # 8x8 BC7, 2 mips (64 + 16 bytes a layer), 3 layers: mip 0 of each layer first, then mip 1 of each
+    mip0 = [bytes([10 + i]) * 64 for i in range(3)]
+    pixels = b"".join(mip0) + bytes(16) * 3
+    tag = bitmap_tag(8, 8, bitmap.BC7, 2, pixels, depth=3, kind=3)
+    monkeypatch.setattr(bitmap.bc7, "decode", lambda block, w, h: numpy.full((h, w, 4), block[0], numpy.uint8))
+
+    layers = bitmap.decode_layers(tag)
+
+    assert bitmap.layers(tag) == 3
+    assert [int(layer[0, 0, 0]) for layer in layers] == [10, 11, 12]
+    # Not an array (its type is not 3): one picture whatever its depth byte says
+    assert bitmap.layers(bitmap_tag(8, 8, bitmap.BC7, 1, bytes(64), depth=6)) == 1
+    with pytest.raises(ValueError):
+        bitmap.decode_layers(bitmap_tag(64, 64, bitmap.BC7, 2, bytes(10), depth=3, kind=3))
+    with pytest.raises(ValueError):
+        bitmap.decode_layers(bitmap_tag(8, 8, bitmap.BC1, 1, bytes(32), depth=2, kind=3))

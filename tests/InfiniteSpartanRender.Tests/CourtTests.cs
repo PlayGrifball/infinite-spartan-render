@@ -310,11 +310,12 @@ public class CourtTests
     [TestCase("bitmap.py")]
     [TestCase("bc7.py")]
     [TestCase("lights.py")]
+    [TestCase("effects.py")]
     public async Task AChangedCourtScript_OrAnotherEkur_ChangesTheId_SoOldFilesAreNotServed(string file)
     {
         var scripts = Directory.CreateDirectory(Path.Combine(_dir, "scripts")).FullName;
         Directory.CreateDirectory(Path.Combine(scripts, "optimize"));
-        foreach (var name in new[] { "court.py", "forge.py", "rig.py", "environment.py", "ekur.version", "optimize/optimize.mjs", "optimize/package-lock.json", "coating.py", "optimize/extensions.mjs", "hardlight.py", "beams.py", "bitmap.py", "bc7.py", "lights.py" }) await File.WriteAllTextAsync(Path.Combine(scripts, name), "1");
+        foreach (var name in new[] { "court.py", "forge.py", "rig.py", "environment.py", "ekur.version", "optimize/optimize.mjs", "optimize/package-lock.json", "coating.py", "optimize/extensions.mjs", "hardlight.py", "beams.py", "bitmap.py", "bc7.py", "lights.py", "effects.py" }) await File.WriteAllTextAsync(Path.Combine(scripts, name), "1");
         _settings["Render:CourtScriptPath"] = Path.Combine(scripts, "court.py");
         Start();
         var before = await Post();
