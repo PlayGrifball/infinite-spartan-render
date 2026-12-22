@@ -32,7 +32,7 @@ public sealed partial class RenderService
     {
         var script = options.Value.CourtScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "environment.py"), Path.Combine(folder, "ekur.version"), Path.Combine(folder, "post.py"), Path.Combine(folder, "coating.py"), Path.Combine(folder, "hardlight.py"), Path.Combine(folder, "beams.py"), Path.Combine(folder, "bitmap.py"), Path.Combine(folder, "optimize", "optimize.mjs"), Path.Combine(folder, "optimize", "extensions.mjs"), Path.Combine(folder, "optimize", "phone.mjs"), Path.Combine(folder, "optimize", "package-lock.json")), data.Version);
+        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "forge.py"), Path.Combine(folder, "rig.py"), Path.Combine(folder, "environment.py"), Path.Combine(folder, "ekur.version"), Path.Combine(folder, "post.py"), Path.Combine(folder, "coating.py"), Path.Combine(folder, "hardlight.py"), Path.Combine(folder, "beams.py"), Path.Combine(folder, "bitmap.py"), Path.Combine(folder, "bc7.py"), Path.Combine(folder, "optimize", "optimize.mjs"), Path.Combine(folder, "optimize", "extensions.mjs"), Path.Combine(folder, "optimize", "phone.mjs"), Path.Combine(folder, "optimize", "package-lock.json")), data.Version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
     // Courts have a folder of their own in the cache, so a court's id never answers for a Spartan's file.

@@ -2,13 +2,13 @@
 the dumper's research mode writes for the level's light-probe cube map (see the README, "Sky, fog and sun"):
 
     python environment_dump.py <cube bitmap tag .bin> <level tag id> <data folder> [--picture] [--dwsg <dwsg tag .bin>]
-        [--display <rrt bitmap tag .bin> <output lut bitmap tag .bin>] [--beam <tracer bitmap tag .bin> <glow bitmap tag .bin>]
+        [--display <rrt bitmap tag .bin> <output lut bitmap tag .bin>] [--beam <probe tags folder>]
 
 writes <data folder>/environment/<level id>.json, and <level id>.png with --picture (the cube's sides do not join: see the README).
 With --dwsg, the level's Dynamic World State globals (dws.py: its sun, dynamic sky and atmosphere) are in it too, as "dws":
 what the game's sky shader draws with. With --display, the game's SDR display grade (display.py: the table its compute
-shader bakes from the two lookup bitmaps) is in it too, as "display". With --beam, the Forge beacons' beam (beams.py: the
-tracer's numbers and its two pictures) is in it too, as "beam". Needs numpy only."""
+shader bakes from the two lookup bitmaps) is in it too, as "display". With --beam, the Forge beacons' effect (beams.py: its
+loop, systems and pictures, read from bitm_<id>.bin and bitm_<id>_resource_<n>.bin in the folder) is in it too, as "beam". Needs numpy only."""
 import json
 import sys
 from pathlib import Path
@@ -33,6 +33,24 @@ def read_cube(raw, size=SIZE):
     return numpy.stack(faces)
 
 
+def summary(environment):
+    """One short line for the log: each key of the environment and its size as JSON. Never the environment itself: with
+    the display table and the beam's pictures it is megabytes, and a log line over Loki's entry limit (256 KiB) made
+    Alloy drop the whole batch it was in (2026-12-22)."""
+    sizes = ", ".join(f"{key} {len(json.dumps(value))} B" for key, value in environment.items())
+    return f"environment written: {sizes}"
+
+
+def beam_tags(folder):
+    """The beam's bitmaps from the dump tool's probe folder: {id: (tag bytes, [resource chunk bytes])}."""
+    tags = {}
+    for tag_id in beams.BITMAPS.values():
+        tag = (folder / f"bitm_{tag_id}.bin").read_bytes()  # NOSONAR
+        chunks = [p.read_bytes() for p in sorted(folder.glob(f"bitm_{tag_id}_resource_*.bin"))]  # NOSONAR
+        tags[tag_id] = (tag, chunks)
+    return tags
+
+
 def main(argv):
     raw = Path(argv[1]).read_bytes()  # NOSONAR
     level = argv[2]
@@ -49,11 +67,11 @@ def main(argv):
     if "--beam" in argv:
         at = argv.index("--beam")
         # The build's own probe files, like --dwsg
-        environment["beam"] = beams.describe(Path(argv[at + 1]).read_bytes(), Path(argv[at + 2]).read_bytes(), 3.048)  # NOSONAR
+        environment["beam"] = beams.describe(beam_tags(Path(argv[at + 1])), 3.048)
     if png:
         (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR
-    print(json.dumps(environment))
+    print(summary(environment))
 
 
 if __name__ == "__main__":

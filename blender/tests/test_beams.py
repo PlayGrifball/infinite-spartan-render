@@ -1,4 +1,5 @@
 import base64
+import struct
 from types import SimpleNamespace
 
 import numpy
@@ -30,19 +31,54 @@ def test_a_beacon_with_numbers_no_model_can_take_is_left_out():
     assert beams.beacons([beacon((float("nan"), 0.0, 0.0))], forge.to_viewer, forge.usable) == []
 
 
-def test_the_beam_entry_has_the_tracers_numbers_in_meters_and_both_pictures():
-    tracer = bitmap_tag(4, 4, bitmap.BC3, 1, bytes(16))
-    glow = bitmap_tag(2, 2, bitmap.R16_UNORM_RRR0, 1, numpy.full((2, 2), 65535, dtype="<u2").tobytes())
+def test_each_beacon_gives_its_up_axis_in_the_files_axes():
+    found = beams.beacons([beacon((0.0, 0.0, 0.0), up=(0.0, 0.0, 2.0)), beacon((0.0, 0.0, 0.0), up=(1.0, 0.0, 0.0))], forge.to_viewer, forge.usable)
+    # The game's z up is the file's y up; its x is the file's -z (forge.to_viewer)
+    assert found[0]["up"] == pytest.approx([0.0, 1.0, 0.0])
+    assert found[1]["up"] == pytest.approx([0.0, 0.0, -1.0])
 
-    beam = beams.describe(tracer, glow, 3.048)
 
-    assert beam["profileSize"] == pytest.approx(0.08 * 3.048)
-    assert beam["length"] == pytest.approx(0.5 * 25 * 1.5 ** 2 * 3.048)
-    assert beam["uvTiling"] == pytest.approx([0.05 / 3.048, 1.0])
-    assert beam["uvScrolling"] == pytest.approx([-0.15, 0.0])
-    assert (beam["intensity"], beam["blend"], beam["sides"]) == (pytest.approx(50.0), "addSrcTimesSrcAlpha", 4)
-    assert beam["glow"]["size"] == pytest.approx(7.5 * 3.048)
-    for key in ("texture", "glowTexture"):
-        prefix = "data:image/png;base64,"
-        assert beam[key].startswith(prefix)
-        assert base64.b64decode(beam[key][len(prefix):])[:4] == b"\x89PNG"
+def white_tags():
+    """Every bitmap the beam draws with, as a 4 x 4 BC3 tag of one white block."""
+    block = bytes([255, 0]) + bytes(6) + struct.pack("<HHI", 0xFFFF, 0xFFFF, 0)
+    return {tag_id: (bitmap_tag(4, 4, bitmap.BC3, 1, block), []) for tag_id in beams.BITMAPS.values()}
+
+
+def test_the_beam_entry_has_the_effects_loop_rise_colours_systems_and_pictures():
+    beam = beams.describe(white_tags(), 3.048)
+
+    assert beam["loop"] == {"main": 4.0, "delay": 4.0}
+    assert (beam["rise"], beam["unitMeters"]) == (80.0, 3.048)
+    assert beam["colors"]["override1"] == pytest.approx([0.425905, 0.694080, 0.796917])
+    assert [s["name"] for s in beam["systems"]] == ["column", "sparks", "flash", "ball", "ballLayer", "haze"]
+    assert set(beam["pictures"]) == set(beams.BITMAPS)
+    for picture in beam["pictures"].values():
+        assert base64.b64decode(picture.split(",", 1)[1])[:4] == b"\x89PNG"
+
+
+def test_every_function_is_well_formed_and_its_segments_end_at_one():
+    def functions(node):
+        if isinstance(node, dict):
+            if "segments" in node:
+                yield node
+            for value in node.values():
+                yield from functions(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from functions(value)
+
+    found = list(functions(beams.SYSTEMS))
+    assert len(found) > 20
+    for f in found:
+        assert f["of"] in ("age", "system", "random")
+        maxima = [segment[0] for segment in f["segments"]]
+        assert maxima == sorted(maxima) and maxima[-1] == pytest.approx(1.0)
+        assert all(len(segment) == 5 for segment in f["segments"])
+
+
+def test_the_columns_rate_starts_at_its_first_value_and_ends_at_its_last():
+    rate = beams.SYSTEMS[0]["emitters"][0]["rate"]
+    first, last = rate["segments"][0], rate["segments"][-1]
+    # v(0) = 0 -> rate 6; v(1) = 1 -> rate 4 (the curve's own ends)
+    assert first[4] == 0 and sum(last[1:]) == pytest.approx(1.0)
+    assert (rate["min"], rate["max"]) == (6, 4)

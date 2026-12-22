@@ -70,7 +70,7 @@ def test_r16_grey_is_its_value_in_every_channel():
 
 def test_a_format_not_read_here_or_a_short_tag_is_refused():
     with pytest.raises(ValueError):
-        bitmap.decode(bitmap_tag(4, 4, 49, 1, bytes(16)))  # bc7
+        bitmap.decode(bitmap_tag(4, 4, 47, 1, bytes(16)))  # bc6h, not read here
     with pytest.raises(ValueError):
         bitmap.decode(bitmap_tag(4096, 4096, bitmap.BC3, 1, bytes(16)))
 
@@ -84,3 +84,44 @@ def test_the_png_is_rgba_of_the_picture():
     idat = png.index(b"IDAT")
     length = struct.unpack(">I", png[idat - 4:idat])[0]
     assert zlib.decompress(png[idat + 4:idat + 4 + length]) == b"\0" + picture.tobytes()
+
+
+def bc4_block(e0, e1, indices):
+    bits = sum(i << (3 * k) for k, i in enumerate(indices))
+    return struct.pack("<bb", e0, e1) + bits.to_bytes(6, "little")
+
+
+def test_bc5_signed_reads_both_channels_as_128_plus_127_times_the_value():
+    # red: e0 = 127 > e1 = -127, 8 steps (index 2: (6 * 127 - 127) / 7); green: e0 <= e1, 6 steps with -1 and 1 at 6, 7
+    block = bc4_block(127, -127, [0, 1, 2] + [0] * 13) + bc4_block(-128, 0, [0, 6, 7] + [0] * 13)
+    picture = bitmap.decode(bitmap_tag(4, 4, bitmap.BC5_SNORM, 1, block))
+    assert picture[0, :3, 0].tolist() == [255, 1, round(128 + 127 * (6 * 127 - 127) / 7 / 127)]
+    # -128 reads as -127
+    assert picture[0, :3, 1].tolist() == [1, 1, 255]
+    assert (picture[..., 2] == 128).all() and (picture[..., 3] == 255).all()
+
+
+def test_bc7_goes_to_its_decoder():
+    # mode 6 (bit 6 set first): a block whose two endpoints are all zero decodes to black, fully transparent
+    block = bytes([0x40]) + bytes(15)
+    picture = bitmap.decode(bitmap_tag(4, 4, bitmap.BC7, 1, block))
+    assert picture.shape == (4, 4, 4) and picture.max() == 0
+
+
+def test_a_bitmap_in_resource_chunks_takes_the_chunk_of_its_largest_mips_size():
+    tail = bc3_block(0, 0, [0] * 16, 0, 0, [0] * 16)  # the mip tail, black
+    largest = bc3_block(255, 0, [0] * 16, 0xFFFF, 0xFFFF, [0] * 16) * 4  # 8 x 8, white
+    tag = bitmap_tag(8, 8, bitmap.BC3, 2, b"")
+    picture = bitmap.decode(tag, [tail, largest])
+    assert picture.shape == (8, 8, 4) and picture.min() == 255
+    with pytest.raises(ValueError):
+        bitmap.decode(tag, [tail])
+
+
+def test_bc1_reads_four_colours_or_three_and_transparent_black():
+    four = struct.pack("<HHI", 0xFFFF, 0x0000, 0b11100100)  # texels 0..3: white, black, 2/3 white, 1/3 white
+    picture = bitmap.decode(bitmap_tag(4, 4, bitmap.BC1, 1, four))
+    assert picture[0, :4, 0].tolist() == [255, 0, 170, 85] and (picture[0, :4, 3] == 255).all()
+    three = struct.pack("<HHI", 0x0000, 0xFFFF, 0b11100100)  # c0 <= c1: black, white, half, transparent black
+    picture = bitmap.decode(bitmap_tag(4, 4, bitmap.BC1, 1, three))
+    assert picture[0, :4, 0].tolist() == [0, 255, 128, 0] and picture[0, :4, 3].tolist() == [255, 255, 255, 0]

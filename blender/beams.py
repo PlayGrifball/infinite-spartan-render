@@ -1,16 +1,28 @@
 """The beams the Forge "Forerunner Beacon Flare Large" shoots into the sky, for the theater to draw: where each one
-stands on a map (the court's extras) and how its beam looks (the level's environment). Pure.
+stands on a map (the court's extras, beacons) and how its effect plays (the level's environment, describe). Pure.
 
 The chain, read from the tags (TheHaloArchive/TagStructs layouts): Forge object -374294945 -> bloc 1063257294, whose
-attachment is effect -465505411 at the flare model's marker (0, 0, 0.2 model units, its forward turned straight up);
-the effect's first event draws tracer -1175966207 ("tracer"): exact, from that tag, the TRACER values below and its
-bitmap -1520873208 (512 x 64, BC3, the streak in its alpha); its generator efge 977843245 draws camera-facing glows
-with bitmap 1764148829 (64 x 64, r16 grey) at the marker.
+attachment is effect -465505411 at the flare model's marker (0, 0, 0.2 model units, its x turned straight up).
 
-INFERRED (no tag gives them; matched to the game's pictures, see Grif's tower beam): the beam's length (the tracer's
-profiles live 1.5 s and accelerate at 25 units/s^2 from rest: 0.5 * 25 * 1.5^2 = 28 units at the tip), its colour
-(every colour in the effect is white; the Forge object's default colours are named, not given), and that it rises
-straight up from the marker."""
+The effect (exact, from its tags, its GPU shaders' DXIL and the executable; units are the game's, 3.048 m each, and
+seconds): event "main" plays 4 s, then "delay" 4 s, looping. Over "main" every particle system's emitter rides the
+marker's up axis from 0 to 80 units (the column's from 2.5 to 82.5) by "system age", which is the event's age over
+its duration (exe 0x1405824ac: t / 4 s; 1 once "main" is over). Each system's property curves are the game's own
+functions (segments of cubics and a range), of particle age (0..1 over its life), system age or a per-particle random
+number. The systems drawn here, with their pictures and pixel shaders:
+- column (PS7, prt3 2021781256): two world-space emitters dropping velocity-aligned streaks (sprite 16 x 2 units)
+  that fall back down the axis at 2..4 units/s with drag 0.2; the streak bitmap -62213848 is read twice (colour and
+  alpha, its red channel), its UVs warped by distortion bitmap 1743576194 (BC5 signed, strength 0.1, sliding
+  (0.5 t, -0.5 t) at half scale in u); drawn without the camera's exposure.
+- sparks (PS6, prt3 -1361917313): 12 a unit of the emitter's rise, 0.25..0.5 units/s, bitmap -217593546.
+- base flash (PS5, prt3 123214818): one at the marker, bitmap -217593546.
+- ball (PS2 prt3 1627651573, PS3 prt3 80701847) and haze (PS4 prt3 21216632): one sphere each (pmdf -556104262,
+  radius 0.1 x size) at the emitter, fresnel-faded; bitmaps 182339382 / 1114614664 (PS2), -72222524 (PS3), 10098 (PS4).
+Colours: the Forge object's default colours (forg 81 "forge colors"): override 1 forge_color_lightblue, override 2
+forge_color_azul; which override is which is INFERRED (the object names primary and secondary, the effect 1 and 2).
+
+Not described: the tracer -1175966207 (its spawn rate, size scale and start velocity are set by CPU code not found)
+and the small glows PS0/1, PS8-PS14. G (the particles' size and step scale, set by CPU code) is taken as 1."""
 import base64
 import math
 
@@ -19,18 +31,102 @@ import bitmap
 BEACON = -374294945
 # The flare model's marker, model units above its origin along the object's up
 MARKER_UP = 0.2
-TRACER = {
-    "sides": 4, "profileSize": 0.08, "profileLifespan": 1.5, "acceleration": 25.0, "intensity": 50.0, "alpha": 1.0,
-    "uvTiling": [0.05, 1.0], "uvScrolling": [-0.15, 0.0], "blend": "addSrcTimesSrcAlpha",
-}
-GLOW = {"size": 7.5, "intensity": 150.0}
-# INFERRED: the tip's rise from rest over the profile's life (see the top)
-LENGTH = 0.5 * TRACER["acceleration"] * TRACER["profileLifespan"] ** 2
+# The effect's two events (s) and the emitters' rise along the marker's up axis (units)
+LOOP = {"main": 4.0, "delay": 4.0}
+RISE = 80.0
+# forg 81 "forge colors": the Forge object's default primary (lightblue) and secondary (azul) colours
+COLORS = {"override1": [0.425905, 0.694080, 0.796917], "override2": [0.0, 0.163641, 0.487765]}
+# The bitmaps the systems draw with, by name
+BITMAPS = {"streak": -62213848, "distortion": 1743576194, "spark": -217593546, "ballBase": 182339382,
+           "ballAlpha": 1114614664, "ballLayer": -72222524, "haze": 10098}
+
+
+def cubic(maximum, c3, c2, c1, c0):
+    """A function segment, the game's type 7: c3 x^3 + c2 x^2 + c1 x + c0 for x up to `maximum`."""
+    return [maximum, c3, c2, c1, c0]
+
+
+def function(lo, hi, segments, of="age", clamp=True):
+    """A property: lerp(lo, hi, v), v the first segment whose maximum x reaches saturate(input), clamped 0..1 when the
+    function's flag says (bit 2: every function here). `of`: "age" (the particle's, 0..1 over its life), "system"
+    (the system age) or "random" (a random number a particle)."""
+    return {"min": lo, "max": hi, "of": of, "clamp": clamp, "segments": segments}
+
+
+def constant(value):
+    return function(value, value, [cubic(1.0, 0, 0, 0, 0)], clamp=False)
+
+
+def ranged(lo, hi):
+    """A ranged constant: lerp(lo, hi, a random number a particle)."""
+    return function(lo, hi, [cubic(1.0, 0, 0, 1, 0)], of="random")
+
+
+# Each system's numbers as its prt3 and the effect's emitters set them (lengths in units, times in s)
+SYSTEMS = [
+    {
+        "name": "column", "prt3": 2021781256, "space": "world", "emitters": [
+            {"color": "override1", "rate": function(6, 4, [cubic(0.388333, 1.656371, -7.917627, 5.4, 0), cubic(1.0, 0, 0, 0, 1)], of="system")},
+            {"color": "override2", "rate": function(4, 3, [cubic(0.255, 19.189102, -25.165142, 9.090909, 0), cubic(1.0, 0, 0, 0, 1)], of="system")},
+        ],
+        "path": [2.5, 82.5], "speed": ranged(-4, -2), "drag": 0.2, "lifespan": ranged(1, 2),
+        "size": constant(1.0), "sprite": [-8, -1, 16, 2], "billboard": "velocity",
+        "scaleX": function(0.1, 1, [cubic(0.345, -26.555241, 9.92152, 2.636364, 0), cubic(1.0, 0, 0, 0, 1)], of="system"),
+        "scaleY": {"min": 1, "max": 1.75, "of": "age", "ranged": True,
+                   "fB": [cubic(0.208333, 5.663658, -5.173529, 0, 1), cubic(0.466667, 27.741173, -26.607059, 6.055958, 0.468986), cubic(1.0, 0, 0, -0.6, 0.6)],
+                   "fA": [cubic(0.471667, 7.452863, -4.968647, -0.558305, 0.73), cubic(1.0, 0, 0, -0.271293, 0.271293)]},
+        "intensity": function(1, 100, [cubic(0.513333, -0.452596, 3.643954, -3.55, 1), cubic(1.0, 0.041969, -0.066292, -0.131785, 0.156108)]),
+        "alpha": function(0, 1, [cubic(0.205, -232.149902, 71.386108, 0, 0), cubic(1.0, 3.980418, -7.194605, 2.447957, 0.76623)]),
+        "alpha2": function(0, 1, [cubic(0.185, -81.173256, 32.548126, 0, 0), cubic(0.65, 9.52471, -15.886428, 8.608357, -0.50914),
+                                  cubic(1.0, 0, 0, 0.028571, 0.971429)], of="system"),
+        "rotation": 0.5,
+        "pixel": {"base": "streak", "alpha": "streak", "red": True, "distortion": "distortion", "distortionStrength": 0.1,
+                  "distortionScale": [0.5, 1.0], "distortionSlide": [-0.5, 0.5], "exposed": False},
+    },
+    {
+        "name": "sparks", "prt3": -1361917313, "space": "world", "emitters": [{"color": "override2", "perUnit": 12}],
+        "path": [0, RISE], "speed": ranged(0.25, 0.5), "spray": {"radius": 0.34, "angle": 90}, "drag": 0, "lifespan": ranged(1, 1.5),
+        "size": ranged(0.02, 0.05), "scale": function(0, 1, [cubic(1.0, 2, -3, 0, 1)]), "sprite": [-1, -1, 2, 2], "billboard": "camera",
+        "intensity": function(1, 15, [cubic(1.0, -0.349207, 1.460318, -2.111112, 1)]),
+        "alpha": function(0, 1, [cubic(1.0, 0.552631, -1.552631, 0, 1)]),
+        "rotation": ranged(0, 0.1),
+        "pixel": {"base": "spark", "alpha": "spark", "red": True, "exposed": False},
+    },
+    {
+        "name": "flash", "prt3": 123214818, "space": "local", "emitters": [{"color": "override2", "count": 1}],
+        "path": [0, 0], "lifespan": constant(1.0),
+        "size": function(0.55, 1.25, [cubic(1.0, 0.205128, -1.410257, 2.205128, 0)]), "sprite": [-1, -1, 2, 2], "billboard": "marker",
+        "intensity": function(50, 1200, [cubic(1.0, -0.923078, 2.846156, -2.923078, 1)]),
+        "alpha": function(0, 1, [cubic(1.0, 0, 0, -1, 1)]),
+        "pixel": {"base": "spark", "alpha": "spark", "red": True, "exposed": False},
+    },
+    {
+        "name": "ball", "prt3": 1627651573, "space": "local", "emitters": [{"color": "override1", "count": 1}],
+        "path": [0, RISE], "lifespan": constant(2.0), "size": constant(7.5), "model": "sphere",
+        "intensity": constant(150.0), "alpha": constant(1.0),
+        "pixel": {"base": "ballBase", "baseTransform": [1, -0.8, 0, -0.4], "alpha": "ballAlpha", "alphaTransform": [2, 1, 0, 0],
+                  "red": True, "scrollV": "alpha", "distortion": "distortion", "distortionScale": [2, 2], "distortionSlide": [-0.5, 0],
+                  "baseDistortion": 0.05, "alphaDistortion": 0.02, "fresnel": [2, 3], "exposed": True},
+    },
+    {
+        "name": "ballLayer", "prt3": 80701847, "space": "local", "emitters": [{"color": "override1", "count": 1}],
+        "path": [0, RISE], "lifespan": constant(2.0), "size": constant(7.5), "model": "sphere",
+        "intensity": constant(50.0), "alpha": constant(1.0),
+        "pixel": {"base": "ballLayer", "baseTransform": [1.5, 1, 0, 0], "scrollV": "base", "distortion": "distortion",
+                  "distortionScale": [2, 2], "distortionSlide": [-0.5, 0], "baseDistortion": 0.02, "fresnel": [2, 4], "exposed": True},
+    },
+    {
+        "name": "haze", "prt3": 21216632, "space": "local", "emitters": [{"color": "override1", "count": 1}],
+        "path": [0, RISE], "lifespan": constant(4.0), "size": constant(16.0), "scaleX": constant(2.0), "model": "sphere",
+        "intensity": constant(1.0), "alpha": constant(0.2),
+        "pixel": {"base": "haze", "fresnel": [1, 8], "exposed": True},
+    },
+]
 
 
 def beacons(objects, to_viewer, usable):
-    """Where each Large Beacon's beam starts: [{"position": [x, y, z]}] in the file's axes and meters (the marker,
-    MARKER_UP along the object's own up)."""
+    """Where each Large Beacon's effect stands: [{"position": [x, y, z], "up": [x, y, z]}] in the file's axes and meters
+    (the marker, MARKER_UP along the object's own up, and that up)."""
     out = []
     for item in objects:
         if getattr(item, "global_id", None) != BEACON or not usable(item):
@@ -39,22 +135,22 @@ def beacons(objects, to_viewer, usable):
         norm = math.sqrt(sum(v * v for v in up)) or 1.0
         scale = float(item.scale[2]) if len(item.scale) > 2 else 1.0
         engine = [float(p) + u / norm * MARKER_UP * scale for p, u in zip(item.position, up)]
-        out.append({"position": [round(v, 4) for v in to_viewer(engine)]})
+        origin = to_viewer((0.0, 0.0, 0.0))
+        axis = [a - b for a, b in zip(to_viewer([u / norm for u in up]), origin)]
+        length = math.sqrt(sum(v * v for v in axis)) or 1.0
+        out.append({"position": [round(v, 4) for v in to_viewer(engine)], "up": [round(v / length, 6) for v in axis]})
     return out
 
 
-def describe(tracer_tag, glow_tag, meters):
-    """The environment's "beam" entry: the tracer's numbers (TRACER, in the file's meters where they are lengths),
-    the inferred length, and its two pictures as PNG data URIs."""
-    picture = bitmap.encode_png(bitmap.decode(tracer_tag))
-    glow = bitmap.encode_png(bitmap.decode(glow_tag))
+def describe(tags, meters):
+    """The environment's "beam" entry: the effect's loop, rise and colours, its systems (SYSTEMS) and their pictures
+    as PNG data URIs, from `tags`: {bitmap id: (tag bytes, [resource chunk bytes])}. Lengths stay in the game's units;
+    `meters` is one unit in the file's meters."""
+    pictures = {}
+    for name, tag_id in BITMAPS.items():
+        tag, resources = tags[tag_id]
+        pictures[name] = "data:image/png;base64," + base64.b64encode(bitmap.encode_png(bitmap.decode(tag, resources))).decode()
     return {
-        **TRACER,
-        "profileSize": TRACER["profileSize"] * meters,
-        "length": LENGTH * meters,
-        "uvTiling": [TRACER["uvTiling"][0] / meters, TRACER["uvTiling"][1]],
-        "glow": {"size": GLOW["size"] * meters, "intensity": GLOW["intensity"]},
-        "texture": "data:image/png;base64," + base64.b64encode(picture).decode(),
-        "glowTexture": "data:image/png;base64," + base64.b64encode(glow).decode(),
-        "source": "trac -1175966207 (bitm -1520873208), efge 977843245 (bitm 1764148829) of effe -465505411",
+        "unitMeters": meters, "loop": LOOP, "rise": RISE, "colors": COLORS, "systems": SYSTEMS, "pictures": pictures,
+        "source": "effe -465505411 (Forge object -374294945); see the render README, \"Tower beams\"",
     }
