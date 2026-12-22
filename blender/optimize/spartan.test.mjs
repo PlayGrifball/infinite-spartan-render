@@ -8,6 +8,7 @@ import { Document, Logger } from '@gltf-transform/core';
 import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
 import { boxShrink, kindsOf, shrinkPicture, shrinkPictures, shrunkSize } from './phone.mjs';
+import { plain } from './plain.mjs';
 import { compress, ENERGY_SWORD, EnergySword, EnergySwordExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension, io, PHONE_SIDE, texturePlaces, withoutCoatings } from './spartan.mjs';
 
 const SCRIPT = new URL('./spartan.mjs', import.meta.url).pathname;
@@ -249,4 +250,17 @@ test('the phone copy wears one material where the coatings split it: one draw, n
   const primitives = document.getRoot().listNodes().find((n) => n.getName() === 'body').getMesh().listPrimitives();
   assert.equal(primitives.length, 1);
   assert.equal(primitives[0].getAttribute('POSITION').getCount(), 6, 'both halves kept');
+});
+
+test('a compressed model\'s plain copy has no meshopt to decode, the same meshes, and its extensions', async () => {
+  const document = await roundTrip(await coated());
+  await compress(document);
+  const compressed = await io().readBinary(await io().writeBinary(document));
+
+  const copy = await io().readBinary(await io().writeBinary(await plain(compressed)));
+
+  assert.ok(!copy.getRoot().listExtensionsUsed().some((e) => e.extensionName === 'EXT_meshopt_compression'));
+  assert.ok(copy.getRoot().listMaterials().find((m) => m.getName() === 'body').getExtension(INFINITE_COATING), 'the coating kept');
+  assert.deepEqual([...copy.getRoot().listNodes().find((n) => n.getName() === 'body').getMesh().listPrimitives()[0].getAttribute('POSITION').getArray()],
+    [0, 0, 0, 1, 0, 0, 0, 1, 0]);
 });
