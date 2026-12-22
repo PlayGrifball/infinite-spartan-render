@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Document, Logger } from '@gltf-transform/core';
 import { PNG } from 'pngjs';
+import { HARD_LIGHT, HardLight, HardLightExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension } from './extensions.mjs';
 import { decompose, drawCalls, farGroups, groundDistance, instanceFar, io, optimize, PHONE_SIDE, pictureSize } from './optimize.mjs';
 
 const SCRIPT = new URL('./optimize.mjs', import.meta.url).pathname;
@@ -128,13 +129,14 @@ test('with --phone, the court also gets a copy whose pictures are phone sized; t
   const document = court([[200, 0]]);
   // one real picture larger than a phone keeps (the rest are headers alone, 128 x 64)
   const big = new PNG({ width: 512, height: 512 });
-  big.data.fill(200);
+  // not one colour: a phone copy's pruning makes a picture of one colour its material's factor
+  big.data.forEach((_, i) => { big.data[i] = (i * 7) % 256; });
   document.getRoot().listMaterials()[0].setBaseColorTexture(document.createTexture('big').setMimeType('image/png').setImage(new Uint8Array(PNG.sync.write(big))));
   const source = join(dir, 'in.glb'), target = join(dir, 'out.glb'), phone = join(dir, 'phone.glb');
   writeFileSync(source, await io().writeBinary(document));
 
   const said = execFileSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--phone', phone], { encoding: 'utf8' });
-  assert.match(said, /^ISR_COURT_PHONE bytes \d+ pictures_shrunk 1$/m);
+  assert.match(said, /^ISR_COURT_PHONE bytes \d+ pictures_shrunk 1 coatings_left_out 0$/m);
   const sides = async (file) => (await io().read(file)).getRoot().listTextures().map((t) => pictureSize(Buffer.from(t.getImage()))[0]).sort((a, b) => a - b);
   assert.equal(Math.max(...await sides(target)), 512, 'the court itself keeps its pictures');
   assert.equal(Math.max(...await sides(phone)), PHONE_SIDE);
@@ -142,4 +144,39 @@ test('with --phone, the court also gets a copy whose pictures are phone sized; t
 
   const usage = spawnSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--phone'], { encoding: 'utf8' });
   assert.notEqual(usage.status, 0);
+});
+
+test('with --phone, the court keeps its coatings and hard lights with their pictures, and the phone copy leaves them out', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'optimize-'));
+  const document = court([[200, 0]]);
+  document.createExtension(InfiniteCoatingExtension);
+  const noise = (side) => {
+    const png = new PNG({ width: side, height: side });
+    png.data.forEach((_, i) => { png.data[i] = (i * 13) % 256; });
+    return new Uint8Array(PNG.sync.write(png));
+  };
+  const coating = new InfiniteCoating(document.getGraph()).setDef({ texCoord: 1, swatchTexCoord: 0, density: [1, 1], zones: [{ on: true }] });
+  coating.setTexture('textures.mask0', document.createTexture('mask0').setMimeType('image/png').setImage(noise(64)));
+  coating.setTexture('zones.0.gradient', document.createTexture('tile').setMimeType('image/png').setImage(noise(64)));
+  document.getRoot().listMaterials().find((m) => m.getName() === 'floor-material').setExtension(INFINITE_COATING, coating);
+  document.createExtension(HardLightExtension);
+  const light = new HardLight(document.getGraph()).setDef({ texCoord: 0, texCoord1: 1, scaleTexCoord: 2, values: { Global_Opacity: [0.5] } });
+  light.setTexture('textures.pattern', document.createTexture('glyphs').setMimeType('image/png').setImage(noise(64)));
+  document.getRoot().listMaterials().find((m) => m.getName() === 'wall-material').setExtension(HARD_LIGHT, light);
+  const source = join(dir, 'in.glb'), target = join(dir, 'out.glb'), phone = join(dir, 'phone.glb');
+  writeFileSync(source, await io().writeBinary(document));
+
+  const said = execFileSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--phone', phone], { encoding: 'utf8' });
+
+  assert.match(said, /coatings_left_out 2$/m);
+  const floorOf = async (file) => (await io().read(file)).getRoot().listMaterials().find((m) => m.getName() === 'floor-material');
+  const kept = (await floorOf(target)).getExtension(INFINITE_COATING);
+  assert.deepEqual([kept.getDef().texCoord, kept.getDef().swatchTexCoord, kept.listPlaces().sort()], [1, 0, ['textures.mask0', 'zones.0.gradient']]);
+  assert.equal((await floorOf(phone)).getExtension(INFINITE_COATING), null);
+  const wallOf = async (file) => (await io().read(file)).getRoot().listMaterials().find((m) => m.getName() === 'wall-material');
+  const lit = (await wallOf(target)).getExtension(HARD_LIGHT);
+  assert.deepEqual([lit.getDef().values.Global_Opacity, lit.getDef().scaleTexCoord, lit.listPlaces()], [[0.5], 2, ['textures.pattern']]);
+  assert.equal((await wallOf(phone)).getExtension(HARD_LIGHT), null);
+  const names = async (file) => (await io().read(file)).getRoot().listTextures().map((t) => t.getName());
+  assert.ok(!(await names(phone)).some((n) => ['mask0', 'tile', 'glyphs'].includes(n)), 'the phone copy has none of their pictures');
 });

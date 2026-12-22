@@ -907,6 +907,12 @@ def test_the_export_carries_only_the_bake_unwrap_and_renders_with_it():
     assert layers.names == ["UV0", ".uv_select_vert", "bake"]
     assert layers.render == "bake"
 
+    # A coated Forge object keeps UV0 and UV1, in their order
+    layers = Layers(["UV0", ".uv_select_vert", "UV1", "UV2", "bake"])
+    rig.keep_only_uv(layers, "bake", also=("UV0", "UV1"))
+    assert layers.names == ["UV0", ".uv_select_vert", "UV1", "bake"]
+    assert layers.render == "bake"
+
 
 def test_a_big_weapon_keeps_the_full_texture_size():
     # The gravity hammer is big on screen: at half size its baked texture is a blur

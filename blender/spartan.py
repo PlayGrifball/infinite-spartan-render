@@ -721,31 +721,6 @@ def blade_png(bitmap, size, folder):
 COATINGS = infinite_coating.Table()
 
 
-def coating_picture(name, size, folder, jpeg):
-    """An Ekur picture (by name) for the GLB's coating, no larger than `size`, as a PNG or (`jpeg`) a JPEG: read from its
-    file, as Ekur loaded it, and written to `folder`. None for one without a file."""
-    image = bpy.data.images.get(name)
-    path = Path(bpy.path.abspath(image.filepath)) if image is not None and image.filepath else None
-    if path is None or not path.is_file():
-        print(f"ISR_COATING_MISSING {name}", flush=True)
-        return None
-    img = bpy.data.images.load(str(path), check_existing=False)
-    try:
-        w, h = img.size
-        fit = rig.fit_size(w, h, size)
-        if fit == (w, h) and path.suffix.lower() == ".png" and not jpeg:
-            return path.read_bytes()
-        if fit != (w, h):
-            img.scale(*fit)
-        scaled = folder / f"coating-{re.sub(r'[^A-Za-z0-9._-]+', '-', name)}-{size}.{'jpg' if jpeg else 'png'}"
-        img.filepath_raw = str(scaled)
-        img.file_format = "JPEG" if jpeg else "PNG"
-        img.save(quality=95)
-        return scaled.read_bytes()
-    finally:
-        bpy.data.images.remove(img)
-
-
 def bake_to_plain_materials(size):
     # Ekur's shader graph is not glTF-exportable: bake what it shows into plain textures on a Principled BSDF.
     sc.render.engine = "CYCLES"
@@ -841,7 +816,7 @@ def export_model(path, objects, texture, kind, **options):
     with tempfile.TemporaryDirectory(prefix="isr-coating-") as folder:
         # NOSONAR below: path is the render job's own output path, given by the service, which the exporter just wrote
         glb.write_bytes(infinite_coating.add_coatings(glb.read_bytes(), COATINGS.coatings, infinite_coating.texcoord(meshes),  # NOSONAR
-                                                      lambda name, k: coating_picture(name, sizes[k], Path(folder), k in infinite_coating.JPEG_KINDS),
+                                                      lambda name, k: rig.coating_picture(bpy, name, sizes[k], folder, k in infinite_coating.JPEG_KINDS),
                                                       rig._Embedder, rig._glb_chunks, rig._glb))
     if blades:
         # NOSONAR below: path is the render job's own output path, given by the service, which the exporter just wrote

@@ -227,6 +227,7 @@ as the game does (Grif's `infiniteCoating.ts` is a port of Ekur's Halo Infinite 
 | key | |
 |---|---|
 | `texCoord` | the texture coordinate set the coating is read through: the game's `UV0`, kept beside the bake unwrap. Blender's exporter writes every UV layer, layer i as `TEXCOORD_i`, so it is `UV0`'s place among the mesh's layers |
+| `swatchTexCoord` | a court's only: the set the swatches are read through when it is another than `texCoord`'s (below) |
 | `textures` | the part's `asg` (ambient occlusion, scratches, grime), `mask0` and `mask1` (zones 2-4, 5-7) and `normal`, as texture indices |
 | `density`, `offset` | the part's texel density (how often a swatch repeats over `UV0`) and offset |
 | `grime`, `scratch`, `ao`, `detailNormals` | the coating's grime and scratch amounts, the AO strength, and whether the swatches' normal maps are drawn |
@@ -237,6 +238,35 @@ Which coating a face wears is kept through the bake and the light model's and th
 The pictures are Ekur's own files, scaled: masks at 512, normal maps at 1024 and swatches at 512, in every model (the
 light model is a desktop's: a phone takes its copy, which has no coating). Normal maps are JPEG; masks and swatch patterns
 stay PNG, their channels being data each of their own that JPEG's colour subsampling would blur together.
+
+A court carries the coatings of its baked surfaces whose nearest object stands within 60 m of the court's centre
+(`forge.coated`): a Forge block is the layered shader too, and its look is mostly a swatch the game repeats about once a
+meter (the floor's tiles, each with its groove), which a bake of a floor 94 m long spreads a few texels over and draws as
+one flat grey. A Forge object's own pictures (masks, ASG, normal map) unwrap all of it once through its `UV1`, which
+Ekur's Forge import makes the layer a material reads; its swatches name `UV0`. So a coated court mesh keeps `UV0`,
+`UV1` and the bake's layer, in that order: `swatchTexCoord` 0, `texCoord` 1, the bake 2. A court's masks are kept at
+1024 (one picture holds a whole block's trims); its phone copy leaves the coatings out with their pictures.
+
+## Hard light
+
+A Forge light bridge (the court's see-through walls) is two layers the game draws with shaders Ekur has no reader
+for: the panel's hard light (shader 1814234000) and a light beam added over it (1924643363). Without more, each is one
+flat see-through colour (`forge.bridge_look`, `forge.beam_look`, from the dump tool's probe). Their materials also carry
+the `PLAYGRIFBALL_hard_light` extension (`blender/hardlight.py`), for a viewer to draw them as the game does (Grif's
+`hardLight.ts` ports both shaders' forward passes, read from their bytecode: the `shbc` tags the dump tool's probe writes
+at `--probe-depth 1`, whose `$Globals` layout names every field):
+
+| key | |
+|---|---|
+| `shader` | `hardLight` or `lightBeam` |
+| `texCoord`, `texCoord1`, `scaleTexCoord` | the sets the layer is read through: UV0, UV1 and the object's scales per face (a beam reads UV0 alone, which all three name) |
+| `values` | the shader's fields by their names in its buffer (`forge.HARD_LIGHT_FIELDS`, `forge.LIGHT_BEAM_FIELDS`), each a list of numbers |
+| `textures` | its pictures by slot: `pattern`, `circuits`, `energy`, `uvd`, `edgeNoise`, `border`; a beam's `diffuse1`, `diffuse2`, `mask`, `alpha`, `uvd` |
+
+The hard light tiles its pattern, circuits and energy as large as the object is scaled: the shader scales UV0 about its
+middle by the two of the object's scales the face spans (`hardlight.face_scale`). That is per face and per placed object,
+so each hard light panel has a mesh of its own, with the two scales as a UV layer. The game's colours are before its
+camera's exposure, which the file does not carry. The phone copy leaves the extension out.
 
 ## First person
 
@@ -657,6 +687,49 @@ after the export (`environment.py`); a level without them in the data folder has
 | `fogg` (656 bytes): floats at 256 to 272 (30, then 1.109, 1.297, 1.222, 1), 304 to 320 (40, 0.1, 100), 320 to 332 (0.601, 0.903, 1.508, 1), 608 to 620 (0.1176, 0.1406, 0.15, 1) | raw | guess: they look like distances and colours, no field is named and none was exported |
 | `LigS` (3624 bytes) | raw | no values of use: floats of 1, 4 and 0 and padding, both settings of the canvas equal but for their id |
 | `dwsg` (the dynamic sky's time-of-day graph, 7428 bytes) | raw | not decoded: it holds the runtime sky (sun colour 1, 0.947, 0.807 at 880 is a guess) |
+
+**The game's sky.** The sky Halo Infinite draws is its Dynamic World State's: the sky shader
+(`sky_atmospheric_scattering_rendering`, a Bruneton & Neyret atmosphere over lookup tables the game builds at load) fed by
+the level's `dwsg` and what the map sets. The environment carries both, for a viewer to draw that sky:
+
+- `dws` (with `environment_dump.py --dwsg`, `blender/dws.py`): the level's dynamic sun (`color`, `intensity`,
+  `timeOfDayAngle`, `latitudeModifier`, `azimuth`, `seasonModifier`, `size`...), dynamic sky (tints, axis colours,
+  `intensity`) and atmosphere (`sunDiskSize`, `atmosphereDensity`, `aerosolDensity`, `ozoneContribution`,
+  `rayleighScale`, `mieScale`, the Rayleigh and Mie tints and strengths, `autoExposureScalar`, the falloffs). Exact:
+  read at TheHaloArchive/TagStructs' offsets, the tag's struct table checked.
+- `mapLighting` (`environment.map_lighting`): the map's Light & Atmosphere settings (`#1/#39`), named after the game's
+  own Forge menu (the Lua tag `forge_menu_mapproperties_dws`: its entries' names and ranges, in menu order). The map file
+  numbers its fields; each name is matched by order, type and range, so the matches are not all equally sure, and every
+  field is also kept as the file has it under `fields`:
+
+| Name | Field | Test map | Evidence |
+|------|-------|----------|----------|
+| `sunIntensity` | #0 | 5 | the menu's first entry; equals the dwsg's sun intensity |
+| `sunColorIndex` | #1 | 103 | an index into a Forge colour palette, like the menu's colour entries; which palette is not confirmed |
+| `sunDirection.yaw`, `.pitch` | #2 | 210, 35 | the menu's third entry, a pair; azimuth yaw + 180 matches the sun in the game's own picture of the map, which is not confirmed |
+| `lightBounceIntensity`, `skyLightIntensity` | #3, #5 | 0.5, 100 | menu order |
+| `windDirection`, `windSpeed` | #9, #10 | pitch 90, 1 | equal the dwsg's wind |
+| `skyRendering` (`rayleighIntensity`, `mieIntensity`, `tintIndex`) | #16, #17, #18 | 25, 100, 1 | the menu ("Sky Intensity uses Rayleigh, Sun Intensity uses Mie", 0..100); #13..#17 may instead be volumetric fog |
+| `atmosphericFog` | #31..#38 | 5, 300, 1, 1500, 5, 5, 120, 0.5 | the menu's order and ranges exactly; 1 and 0.5 equal the dwsg's |
+
+Not named yet: #11, #12 (sets), #23, #24, #27, #30, and `#1/#28`, `#29`, `#46`. How the game turns these into its
+shader's constants (the sun's colour and direction, the exposure, the lookup tables' parameters) is native code, being
+traced.
+
+**Display transform.** The game turns its HDR picture into the SDR one with a 32^3 table (PQ in, PQ out) that a compute
+shader (`cs` 1302639880, entry 0 of `exsh` 19) bakes from two 33^3 lookup bitmaps, the "Reference Rendering Transform"
+(`bitm` -83272743) and the "HDR Output LUT" (`bitm` -1386738012), through a grading (exposure, saturation, contrast,
+lift, gamma, gain), a luminance bend `(0.43 Y) ** (1 / 1.3)` in xyY and a soft shoulder above 0.65 of sRGB.
+`blender/display.py` ports that shader's DXIL and `environment_dump.py --display <rrt tag> <output lut tag>` writes the
+table as `display` in the environment: `size` 32, `encoding` `uint16-le-rgb` (`lut` is base64 of `round(o * 65535)` as
+little-endian uint16 RGB, R fastest, then G, then B), `paperWhite` 200, `shoulder` and `source`. A viewer samples it
+trilinearly at texel coordinate `pq * 31` (each texel is the input id / 31, so this is by construction; clamped), with the input the PQ code value of the scene's
+linear colour (1 = paper white = 200 nits): `pq = PQ(linear * 200 / 10000)`; the result is PQ, back to linear with
+`PQinv(o) * 10000 / 200`. The bitmaps are plain tags whose last 33 * 33 * 33 * 4 bytes are R10G10B10A2 texels. Exact: the
+arithmetic and sampling. Inferred (the host's constant buffers are not in the listing): that the runtime grading is the
+Forge level's defaults (weight 1, exposure 0, saturation 1, contrast 1, lift 0, gamma 1, gain 1), paper white 200, the
+sampling scales 32 / 33, and that the shader's last colour matrix and brightness exponent are the identity. The
+shader's debug switch (HDR debug output) is not ported.
 
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 
