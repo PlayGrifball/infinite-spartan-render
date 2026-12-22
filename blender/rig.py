@@ -1102,12 +1102,39 @@ def read_through(tree, texture, uv_map):
 
 
 def keep_only_uv(layers, name, also=None):
-    # The export carries the bake unwrap, which the baked textures are read through, and `also` (the game's UV0, which
-    # the coating is read through: coating.py) when given. Blender lists its own edit-mode data (.uv_select_vert, ...)
-    # among the layers; that is not a UV map and stays. A removal shifts the layers after it, so each one is looked up afresh.
-    while extra := next((x for x in layers if x.name not in (name, also) and not x.name.startswith(".")), None):
+    # The export carries the bake unwrap, which the baked textures are read through, and `also` (a name, or several:
+    # the game's UV0, and a Forge object's UV1, which the coating is read through: coating.py) when given. Blender lists
+    # its own edit-mode data (.uv_select_vert, ...) among the layers; that is not a UV map and stays. A removal shifts
+    # the layers after it, so each one is looked up afresh. The layers kept stay in their order.
+    kept = {name, *((also,) if isinstance(also, str) else (also or ()))}
+    while extra := next((x for x in layers if x.name not in kept and not x.name.startswith(".")), None):
         layers.remove(extra)
     layers.get(name).active_render = True
+
+
+def coating_picture(bpy, name, size, folder, jpeg):
+    """An Ekur picture (by name) for a GLB's coating (coating.py), no larger than `size`, as a PNG or (`jpeg`) a JPEG:
+    read from its file, as Ekur loaded it, and written to `folder`. None for one without a file."""
+    image = bpy.data.images.get(name)
+    path = Path(bpy.path.abspath(image.filepath)) if image is not None and image.filepath else None
+    if path is None or not path.is_file():
+        print(f"ISR_COATING_MISSING {name}", flush=True)
+        return None
+    img = bpy.data.images.load(str(path), check_existing=False)
+    try:
+        w, h = img.size
+        fit = fit_size(w, h, size)
+        if fit == (w, h) and path.suffix.lower() == ".png" and not jpeg:
+            return path.read_bytes()
+        if fit != (w, h):
+            img.scale(*fit)
+        scaled = Path(folder) / f"coating-{re.sub(r'[^A-Za-z0-9._-]+', '-', name)}-{size}.{'jpg' if jpeg else 'png'}"
+        img.filepath_raw = str(scaled)
+        img.file_format = "JPEG" if jpeg else "PNG"
+        img.save(quality=95)
+        return scaled.read_bytes()
+    finally:
+        bpy.data.images.remove(img)
 
 
 def part_texture_size(size, weapon, extent, body_height):

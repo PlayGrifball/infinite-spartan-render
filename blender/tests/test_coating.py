@@ -232,6 +232,19 @@ def test_the_coatings_uv_set_is_uv0s_place_among_the_layers_as_the_exporter_writ
         coating.texcoord([layers("UV0", "bake"), layers("bake", "UV0")])
 
 
+def test_a_layers_place_is_the_same_in_every_mesh_or_said_to_differ():
+    def layers(*names):
+        return SimpleNamespace(uv_layers=SimpleNamespace(find=lambda n: names.index(n) if n in names else -1))
+
+    # A Forge object's coating reads its masks through UV1 and its swatches through UV0
+    meshes = [layers("UV0", "UV1", "bake"), layers("UV0", "UV1", "bake")]
+    assert (coating.place(meshes, coating.FORGE_UV), coating.place(meshes, coating.UV)) == (1, 0)
+    assert coating.place([layers("bake")], coating.FORGE_UV) is None
+    assert coating.place([], coating.UV) is None
+    with pytest.raises(ValueError):
+        coating.place([layers("UV0", "UV1"), layers("UV1", "UV0")], coating.UV)
+
+
 def glb_with(materials):
     doc = {"asset": {"version": "2.0"}, "materials": materials, "buffers": [{"byteLength": 4}], "bufferViews": [], "images": [], "textures": []}
     return rig._glb(doc, b"\0\0\0\0")
@@ -264,6 +277,19 @@ def test_the_glb_gets_the_extension_on_each_coated_material_with_its_pictures_on
     view = doc["bufferViews"][image["bufferView"]]
     assert binary[view["byteOffset"]:view["byteOffset"] + view["byteLength"]] == b"\x89PNGasg"
     assert doc["buffers"][0]["byteLength"] == len(binary)
+
+
+def test_a_coating_whose_swatches_read_another_set_says_which():
+    coatings = [coating.read(material("a"))]
+    data = glb_with([{"name": "baked|coating:0"}])
+    png = lambda name, kind: b"\x89PNG" + name.encode()
+
+    forge_doc, _ = rig._glb_chunks(coating.add_coatings(data, coatings, 1, png, rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=0))
+    same_doc, _ = rig._glb_chunks(coating.add_coatings(data, coatings, 1, png, rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=1))
+
+    forge_ext = forge_doc["materials"][0]["extensions"][coating.EXTENSION]
+    assert (forge_ext["texCoord"], forge_ext["swatchTexCoord"]) == (1, 0)
+    assert "swatchTexCoord" not in same_doc["materials"][0]["extensions"][coating.EXTENSION], "one set: a Spartan's"
 
 
 def test_a_glb_without_coated_materials_or_the_uv_set_is_left_as_it_was():

@@ -131,6 +131,35 @@ public class CourtIntegrationTests
         }
     }
 
+    private const string CoatingExtension = "PLAYGRIFBALL_infinite_coating";
+
+    private static int BakedSet(System.Text.Json.JsonElement material)
+        => material.GetProperty("pbrMetallicRoughness").GetProperty("baseColorTexture").TryGetProperty("texCoord", out var t) ? t.GetInt32() : 0;
+
+    // The near surfaces' coatings (blender/coating.py, forge.coated): a Forge block is Ekur's layered shader, so the court's
+    // floor and walls carry one, its pictures read through the game's UV1 and its swatches (the floor's tiles) through UV0,
+    // both on every primitive that wears it, beside the bake's set its baked pictures still read
+    private static void AssertCourtCoatings(System.Text.Json.JsonElement gltf, List<System.Text.Json.JsonElement> materials, List<System.Text.Json.JsonElement> primitives)
+    {
+        var textures = gltf.GetProperty("textures").GetArrayLength();
+        var coated = materials.Select((m, i) => (m, i)).Where(x => x.m.TryGetProperty("extensions", out var e) && e.TryGetProperty(CoatingExtension, out _)).ToList();
+        Assert.That(coated, Is.Not.Empty, "the court's floor and walls wear their coatings");
+        Assert.That(gltf.GetProperty("extensionsUsed").EnumerateArray().Select(e => e.GetString()), Does.Contain(CoatingExtension));
+        foreach (var (material, index) in coated)
+        {
+            var name = material.GetProperty("name").GetString();
+            var ext = material.GetProperty("extensions").GetProperty(CoatingExtension);
+            var sets = new[] { ext.GetProperty("texCoord").GetInt32(), ext.GetProperty("swatchTexCoord").GetInt32(), BakedSet(material) };
+            Assert.That(sets.Distinct().Count(), Is.EqualTo(3), $"{name}: its pictures, its swatches and its bake each read their own set");
+            var worn = primitives.Where(p => p.TryGetProperty("material", out var m) && m.GetInt32() == index).ToList();
+            Assert.That(worn, Is.Not.Empty, $"{name} is worn");
+            Assert.That(worn.All(p => sets.All(s => p.GetProperty("attributes").TryGetProperty($"TEXCOORD_{s}", out _))), Is.True, $"{name}: every set on every primitive");
+            Assert.That(name, Does.Match(@"\|coating:\d+$"));
+            Assert.That(ext.GetProperty("zones").GetArrayLength(), Is.EqualTo(8));
+            Assert.That(ext.GetProperty("zones")[0].GetProperty("gradient").GetInt32(), Is.InRange(0, textures - 1), $"{name}: zone 1's swatch");
+        }
+    }
+
     [Test]
     public async Task AForgeMap_IsExportedAsAGlb_WithWhatWasPlaced()
     {
@@ -154,7 +183,8 @@ public class CourtIntegrationTests
             Assert.That(kinds, Is.All.AnyOf("image/jpeg", "image/png"));
             Assert.That(textured, Is.Not.Empty);
             Assert.That(primitives.Where(p => p.TryGetProperty("material", out var m) && textured.Contains(m.GetInt32())), Is.Not.Empty.And.All.Matches<System.Text.Json.JsonElement>(
-                p => p.GetProperty("attributes").TryGetProperty("TEXCOORD_0", out _) && !p.GetProperty("attributes").TryGetProperty("TEXCOORD_1", out _)));
+                p => p.GetProperty("attributes").TryGetProperty($"TEXCOORD_{BakedSet(materials[p.GetProperty("material").GetInt32()])}", out _)));
+            AssertCourtCoatings(gltf, materials, primitives);
             // Every material that glows by a picture has the factor that lets it show
             Assert.That(materials.Where(m => m.TryGetProperty("emissiveTexture", out _)), Is.All.Matches<System.Text.Json.JsonElement>(m => m.TryGetProperty("emissiveFactor", out _)));
             // Nothing a viewer cannot read: no number that is not finite reaches the file

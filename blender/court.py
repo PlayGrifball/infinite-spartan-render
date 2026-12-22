@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import contextlib
 import signal
 import subprocess
+import tempfile
 
 import addon_utils
 import bpy
@@ -19,6 +20,7 @@ import numpy
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
+import coating as infinite_coating  # noqa: E402
 import environment  # noqa: E402
 import forge  # noqa: E402
 import post  # noqa: E402
@@ -311,6 +313,22 @@ def graph_material(graph):
 
 
 unwrapped = set()
+# The coatings the court's near baked surfaces wear (forge.coated), and the meshes that wear one: those keep the layers
+# the coating is read through (the game's UV0 and UV1) beside the bake's
+COATINGS = infinite_coating.Table()
+coated_meshes = set()
+COATING_UVS = (infinite_coating.UV, infinite_coating.FORGE_UV)
+
+
+def coating(mesh, graph):
+    """The index of the coating Ekur's graph for a baked slot of `mesh` reads as (coating.Table), -1 for none: a
+    material that is not the layered shader, or a mesh without both layers its pictures are read through."""
+    if any(name not in mesh.data.uv_layers for name in COATING_UVS):
+        return -1
+    index = COATINGS.index(graph_material(graph))
+    if index >= 0:
+        coated_meshes.add(mesh.data.name)
+    return index
 
 
 def bake_pass(mesh, kind, space, side, work):
@@ -434,7 +452,7 @@ phase("map")
 
 materials = forge.Materials(DATA, catalog.get("root_categories"), level.materials, SimpleNamespace(
     image_mean=image_mean, new_material=new_material, new_tiled=new_tiled, tile=tile, paint=paint, areas=areas, bake=bake,
-    any_region=constants.ANY_REGION))
+    any_region=constants.ANY_REGION, coating=coating))
 court = forge.Court(DATA, definitions, SimpleNamespace(
     import_model=lambda path: ModelImporter().start_import(path, bones=False),
     new_object=bpy.data.objects.new, masters=masters, court=collection, box=box, measures=forge.load_measures(MEASURES),
@@ -477,7 +495,7 @@ for mesh in bpy.data.meshes:
     # The file carries one set of texture coordinates: the bake's or the tiles', and none for a mesh of flat colours
     kept = next((name for name in (BAKE_UV, TILE_UV) if name in mesh.uv_layers), None)
     if kept:
-        rig.keep_only_uv(mesh.uv_layers, kept)
+        rig.keep_only_uv(mesh.uv_layers, kept, also=COATING_UVS if kept == BAKE_UV and mesh.name in coated_meshes else None)
     else:
         while mesh.uv_layers:
             mesh.uv_layers.remove(mesh.uv_layers[0])
@@ -493,6 +511,18 @@ for candidate in bpy.data.objects:
 phase("scene")
 
 bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
+if COATINGS.coatings:
+    # Every coated mesh keeps UV0, UV1 and the bake's layer, in that order: each is the same TEXCOORD set in all of them
+    coated = [mesh for mesh in bpy.data.meshes if mesh.name in coated_meshes]
+    sizes = infinite_coating.SIZES["court"]
+    # The pictures are scaled in a folder of their own, gone after: never beside the job's file, in the cache
+    with tempfile.TemporaryDirectory(prefix="isr-coating-") as folder:
+        # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
+        Path(out).write_bytes(infinite_coating.add_coatings(  # NOSONAR
+            Path(out).read_bytes(), COATINGS.coatings, infinite_coating.place(coated, infinite_coating.FORGE_UV),  # NOSONAR
+            lambda name, k: rig.coating_picture(bpy, name, sizes[k], folder, k in infinite_coating.JPEG_KINDS),
+            rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=infinite_coating.place(coated, infinite_coating.UV)))
+    print(f"ISR_COURT_COATINGS {len(COATINGS.coatings)} meshes {len(coated)}", flush=True)
 sky = None
 if not ball_only:
     try:

@@ -227,6 +227,7 @@ as the game does (Grif's `infiniteCoating.ts` is a port of Ekur's Halo Infinite 
 | key | |
 |---|---|
 | `texCoord` | the texture coordinate set the coating is read through: the game's `UV0`, kept beside the bake unwrap. Blender's exporter writes every UV layer, layer i as `TEXCOORD_i`, so it is `UV0`'s place among the mesh's layers |
+| `swatchTexCoord` | a court's only: the set the swatches are read through when it is another than `texCoord`'s (below) |
 | `textures` | the part's `asg` (ambient occlusion, scratches, grime), `mask0` and `mask1` (zones 2-4, 5-7) and `normal`, as texture indices |
 | `density`, `offset` | the part's texel density (how often a swatch repeats over `UV0`) and offset |
 | `grime`, `scratch`, `ao`, `detailNormals` | the coating's grime and scratch amounts, the AO strength, and whether the swatches' normal maps are drawn |
@@ -237,6 +238,14 @@ Which coating a face wears is kept through the bake and the light model's and th
 The pictures are Ekur's own files, scaled: masks at 512, normal maps at 1024 and swatches at 512, in every model (the
 light model is a desktop's: a phone takes its copy, which has no coating). Normal maps are JPEG; masks and swatch patterns
 stay PNG, their channels being data each of their own that JPEG's colour subsampling would blur together.
+
+A court carries the coatings of its baked surfaces whose nearest object stands within 60 m of the court's centre
+(`forge.coated`): a Forge block is the layered shader too, and its look is mostly a swatch the game repeats about once a
+meter (the floor's tiles, each with its groove), which a bake of a floor 94 m long spreads a few texels over and draws as
+one flat grey. A Forge object's own pictures (masks, ASG, normal map) unwrap all of it once through its `UV1`, which
+Ekur's Forge import makes the layer a material reads; its swatches name `UV0`. So a coated court mesh keeps `UV0`,
+`UV1` and the bake's layer, in that order: `swatchTexCoord` 0, `texCoord` 1, the bake 2. A court's masks are kept at
+1024 (one picture holds a whole block's trims); its phone copy leaves the coatings out with their pictures.
 
 ## First person
 

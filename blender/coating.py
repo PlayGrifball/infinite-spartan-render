@@ -20,6 +20,10 @@ SHADER_PREFIX = "Halo Infinite Shader"
 ZONES = 8
 # The layer the game's textures and the swatches read: exported beside the bake unwrap
 UV = "UV0"
+# A Forge object's own pictures (its masks, ASG and normal map) are read through its UV1, its swatches through UV0:
+# Ekur's Forge import makes UV1 the layer a material reads (operators/forge_map_operator.py: active_render), and its
+# swatches name UV0 (nodes/better_uv_scaling.py). UV1 unwraps the whole object once; UV0 repeats about once a meter.
+FORGE_UV = "UV1"
 _SUFFIX = "|coating:"
 _REPEAT = 10497
 # The largest side of the pictures a model carries, by model and kind: a part's masks and ASG are soft (the sharp
@@ -29,6 +33,8 @@ SIZES = {
     # The light model is a desktop's (a phone takes its copy, which has no coating): the same pictures as the model
     "lite": {"mask": 512, "normal": 1024, "swatch": 512, "swatchNormal": 512},
     "arms": {"mask": 512, "normal": 1024, "swatch": 512, "swatchNormal": 512},
+    # A court's: a Forge object's masks unwrap all of it (a floor 94 m long) into one picture, which holds its trims
+    "court": {"mask": 1024, "normal": 1024, "swatch": 512, "swatchNormal": 512},
 }
 # Normal maps are kept as JPEG (as the bakes are): they bear its loss. A mask's and a pattern's channels are each their own
 # data, which JPEG's colour subsampling would blur into one another: those stay PNG.
@@ -239,10 +245,15 @@ def texcoord(meshes):
     TEXCOORD_i (io_scene_gltf2 blender/exp/primitive_extract.py: tex_coord_max = len(uv_layers)), so it is UV's place
     among the layers of the meshes that wear a coating (an energy sword's blade keeps all its game layers, and wears
     none). None when none has UV; ValueError when they have it in different places, which one index could not say."""
-    coated = [m for m in meshes if any(coating_of(getattr(x, "name", None)) is not None for x in m.materials)]
-    places = {m.uv_layers.find(UV) for m in coated} - {-1}
+    return place([m for m in meshes if any(coating_of(getattr(x, "name", None)) is not None for x in m.materials)], UV)
+
+
+def place(meshes, name):
+    """The texture coordinate set the UV layer `name` of every one of `meshes` is exported as (texcoord): None when
+    none has it; ValueError when they have it in different places."""
+    places = {m.uv_layers.find(name) for m in meshes} - {-1}
     if len(places) > 1:
-        raise ValueError(f"{UV} is at different places among the meshes' UV layers: {sorted(places)}")
+        raise ValueError(f"{name} is at different places among the meshes' UV layers: {sorted(places)}")
     return places.pop() if places else None
 
 
@@ -260,11 +271,12 @@ def _zone_textures(embed, z):
     return zone
 
 
-def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb):
+def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb, swatch_set=None):
     """The GLB `data` with each material named for a coating (material_name) carrying EXTENSION: the coating's numbers,
     its pictures as textures (image_bytes(name, kind) -> PNG or JPEG bytes or None; kind: "mask", "normal", "swatch" or
-    "swatchNormal") and `uv_set`, the
-    TEXCOORD set they are read through (texcoord). Unchanged when no material wears one, or there is no such set."""
+    "swatchNormal") and `uv_set`, the TEXCOORD set they are read through (texcoord); and `swatch_set`, the one its
+    swatches are, where that is another (a Forge object's: FORGE_UV, UV), as swatchTexCoord. Unchanged when no material
+    wears one, or there is no such set."""
     if uv_set is None:
         return data
     doc, binary = glb_chunks(data)
@@ -277,13 +289,16 @@ def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb)
         coating = coatings[k]
         part = _part_textures(embed, coating)
         zones = [None if z is None else _zone_textures(embed, z) for z in coating["zones"]]
-        material.setdefault("extensions", {})[EXTENSION] = {
+        extension = {
             "texCoord": uv_set,
             "textures": part,
             "density": coating["density"], "offset": coating["offset"],
             "grime": coating["grime"], "scratch": coating["scratch"], "ao": coating["ao"], "detailNormals": coating["detailNormals"],
             "zones": zones,
         }
+        if swatch_set is not None and swatch_set != uv_set:
+            extension["swatchTexCoord"] = swatch_set
+        material.setdefault("extensions", {})[EXTENSION] = extension
         used = True
     if not used:
         return data

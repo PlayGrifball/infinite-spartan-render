@@ -6,6 +6,8 @@
 //    and a player, by mesh.
 // 2. Meshes are quantized (KHR_mesh_quantization) and compressed (EXT_meshopt_compression).
 // 3. With --phone, a copy whose pictures are PHONE_SIDE at most (phone.mjs) is written there too.
+// The near surfaces' PLAYGRIFBALL_infinite_coating (coating.py) is kept, with its textures; the phone copy leaves it out
+// (a phone draws the bake) with its pictures (extensions.mjs).
 // Prints "ISR_COURT_OPTIMIZED ..." with what it did; exits non-zero (and writes nothing) when it could not.
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -14,6 +16,7 @@ import { ALL_EXTENSIONS, EXTMeshGPUInstancing } from '@gltf-transform/extensions
 import { meshopt } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import { mat3, mat4, quat } from 'gl-matrix';
+import { EXTENSIONS, withoutCoatings } from './extensions.mjs';
 import { pictureSize, shrinkPictures } from './phone.mjs';
 
 export { pictureSize };
@@ -166,7 +169,7 @@ export function drawCalls(document) {
 }
 
 export function io() {
-  return new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
+  return new NodeIO().registerExtensions([...ALL_EXTENSIONS, ...EXTENSIONS]).registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 }
 
 export async function optimize(document, { centre, far = FAR_METERS }) {
@@ -197,13 +200,15 @@ async function main(argv) {
   // Both made before either is written: a failure leaves neither
   const court = await client.writeBinary(document);
   let small = null, shrunk = 0;
+  let coatings = 0;
   if (phone) {
+    coatings = await withoutCoatings(document);
     shrunk = shrinkPictures(document, PHONE_SIDE);
     small = await client.writeBinary(document);
   }
   await writeFile(target, court);
   if (small) await writeFile(phone, small);
-  if (small) console.log(`ISR_COURT_PHONE bytes ${small.length} pictures_shrunk ${shrunk}`);
+  if (small) console.log(`ISR_COURT_PHONE bytes ${small.length} pictures_shrunk ${shrunk} coatings_left_out ${coatings}`);
   console.log(`ISR_COURT_PICTURES ${JSON.stringify(result.pictures.sides)} count ${result.pictures.count} rgba8_mips_mb ${result.pictures.megabytes}`);
   console.log(`ISR_COURT_OPTIMIZED nodes ${result.before.nodes}->${result.after.nodes} draw_calls ${result.before.calls}->${result.after.calls} instanced_meshes ${result.groups} instances ${result.instances} nearest_instance_m ${result.nearest === null ? 'none' : result.nearest.toFixed(1)} largest_picture ${Math.max(0, ...Object.keys(result.pictures.sides).map(Number))}`);
 }

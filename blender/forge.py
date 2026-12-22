@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 
+import coating as infinite_coating
 import post
 
 # An engine unit is 10 ft; the GLB is in meters.
@@ -777,6 +778,19 @@ def bake_side(area, distance):
     return min(max(final, natural), final * 4)
 
 
+# A baked surface whose nearest object stands within this many meters of the court's centre (what is looked at closely,
+# as NEAR_METERS) carries its coating besides its bake (coating.py): a viewer draws the game's layered material per
+# pixel, its swatches repeated over the surface as the game repeats them. A baked picture spreads a few texels over each
+# meter of a floor 94 m long, and the floor's tiles, a swatch the game repeats about once a meter, come out as one flat
+# grey; further out the bake is what a viewer sees of it anyway.
+COATED_METERS = NEAR_METERS
+
+
+def coated(distance):
+    """Whether a baked surface whose nearest object stands `distance` meters from the court's centre carries its coating."""
+    return distance <= COATED_METERS
+
+
 def tile_side(side, distance):
     """The side of a tiled picture whose usual side is `side`, for the nearest object that repeats it: at most the
     budget of that distance."""
@@ -1270,15 +1284,18 @@ class Materials:
             self.paints[key] = self.decide(*key)
         return self.paints[key]
 
-    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0):
+    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0, coating=-1):
         """The Blender material of a look: one for each look, shared by everything that looks so; a baked one is its
-        skin's alone, and a tiled one is shared by everything that repeats the same pictures the same way. A tiled one
-        is made for the first that asks, whose `distance` from the court (the nearest it stands) sizes its pictures."""
+        skin's alone (one for each coating its slots wear, named for it: coating.material_name), and a tiled one is
+        shared by everything that repeats the same pictures the same way. A tiled one is made for the first that asks,
+        whose `distance` from the court (the nearest it stands) sizes its pictures."""
         name = look.name()
         if tiles is not None:
             name += f"-p{self.tiled.setdefault(tiles, len(self.tiled))}"
         elif skin is not None:
             name += f"-t{skin}"
+            if coating >= 0:
+                name = infinite_coating.material_name(name, coating)
         if name not in self.made:
             self.made[name] = self.blender.new_material(name, look, pictures) if tiles is None else self.blender.new_tiled(name, look, tiles, distance)
         return self.made[name]
@@ -1361,10 +1378,17 @@ class Materials:
             graphs = {slot: paint.graph for slot, paint in skin.paints.items()}
             near = nearest(skin.instances)
             pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area, near), any(graph.glow for graph in graphs.values()), bake_side(skin.area, near))
+            coatings = {slot: self.coating(skin.mesh, graph) if coated(near) else -1 for slot, graph in graphs.items()}
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
-                    self.blender.paint(instance, slot, self.material(paint.look, pictures, number))
+                    self.blender.paint(instance, slot, self.material(paint.look, pictures, number, coating=coatings[slot]))
         return len(baked_skins(self.skins.values()))
+
+    def coating(self, mesh, graph):
+        """The index of the coating a baked slot of `mesh` wears (Blender's coating(mesh, graph): the coating Ekur's graph
+        reads as, among the court's), -1 for none: a Blender without coatings has none."""
+        coating = getattr(self.blender, "coating", None)
+        return -1 if coating is None else coating(mesh, graph)
 
     def notes(self):
         """What the report's lines do not say, for the export's log: the surfaces that repeat their material instead

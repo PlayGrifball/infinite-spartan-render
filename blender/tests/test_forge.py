@@ -893,6 +893,41 @@ def test_each_instance_is_painted_on_its_own_object_and_a_skin_is_baked_once_for
     assert tally.instances == 4
 
 
+class Coated(Paints):
+    """Paints whose Blender reads coatings: graph custom 900's as coating 0, 901's as none (not the layered shader)."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.asked = []
+
+    def coating(self, mesh, graph):
+        self.asked.append((mesh.name, graph.custom))
+        return {900: 0, 901: -1}.get(graph.custom, 1)
+
+
+def test_a_near_baked_surface_wears_a_material_named_for_its_coating_and_a_far_one_its_bake_alone(tmp_path):
+    paints = Coated(surface={"wall": [10.0, 1.0, 5.0]})
+    placed, materials, _ = dressed(tmp_path, paints, [Thing("wall", materials=["5", "9", "6"])], [(900, 1.0), (901, 1.0), (0, 1.0)])
+    placed[2]["distance"] = forge.COATED_METERS + 1
+
+    materials.bake()
+
+    baked = sorted((placed.index(instance), material.name) for instance, slot, material in paints.painted[6:])
+    assert baked == [(0, "court-ffffff-r40-m00-t0|coating:0"), (1, "court-ffffff-r40-m00-t1"), (2, "court-ffffff-r40-m00-t2")], \
+        "a coating's material is its skin's, named for the coating; one the graph has none of, or a far one, is the bake's"
+    assert paints.asked == [("wall", 900), ("wall", 901)], "a far surface's coating is not read"
+    assert [forge.coated(d) for d in (0.0, forge.NEAR_METERS, forge.NEAR_METERS + 0.1)] == [True, True, False]
+
+
+def test_a_blender_without_coatings_bakes_as_it_did(tmp_path):
+    paints = Paints(surface={"wall": [10.0, 1.0, 5.0]})
+    placed, materials, _ = dressed(tmp_path, paints, [Thing("wall", materials=["5", "9", "6"])], [(900, 1.0)])
+
+    materials.bake()
+
+    assert [material.name for _, _, material in paints.painted[2:]] == ["court-ffffff-r40-m00-t0"]
+
+
 def test_the_report_says_how_much_of_the_surface_is_the_games_own_look_material_by_material(tmp_path):
     paints = Paints(surface={"wall": [10.0, 1.0, 5.0], "post": [2.0]})
 
