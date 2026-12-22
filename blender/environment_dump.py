@@ -33,6 +33,14 @@ def read_cube(raw, size=SIZE):
     return numpy.stack(faces)
 
 
+def summary(environment):
+    """One short line for the log: each key of the environment and its size as JSON. Never the environment itself: with
+    the display table and the beam's pictures it is megabytes, and a log line over Loki's entry limit (256 KiB) made
+    Alloy drop the whole batch it was in (2026-12-22)."""
+    sizes = ", ".join(f"{key} {len(json.dumps(value))} B" for key, value in environment.items())
+    return f"environment written: {sizes}"
+
+
 def beam_tags(folder):
     """The beam's bitmaps from the dump tool's probe folder: {id: (tag bytes, [resource chunk bytes])}."""
     tags = {}
@@ -63,7 +71,7 @@ def main(argv):
     if png:
         (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR
-    print(json.dumps(environment))
+    print(summary(environment))
 
 
 if __name__ == "__main__":

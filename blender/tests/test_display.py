@@ -111,7 +111,7 @@ def test_encode_round_trip_and_order():
     assert values[32].tolist() == [0, 65535, 0]
 
 
-def test_environment_dump_writes_display(tmp_path, monkeypatch):
+def test_environment_dump_writes_display(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(environment_dump.hdrsky, "describe", lambda cube, picture=False: (None, {"sky": 1}))
     monkeypatch.setattr(environment_dump, "read_cube", lambda raw: numpy.zeros((6, 2, 2, 3)))
     cube, rrt, lut = tmp_path / "cube.bin", tmp_path / "rrt.bin", tmp_path / "lut.bin"
@@ -125,3 +125,6 @@ def test_environment_dump_writes_display(tmp_path, monkeypatch):
     assert shown["source"] == "cs 1302639880 bake of bitm -83272743 and -1386738012"
     assert len(base64.b64decode(shown["lut"])) == 32 ** 3 * 6
     assert written["sky"] == 1
+    # The log gets one short line, never the environment itself (megabytes: over Loki's entry limit)
+    said = capsys.readouterr().out.strip().splitlines()
+    assert said == [f"environment written: sky 1 B, display {len(json.dumps(shown))} B"]
