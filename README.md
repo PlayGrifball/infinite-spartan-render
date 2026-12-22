@@ -716,6 +716,21 @@ Not named yet: #11, #12 (sets), #23, #24, #27, #30, and `#1/#28`, `#29`, `#46`. 
 shader's constants (the sun's colour and direction, the exposure, the lookup tables' parameters) is native code, being
 traced.
 
+**Display transform.** The game turns its HDR picture into the SDR one with a 32^3 table (PQ in, PQ out) that a compute
+shader (`cs` 1302639880, entry 0 of `exsh` 19) bakes from two 33^3 lookup bitmaps, the "Reference Rendering Transform"
+(`bitm` -83272743) and the "HDR Output LUT" (`bitm` -1386738012), through a grading (exposure, saturation, contrast,
+lift, gamma, gain), a luminance bend `(0.43 Y) ** (1 / 1.3)` in xyY and a soft shoulder above 0.65 of sRGB.
+`blender/display.py` ports that shader's DXIL and `environment_dump.py --display <rrt tag> <output lut tag>` writes the
+table as `display` in the environment: `size` 32, `encoding` `uint16-le-rgb` (`lut` is base64 of `round(o * 65535)` as
+little-endian uint16 RGB, R fastest, then G, then B), `paperWhite` 200, `shoulder` and `source`. A viewer samples it
+trilinearly at texel coordinate `pq * 31` (each texel is the input id / 31, so this is by construction; clamped), with the input the PQ code value of the scene's
+linear colour (1 = paper white = 200 nits): `pq = PQ(linear * 200 / 10000)`; the result is PQ, back to linear with
+`PQinv(o) * 10000 / 200`. The bitmaps are plain tags whose last 33 * 33 * 33 * 4 bytes are R10G10B10A2 texels. Exact: the
+arithmetic and sampling. Inferred (the host's constant buffers are not in the listing): that the runtime grading is the
+Forge level's defaults (weight 1, exposure 0, saturation 1, contrast 1, lift 0, gamma 1, gain 1), paper white 200, the
+sampling scales 32 / 33, and that the shader's last colour matrix and brightness exponent are the identity. The
+shader's debug switch (HDR debug output) is not ported.
+
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 
 ## Settings (`Render:` section / `Render__X` environment)

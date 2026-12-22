@@ -2,10 +2,12 @@
 the dumper's research mode writes for the level's light-probe cube map (see the README, "Sky, fog and sun"):
 
     python environment_dump.py <cube bitmap tag .bin> <level tag id> <data folder> [--picture] [--dwsg <dwsg tag .bin>]
+        [--display <rrt bitmap tag .bin> <output lut bitmap tag .bin>]
 
 writes <data folder>/environment/<level id>.json, and <level id>.png with --picture (the cube's sides do not join: see the README).
 With --dwsg, the level's Dynamic World State globals (dws.py: its sun, dynamic sky and atmosphere) are in it too, as "dws":
-what the game's sky shader draws with. Needs numpy only."""
+what the game's sky shader draws with. With --display, the game's SDR display grade (display.py: the table its compute
+shader bakes from the two lookup bitmaps) is in it too, as "display". Needs numpy only."""
 import json
 import sys
 from pathlib import Path
@@ -13,6 +15,7 @@ from pathlib import Path
 import numpy
 
 import bc6h
+import display
 import dws
 import hdrsky
 
@@ -37,6 +40,10 @@ def main(argv):
     if "--dwsg" in argv:
         # The build's own probe file (an operator tool run on paths it is given)
         environment["dws"] = dws.read_dwsg(Path(argv[argv.index("--dwsg") + 1]).read_bytes())  # NOSONAR
+    if "--display" in argv:
+        at = argv.index("--display")
+        # The build's own probe files, like --dwsg
+        environment["display"] = display.describe(Path(argv[at + 1]).read_bytes(), Path(argv[at + 2]).read_bytes())  # NOSONAR
     if png:
         (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR
