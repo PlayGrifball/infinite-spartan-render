@@ -2,12 +2,13 @@
 the dumper's research mode writes for the level's light-probe cube map (see the README, "Sky, fog and sun"):
 
     python environment_dump.py <cube bitmap tag .bin> <level tag id> <data folder> [--picture] [--dwsg <dwsg tag .bin>]
-        [--display <rrt bitmap tag .bin> <output lut bitmap tag .bin>]
+        [--display <rrt bitmap tag .bin> <output lut bitmap tag .bin>] [--beam <tracer bitmap tag .bin> <glow bitmap tag .bin>]
 
 writes <data folder>/environment/<level id>.json, and <level id>.png with --picture (the cube's sides do not join: see the README).
 With --dwsg, the level's Dynamic World State globals (dws.py: its sun, dynamic sky and atmosphere) are in it too, as "dws":
 what the game's sky shader draws with. With --display, the game's SDR display grade (display.py: the table its compute
-shader bakes from the two lookup bitmaps) is in it too, as "display". Needs numpy only."""
+shader bakes from the two lookup bitmaps) is in it too, as "display". With --beam, the Forge beacons' beam (beams.py: the
+tracer's numbers and its two pictures) is in it too, as "beam". Needs numpy only."""
 import json
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ from pathlib import Path
 import numpy
 
 import bc6h
+import beams
 import display
 import dws
 import hdrsky
@@ -44,6 +46,10 @@ def main(argv):
         at = argv.index("--display")
         # The build's own probe files, like --dwsg
         environment["display"] = display.describe(Path(argv[at + 1]).read_bytes(), Path(argv[at + 2]).read_bytes())  # NOSONAR
+    if "--beam" in argv:
+        at = argv.index("--beam")
+        # The build's own probe files, like --dwsg
+        environment["beam"] = beams.describe(Path(argv[at + 1]).read_bytes(), Path(argv[at + 2]).read_bytes(), 3.048)  # NOSONAR
     if png:
         (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR
