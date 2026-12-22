@@ -143,6 +143,7 @@ public class CourtIntegrationTests
     {
         var textures = gltf.GetProperty("textures").GetArrayLength();
         var coated = materials.Select((m, i) => (m, i)).Where(x => x.m.TryGetProperty("extensions", out var e) && e.TryGetProperty(CoatingExtension, out _)).ToList();
+        using var scope = Assert.EnterMultipleScope();
         Assert.That(coated, Is.Not.Empty, "the court's floor and walls wear their coatings");
         Assert.That(gltf.GetProperty("extensionsUsed").EnumerateArray().Select(e => e.GetString()), Does.Contain(CoatingExtension));
         foreach (var (material, index) in coated)
