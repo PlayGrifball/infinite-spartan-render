@@ -105,87 +105,103 @@ def _interpolate(low, high, weight):
     return ((64 - weight) * low + weight * high + 32) >> 6
 
 
-def _decode_mode(bits, number):
-    """RGBA texels (N, 16, 4) of the blocks (as bit rows, N by 128) that are all in mode `number`."""
-    mode = MODES[number]
+def _read_header(bits, mode, number):
+    """The partition, rotation and index selection bit (each (N,) and zero when the mode has none), and the bit
+    where the endpoints begin."""
     count = len(bits)
-    subsets, color, alpha = mode["subsets"], mode["color"], mode["alpha"]
     position = number + 1
-    partition = numpy.zeros(count, dtype=numpy.int64)
-    if mode["partition"]:
-        partition = _read(bits, position, mode["partition"])
-        position += mode["partition"]
-    rotation = numpy.zeros(count, dtype=numpy.int64)
-    if mode["rotation"]:
-        rotation = _read(bits, position, 2)
-        position += 2
-    select = numpy.zeros(count, dtype=numpy.int64)
-    if mode["select"]:
-        select = _read(bits, position, 1)
-        position += 1
+    fields = []
+    for size in (mode["partition"], mode["rotation"], mode["select"]):
+        if size:
+            fields.append(_read(bits, position, size))
+            position += size
+        else:
+            fields.append(numpy.zeros(count, dtype=numpy.int64))
+    return fields[0], fields[1], fields[2], position
 
-    ends = subsets * 2
-    endpoints = numpy.full((count, ends, 4), 255, dtype=numpy.int64)
-    precision = [color] * 3 + ([alpha] if alpha else [])
+
+def _read_endpoints(bits, mode, position):
+    """The endpoints (N, 2 * subsets, 4) expanded to 8 bits per channel, and the bit where the indices begin."""
+    count, ends = len(bits), mode["subsets"] * 2
+    precision = [mode["color"]] * 3 + ([mode["alpha"]] if mode["alpha"] else [])
     raw = numpy.zeros((count, ends, 4), dtype=numpy.int64)
     for channel, size in enumerate(precision):
         for end in range(ends):
             raw[:, end, channel] = _read(bits, position, size)
             position += size
-    pbits = mode["pbits"]
-    extra = 1 if pbits else 0
-    if pbits == _EACH:
-        for end in range(ends):
-            raw[:, end, :] = (raw[:, end, :] << 1) | _read(bits, position, 1)[:, None]
-            position += 1
-    elif pbits == _SHARED:
-        for subset in range(subsets):
-            shared = _read(bits, position, 1)[:, None]
-            position += 1
-            for end in (2 * subset, 2 * subset + 1):
-                raw[:, end, :] = (raw[:, end, :] << 1) | shared
+    raw, position = _add_pbits(bits, mode, raw, position)
+    extra = 1 if mode["pbits"] else 0
+    endpoints = numpy.full((count, ends, 4), 255, dtype=numpy.int64)
     for channel, size in enumerate(precision):
         n = size + extra
         value = raw[:, :, channel]
         endpoints[:, :, channel] = (value << (8 - n)) | (value >> (2 * n - 8))
+    return endpoints, position
 
+
+def _add_pbits(bits, mode, raw, position):
+    """`raw` with each endpoint's p-bit (its own, or its subset's shared one) appended as a low bit."""
+    if mode["pbits"] == _EACH:
+        for end in range(raw.shape[1]):
+            raw[:, end, :] = (raw[:, end, :] << 1) | _read(bits, position, 1)[:, None]
+            position += 1
+    elif mode["pbits"] == _SHARED:
+        for subset in range(mode["subsets"]):
+            shared = _read(bits, position, 1)[:, None]
+            position += 1
+            for end in (2 * subset, 2 * subset + 1):
+                raw[:, end, :] = (raw[:, end, :] << 1) | shared
+    return raw, position
+
+
+def _weights(values, width):
+    return numpy.array(WEIGHTS[width], dtype=numpy.int64)[values]
+
+
+def _blend(mode, low, high, first, second, select):
+    """The texels (N, 16, 4) between the endpoints by the index sets: one set for every channel, or for mode 4 and 5
+    a second set for alpha. Mode 4's selection bit says which of its 2 bit and 3 bit sets colour uses; mode 5's two
+    sets are the same size and colour always uses the first."""
+    primary = _weights(first, mode["index"])
+    if second is None:
+        return _interpolate(low, high, primary[:, :, None])
+    secondary = _weights(second, mode["index2"])
+    swap = (select == 1)[:, None]
+    color_weight = numpy.where(swap, secondary, primary)
+    alpha_weight = numpy.where(swap, primary, secondary)
+    texels = numpy.empty_like(low)
+    texels[:, :, :3] = _interpolate(low[:, :, :3], high[:, :, :3], color_weight[:, :, None])
+    texels[:, :, 3] = _interpolate(low[:, :, 3], high[:, :, 3], alpha_weight)
+    return texels
+
+
+def _rotate(texels, rotation):
+    """Swap alpha with red, green or blue for the blocks whose rotation is 1, 2 or 3."""
+    for channel in range(3):
+        chosen = rotation == channel + 1
+        if chosen.any():
+            kept = texels[chosen, :, channel].copy()
+            texels[chosen, :, channel] = texels[chosen, :, 3]
+            texels[chosen, :, 3] = kept
+
+
+def _decode_mode(bits, number):
+    """RGBA texels (N, 16, 4) of the blocks (as bit rows, N by 128) that are all in mode `number`."""
+    mode = MODES[number]
+    count, subsets = len(bits), mode["subsets"]
+    partition, rotation, select, position = _read_header(bits, mode, number)
+    endpoints, position = _read_endpoints(bits, mode, position)
     if subsets == 1:
         subset = numpy.zeros((count, 16), dtype=numpy.int64)
         anchors = numpy.zeros((count, 1), dtype=numpy.int64)
     else:
         subset = _SUBSET[subsets][partition]
         anchors = _ANCHOR[subsets][partition]
-
     first, position = _indices(bits, numpy.full(count, position), mode["index"], anchors)
-    if mode["index2"]:
-        second, position = _indices(bits, position, mode["index2"], anchors[:, :1])
+    second = _indices(bits, position, mode["index2"], anchors[:, :1])[0] if mode["index2"] else None
     rows = numpy.arange(count)[:, None]
-    low = endpoints[rows, 2 * subset]
-    high = endpoints[rows, 2 * subset + 1]
-
-    def weights(values, width):
-        return numpy.array(WEIGHTS[width], dtype=numpy.int64)[values]
-
-    if not mode["index2"]:
-        texels = _interpolate(low, high, weights(first, mode["index"])[:, :, None])
-    else:
-        # mode 4 has a 2 bit and a 3 bit index set, and its selection bit says which of them colour uses; mode 5's
-        # two sets are the same size and colour always uses the first
-        primary = weights(first, mode["index"])
-        secondary = weights(second, mode["index2"])
-        swap = (select == 1)[:, None]
-        color_weight = numpy.where(swap, secondary, primary)
-        alpha_weight = numpy.where(swap, primary, secondary)
-        texels = numpy.empty_like(low)
-        texels[:, :, :3] = _interpolate(low[:, :, :3], high[:, :, :3], color_weight[:, :, None])
-        texels[:, :, 3] = _interpolate(low[:, :, 3], high[:, :, 3], alpha_weight)
-    if mode["rotation"]:
-        for channel in range(3):
-            chosen = rotation == channel + 1
-            if chosen.any():
-                kept = texels[chosen, :, channel].copy()
-                texels[chosen, :, channel] = texels[chosen, :, 3]
-                texels[chosen, :, 3] = kept
+    texels = _blend(mode, endpoints[rows, 2 * subset], endpoints[rows, 2 * subset + 1], first, second, select)
+    _rotate(texels, rotation)
     return texels
 
 
