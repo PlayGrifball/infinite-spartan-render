@@ -425,11 +425,15 @@ except TimeoutError:
 except Exception as e:  # Ekur's reader raises whatever the bytes made it trip on
     print(f"The map could not be read: {type(e).__name__}: {e}", flush=True)
     refuse("The map file could not be read as a Forge map.")
+# The map's file as its own Bond, for what Ekur's reader leaves out: its materials' colours, its settings, its lights
+map_base = None
 if not ball_only:
     try:
+        # NOSONAR below: the job's own map file, given by the service
+        with open(map_path, "rb") as map_file:  # NOSONAR
+            map_base = importlib.import_module(src + ".madeleine.madeleine").get_base_struct(map_file)
         # The colour each layer of the map's own materials stores (a custom colour is nowhere else): Ekur reads its index alone
-        with open(map_path, "rb") as map_file:  # NOSONAR: the job's own map file, as above
-            stored = importlib.import_module(src + ".madeleine.madeleine").get_base_struct(map_file).get_by_id(8)
+        stored = map_base.get_by_id(8)
         forge.colour_layers(level.materials, forge.stored_colours(stored.get_elements() if stored else [], environment.plain))
     except Exception as e:  # the layers then keep the palette's colours, as Ekur reads them
         print(f"The map's own colours could not be read: {type(e).__name__}: {e}", flush=True)
@@ -595,8 +599,7 @@ sky = None
 if not ball_only:
     try:
         # the level the map is made on and the hour it sets: a map without an environment in the data folder has none in its file
-        with open(map_path, "rb") as map_file:  # NOSONAR
-            base = importlib.import_module(src + ".madeleine.madeleine").get_base_struct(map_file)
+        base = map_base
         settings = base.get_by_id(1)
         kept = settings.get_by_id(0).get_by_id(0)
         hour = settings.get_by_id(46)

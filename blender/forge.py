@@ -660,6 +660,12 @@ def colour_layers(custom, colours):
             layer.rgb = colour
 
 
+def layer_colour(choice, palette):
+    """The colour a map's layer paints its swatch with: the one its file stores (colour_layers), else the palette's
+    when its index is one of the palette's; None for neither."""
+    return getattr(choice, "rgb", None) or (palette[choice.color] if 0 <= choice.color < len(palette) else None)
+
+
 def forge_layer(layer, choice, swatches, palette):
     """A layer as a map's own material changes it. `choice` is the map's layer (Ekur's ForgeLayer): its swatch
     replaces the layer (none chosen keeps the model's), its colour replaces the swatch's as far as its intensity says
@@ -671,11 +677,10 @@ def forge_layer(layer, choice, swatches, palette):
     result = dict(chosen or layer)
     if chosen is None:
         return result
-    colour = getattr(choice, "rgb", None) or (palette[choice.color] if 0 <= choice.color < len(palette) else None)
-    if colour is not None:
-        for key in GRADIENT:
-            if key in result:
-                result[key] = _mix(result[key], colour, _clamp(choice.color_intensity))
+    colour = layer_colour(choice, palette)
+    for key in GRADIENT if colour is not None else ():
+        if key in result:
+            result[key] = _mix(result[key], colour, _clamp(choice.color_intensity))
     for key in ("roughness_white", "roughness_black"):
         result[key] = _clamp(result.get(key, 0.8) * choice.roughness)
     if choice.force_metallic:
