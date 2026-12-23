@@ -147,6 +147,16 @@ def test_the_table_reads_each_material_once_and_numbers_its_coatings():
     assert len(table.coatings) == 2
 
 
+def test_a_courts_coating_carries_the_games_emissive_amounts_its_graph_holds_over_the_materials_strength():
+    table = coating.Table()
+    lit = material("lit", zones=3)
+    plain = coating.read(material("lit", zones=3))["zones"]
+    assert table.index(lit, 13.0) == 0 and table.index(lit, 13.0) == 0, "read once: not multiplied again"
+    zones = table.coatings[0]["zones"]
+    assert [z["emissive"] for z in zones if z is not None] == pytest.approx([z["emissive"] * 13.0 for z in plain if z is not None])
+    assert zones[2]["emissive"] > 0
+
+
 class Attribute:
     def __init__(self, size):
         self.values = [0] * size

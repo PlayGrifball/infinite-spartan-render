@@ -515,8 +515,11 @@ seven swatch layers spread by mask pictures), a layered level material and one o
 them. A picture is a JPEG of 64 to 512 px a side (32 texels a meter of the largest object that shows it, at most the budget of its distance, see below), read
 through `TEXCOORD_0`, a fresh unwrap of the mesh (the game's own coordinates tile and overlap); a mesh with no baked
 material has no texture coordinates. A material that gives off light also has its emission baked
-(`emissiveTexture`), at the layer's own colour at most: the game's emissive amounts go far above 1, which a picture
-could only show as white. Roughness and metal are one factor each for a material, those of the layer that shows on
+(`emissiveTexture`). The game's emissive amounts go far above 1 (a swatch's `emissive_amount`: 13, 51), which a
+picture could only show as white, so the picture holds each layer's colour times its amount over the material's
+largest amount, and the material multiplies that back: its `KHR_materials_emissive_strength` is the largest amount
+(none for a material whose glow stays within its colours). A coating's zones carry the game's own amounts
+(`emissive`). Roughness and metal are one factor each for a material, those of the layer that shows on
 most of it; a baked material has no normal, roughness or metal pictures, and there are no vertex colours. A
 self-illuminated material is a
 flat colour that glows with it.
