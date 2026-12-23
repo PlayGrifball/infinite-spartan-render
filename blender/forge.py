@@ -634,7 +634,7 @@ GRADIENT = ("top_color", "mid_color", "bot_color")
 # A map's own material in its file (the map's #8 elements): its id (#1/#0) and its layers (#3..#6). A layer stores its
 # colour as red, green and blue (#2, a zero left out) beside the palette's index (#10): the palette's own colour for an
 # index of the palette, the player's own for index 255 (a custom colour, which the palette does not hold), and nothing
-# for 254 (no colour: the swatch keeps its own). Ekur reads the index alone.
+# for 254 (no colour: the swatch keeps its own, whatever colour the file stores beside it). Ekur reads the index alone.
 MATERIAL_ID, MATERIAL_LAYERS, LAYER_COLOUR = 1, (3, 4, 5, 6), 2
 
 
@@ -667,9 +667,17 @@ def colour_layers(custom, colours):
             layer.rgb = colour
 
 
+# The index of a layer that paints nothing: its swatch keeps its own colours
+NO_COLOUR = 254
+
+
 def layer_colour(choice, palette):
     """The colour a map's layer paints its swatch with: the one its file stores (colour_layers), else the palette's
-    when its index is one of the palette's; None for neither."""
+    when its index is one of the palette's; None for neither, and for a layer whose index says no colour (NO_COLOUR):
+    its file may still store one (Sigma Stadium's shore: a grass swatch with index 254 beside a dark brown), which
+    the game does not paint with."""
+    if choice.color == NO_COLOUR:
+        return None
     return getattr(choice, "rgb", None) or (palette[choice.color] if 0 <= choice.color < len(palette) else None)
 
 

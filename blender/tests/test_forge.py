@@ -673,6 +673,13 @@ def test_a_layers_stored_colour_paints_it_whatever_its_index():
     assert forge.forge_layer(None, indexed, SWATCHES, PALETTE)["mid_color"] == pytest.approx((0.0, 0.0, 1.0)), "the palette's, without one stored"
 
 
+def test_a_layer_whose_index_says_no_colour_keeps_its_swatchs_own_though_its_file_stores_one():
+    # Sigma Stadium's shore (a grass swatch): index 254 beside a stored dark brown, which painted the shore dark
+    stored = SimpleNamespace(**vars(choice(55, color=254)), rgb=(0.108, 0.07, 0.015))
+    assert forge.layer_colour(stored, PALETTE) is None
+    assert forge.forge_layer(None, stored, SWATCHES, PALETTE)["mid_color"] == [1.0, 0.0, 0.0]
+
+
 def test_the_maps_file_gives_each_layer_of_its_materials_its_stored_colour():
     # The map file's #8 elements as plain data: the id in #1/#0, the layers in #3..#6, a layer's colour in #2 (a zero left out)
     records = [
