@@ -32,7 +32,7 @@ def test_a_light_gives_its_marker_the_way_it_shines_and_its_settings_with_their_
     assert point["direction"] == pytest.approx(axis((0.0, 0.0, -1.0)), abs=1e-6)
     assert (point["type"], point["brightness"], point["outerCone"], point["nearAttenuation"], point["range"]) == (0, 25, 110, 20, 100)
     assert (point["innerCone"], point["staticShadows"], point["dynamicShadows"], point["fogIntensity"]) == (0, False, False, 1)
-    assert point["color"] == palettes.LIGHTING[61]
+    assert point["color"] == palettes.BASIC[61]
     assert point["fields"]["31"] == {0: 125, 1: 125, 2: 125}
     # The Forerunner Light C: a spot by default (no type in the file), shining along the object's left (+y), from its marker
     assert spot["type"] == 1 and spot["staticShadows"] is True and spot["dynamicShadows"] is True
@@ -42,10 +42,11 @@ def test_a_light_gives_its_marker_the_way_it_shines_and_its_settings_with_their_
 
 
 def test_colors_come_from_the_palette_the_light_names():
-    assert lights.color_of(0, 55) == palettes.BASIC[55]
-    assert lights.color_of(1, 61) == palettes.LIGHTING[61]
+    assert lights.color_of(1, 61) == palettes.BASIC[61]
     assert lights.color_of(2, 74) == palettes.LIGHTING[74]
     assert lights.color_of(1, None) == [1.0, 1.0, 1.0] and lights.color_of(1, 9999) == [1.0, 1.0, 1.0]
+    # No palette (the game's default, 0) is white, whatever the index
+    assert lights.color_of(0, 55) == [1.0, 1.0, 1.0] and lights.color_of(None, 55) == [1.0, 1.0, 1.0]
 
 
 def test_a_light_with_numbers_no_model_can_take_is_left_out_and_one_without_settings_takes_the_defaults():

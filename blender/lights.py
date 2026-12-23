@@ -30,7 +30,7 @@ FIELDS = {
     "staticShadows": (21, True),
     "dynamicShadows": (22, False),
     "shadowStart": (23, None),
-    "palette": (28, None),         # 0 Basic, 1 Lighting, 2 BasicAndLighting
+    "palette": (28, None),         # 1 the Basic colours, 2 the Lighting colours; anything else is white
     "minimumRoughness": (38, None),
     "fogIntensity": (41, 1),
 }
@@ -41,11 +41,12 @@ def _number(value):
 
 
 def color_of(palette, index):
-    """A light's colour (linear RGB) from its palette and index: Lighting's for palette 1, Basic's for 0; for
-    BasicAndLighting (2) Lighting's (INFERRED: its resolver was not found). White without a colour."""
+    """A light's colour (linear RGB) from its palette and index, as the game's resolver picks it (exe 0x142a6f27c):
+    palette 1 is the Basic colours, 2 the Lighting colours; any other palette, or an index the list does not have, is
+    white."""
     if not isinstance(index, int) or isinstance(index, bool):
         return [1.0, 1.0, 1.0]
-    table = palettes.BASIC if palette == 0 else palettes.LIGHTING
+    table = {1: palettes.BASIC, 2: palettes.LIGHTING}.get(palette, {})
     return list(table.get(index, [1.0, 1.0, 1.0]))
 
 
@@ -72,7 +73,7 @@ def _named(fields):
         else:
             named[key] = _number(raw) if _number(raw) is not None else default
     palette = fields.get(28)
-    named["color"] = color_of(palette if isinstance(palette, int) else 2, fields.get(1))
+    named["color"] = color_of(palette if isinstance(palette, int) and not isinstance(palette, bool) else 0, fields.get(1))
     return named
 
 

@@ -761,7 +761,7 @@ it under `fields`:
 | Name | Field | Default | Test map (Light, Forerunner Light C) |
 |------|-------|---------|----------|
 | `type` | #0 | 1 | 0 (point), - (spot); 0 point, 1 spot (inferred: the light tag's enum) |
-| `colorIndex`, `palette` | #1, #28 | | 61 Lighting, 74 BasicAndLighting (taken as Lighting: its resolver was not found) |
+| `colorIndex`, `palette` | #1, #28 | -, 0 | 61 of palette 1, 74 of palette 2; the game's resolver (exe `0x142a6f27c`): 1 the Basic colours, 2 the Lighting colours, else white |
 | `brightness` | #2 | | 25, 3.5 |
 | `innerCone`, `outerCone` | #17, #18 | 0, 60 | -, 110 / -, 170 (degrees) |
 | `nearAttenuation`, `range` | #19, #20 | 0.1, 10 | 20 / 100, 0.2 / 4.8 (units) |
