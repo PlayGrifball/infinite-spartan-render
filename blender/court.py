@@ -827,11 +827,7 @@ if not ball_only:
                 sky["scoreboard"] = board
             print(f"ISR_COURT_SCOREBOARD {len(board['teams']) if board else 0}", flush=True)
             # The map's water as its shader draws it (water.py), for a viewer that draws it per pixel
-            with tempfile.TemporaryDirectory(prefix="isr-water-") as folder:
-                surface = water.describe(materials.waters, lambda path, slot: rig.scaled_picture(bpy, path, water.SIZES[slot], folder))
-            if surface:
-                sky["water"] = surface
-            print(f"ISR_COURT_WATER {len(surface['surfaces']) if surface else 0}", flush=True)
+            water.add(sky, materials.waters, lambda path, size, folder: rig.scaled_picture(bpy, path, size, folder))
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR

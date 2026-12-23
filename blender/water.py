@@ -8,6 +8,7 @@ cloudiness), adds caustics to it, and fades to one flat colour far from the came
 that scroll and cross-fade, warped by a noise picture. forge.py decides which materials are water (forge.Water: the
 shader's fields and pictures)."""
 import base64
+import tempfile
 
 # The game's unit, in meters: the fields' distances and speeds are in it
 UNIT_METERS = 3.048
@@ -34,3 +35,16 @@ def describe(waters, image_bytes):
         return None
     return {"unitMeters": UNIT_METERS, "curves": CURVES, "surfaces": surfaces,
             "source": "shdv -1926097993 (its pixel shader's forward pass); see the render README, \"Water\""}
+
+
+def add(environment, waters, scaled):
+    """Puts the waters in a court's environment as its "water" (describe), when there is one to draw: each picture no
+    larger than its size (scaled(path, size, folder) -> PNG bytes or None, the folder one of its own, gone after). How
+    many surfaces it carries, which is said for the log."""
+    with tempfile.TemporaryDirectory(prefix="isr-water-") as folder:
+        described = describe(waters, lambda path, slot: scaled(path, SIZES[slot], folder))
+    if described:
+        environment["water"] = described
+    count = len(described["surfaces"]) if described else 0
+    print(f"ISR_COURT_WATER {count}", flush=True)
+    return count
