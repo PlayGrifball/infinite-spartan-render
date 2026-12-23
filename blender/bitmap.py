@@ -124,6 +124,54 @@ def decode_bc5_snorm(block_bytes, width, height):
     return picture[:height, :width]
 
 
+def layers(data):
+    """How many pictures the first bitmap holds: a 2D array's layers (its depth byte @4, type 3 @6), else 1."""
+    tag = TagFile(data)
+    index, _, _ = tag.main()
+    at, count = tag.elements(index, BITMAPS)
+    if at is None or not count:
+        raise ValueError("the tag has no bitmap")
+    return max(1, data[at + 4]) if data[at + 6] == 3 else 1
+
+
+def decode_layers(data):
+    """Every layer of a 2D array bitmap (a flipbook's frames) at its largest mip, as uint8 RGBA (height, width, 4) each.
+    The pixels are the tag's last bytes, mip by mip from the largest, each mip every layer in turn (checked on the
+    steam's flipbook, bitm 631483598: read layer by layer its frames break into pieces). BC7 only."""
+    width, height, fmt, mips = describe(data)
+    count = layers(data)
+    if fmt != BC7:
+        raise ValueError(f"array bitmap format {fmt} is not read here")
+    sizes = [mip_bytes(fmt, max(1, width >> m), max(1, height >> m)) for m in range(mips)]
+    total = sum(sizes) * count
+    if total > len(data):
+        raise ValueError("the tag does not hold every layer")
+    tail = data[len(data) - total:]
+    return [bc7.decode(tail[i * sizes[0]:(i + 1) * sizes[0]], width, height) for i in range(count)]
+
+
+def shrink(picture, step):
+    """A picture (h, w, 4 uint8) made `step` times smaller each way: the average of each step x step block."""
+    h, w, _ = picture.shape
+    h, w = h // step * step, w // step * step
+    small = picture[:h, :w].reshape(h // step, step, w // step, step, 4).mean(axis=(1, 3))
+    return numpy.round(small).astype(numpy.uint8)
+
+
+def atlas(frames, side, columns):
+    """Frames (each (h, w, 4) uint8) shrunk to `side` pixels square (an average of whole blocks) and laid in a grid of
+    `columns`, left to right then top to bottom: a flipbook as one picture. Unused cells are clear."""
+    rows = -(-len(frames) // columns)
+    out = numpy.zeros((rows * side, columns * side, 4), numpy.uint8)
+    for i, frame in enumerate(frames):
+        h, w, _ = frame.shape
+        step = max(1, h // side)
+        small = frame[:side * step, :side * step].reshape(side, step, side, step, 4).mean(axis=(1, 3))
+        r, c = divmod(i, columns)
+        out[r * side:(r + 1) * side, c * side:(c + 1) * side] = numpy.round(small).astype(numpy.uint8)
+    return out
+
+
 def largest_mip(data, fmt, width, height, mips, resources=()):
     """The bytes of the largest mip: the resource chunk of exactly its size, else the tag's last bytes (every mip,
     the largest first). ValueError when neither holds it."""

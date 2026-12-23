@@ -38,7 +38,11 @@ RISE = 80.0
 COLORS = {"override1": [0.425905, 0.694080, 0.796917], "override2": [0.0, 0.163641, 0.487765]}
 # The bitmaps the systems draw with, by name
 BITMAPS = {"streak": -62213848, "distortion": 1743576194, "spark": -217593546, "ballBase": 182339382,
-           "ballAlpha": 1114614664, "ballLayer": -72222524, "haze": 10098}
+           "ballAlpha": 1114614664, "ballLayer": -72222524, "haze": 10098,
+           "glow9": 374461505, "glow10": 2095881991, "glow11": 2080804338, "glow12": 1599782622, "glow13": -2123050213,
+           "glow14": -506938818}
+# The largest side a picture is kept at in the file (a bigger one is shrunk: the 1024-pixel glow is seen small)
+PICTURE_SIDE = 512
 
 
 def cubic(maximum, c3, c2, c1, c0):
@@ -123,6 +127,28 @@ SYSTEMS = [
     },
 ]
 
+# The glows riding the head (PS8-PS14): one camera-facing particle each for the 4 s of "main", additive, no fade but
+# the camera's (near 0.5..1, far 140..160), as their prt3s set them
+def _glow(name, prt3, picture, size, intensity=1.0, sprite=(-1, -1, 2, 2), scale_x=1.0, rotation=0.0):
+    return {"name": name, "prt3": prt3, "space": "local", "emitters": [{"color": "override1", "count": 1}],
+            "path": [0, RISE], "lifespan": constant(4.0), "size": constant(size), "scaleX": constant(scale_x),
+            "sprite": list(sprite), "billboard": "camera", "intensity": constant(intensity), "alpha": constant(1.0),
+            "rotation": rotation, "fades": {"nearCutoff": 0.5, "nearRange": 1.0, "farRange": 140.0, "farCutoff": 160.0},
+            "pixel": {"base": picture, "alpha": picture, "exposed": False}}
+
+
+GLOWS = [
+    _glow("glow8a", 123214818, "spark", 1.5, 150.0, rotation=ranged(0, 0.1)),
+    _glow("glow8b", 123214818, "spark", 5.0, 1.5, rotation=ranged(0.2, 0.3)),
+    _glow("glow9", -1882784862, "glow9", 1.0),
+    _glow("glow10", -130786867, "glow10", 5.0, sprite=(-2, -1, 4, 2)),
+    _glow("glow11", -153751691, "glow11", 6.0),
+    _glow("glow12", -459000399, "glow12", 1.0, sprite=(-8, -1, 16, 2), scale_x=1.2),
+    _glow("glow13", 1565349781, "glow13", 1.0, sprite=(-2, -1, 4, 2)),
+    _glow("glow14", 566392183, "glow14", 4.0),
+]
+SYSTEMS += GLOWS
+
 
 def beacons(objects, to_viewer, usable):
     """Where each Large Beacon's effect stands: [{"position": [x, y, z], "up": [x, y, z]}] in the file's axes and meters
@@ -149,7 +175,11 @@ def describe(tags, meters):
     pictures = {}
     for name, tag_id in BITMAPS.items():
         tag, resources = tags[tag_id]
-        pictures[name] = "data:image/png;base64," + base64.b64encode(bitmap.encode_png(bitmap.decode(tag, resources))).decode()
+        picture = bitmap.decode(tag, resources)
+        if max(picture.shape[:2]) > PICTURE_SIDE:
+            step = max(picture.shape[:2]) // PICTURE_SIDE
+            picture = bitmap.shrink(picture, step)
+        pictures[name] = "data:image/png;base64," + base64.b64encode(bitmap.encode_png(picture)).decode()
     return {
         "unitMeters": meters, "loop": LOOP, "rise": RISE, "colors": COLORS, "systems": SYSTEMS, "pictures": pictures,
         "source": "effe -465505411 (Forge object -374294945); see the render README, \"Tower beams\"",

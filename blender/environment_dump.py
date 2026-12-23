@@ -2,13 +2,14 @@
 the dumper's research mode writes for the level's light-probe cube map (see the README, "Sky, fog and sun"):
 
     python environment_dump.py <cube bitmap tag .bin> <level tag id> <data folder> [--picture] [--dwsg <dwsg tag .bin>]
-        [--display <rrt bitmap tag .bin> <output lut bitmap tag .bin>] [--beam <probe tags folder>]
+        [--display <rrt bitmap tag .bin> <output lut bitmap tag .bin>] [--beam <probe tags folder>] [--effects <probe tags folder>]
 
 writes <data folder>/environment/<level id>.json, and <level id>.png with --picture (the cube's sides do not join: see the README).
 With --dwsg, the level's Dynamic World State globals (dws.py: its sun, dynamic sky and atmosphere) are in it too, as "dws":
 what the game's sky shader draws with. With --display, the game's SDR display grade (display.py: the table its compute
 shader bakes from the two lookup bitmaps) is in it too, as "display". With --beam, the Forge beacons' effect (beams.py: its
-loop, systems and pictures, read from bitm_<id>.bin and bitm_<id>_resource_<n>.bin in the folder) is in it too, as "beam". Needs numpy only."""
+loop, systems and pictures, read from bitm_<id>.bin and bitm_<id>_resource_<n>.bin in the folder) is in it too, as "beam". With --effects, the Forge waterfall's
+effects (effects.py: their systems and flipbooks, from bitm_<id>.bin in the folder) are in it too, as "effects". Needs numpy only."""
 import json
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ import numpy
 
 import bc6h
 import beams
+import effects
 import display
 import dws
 import hdrsky
@@ -68,6 +70,11 @@ def main(argv):
         at = argv.index("--beam")
         # The build's own probe files, like --dwsg
         environment["beam"] = beams.describe(beam_tags(Path(argv[at + 1])), 3.048)
+    if "--effects" in argv:
+        folder = Path(argv[argv.index("--effects") + 1])
+        # NOSONAR below: the probe's own output folder, given by the build
+        environment["effects"] = effects.describe({tag_id: (folder / f"bitm_{tag_id}.bin").read_bytes()  # NOSONAR
+                                                   for tag_id, _, _ in effects.BITMAPS.values()}, 3.048)
     if png:
         (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR
