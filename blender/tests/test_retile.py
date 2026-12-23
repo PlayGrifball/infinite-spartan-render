@@ -66,3 +66,55 @@ def test_each_face_is_stretched_on_its_own():
     out = retile.retiled(numpy.vstack([top, side]), numpy.vstack([top_uv, side_uv]), [0, 3], [3, 3], (0.5, 1.0, 4.0))
     assert numpy.allclose(out[:3], [[0.0, 0.0], [1.0, 0.0], [0.0, 0.5]]), "the top: u along y (1), v along x (0.5)"
     assert numpy.allclose(out[3:], [[0.0, 0.0], [0.5, 0.0], [0.0, 4.0]]), "the side: u along x (0.5), v along z (4)"
+
+
+class Items:
+    """A Blender collection of one property, read and written flat as Blender does."""
+
+    def __init__(self, name, rows):
+        self.name, self.rows = name, numpy.asarray(rows, dtype=float)
+
+    def __len__(self):
+        return len(self.rows)
+
+    def foreach_get(self, name, flat):
+        assert name == self.name
+        flat[:] = self.rows.ravel()
+
+    def foreach_set(self, name, flat):
+        assert name == self.name
+        self.rows = numpy.asarray(flat, dtype=float).reshape(self.rows.shape)
+
+
+class Layer:
+    def __init__(self, rows):
+        self.data = Items("uv", rows)
+
+
+class Mesh:
+    """Two triangles sharing an edge of a floor (u along y from 20 at the middle, v against x), four vertices."""
+
+    def __init__(self):
+        self.vertices = Items("co", [[0.0, 0.0, 0.0], [0.0, 16.0, 0.0], [-16.0, 0.0, 0.0], [-16.0, 16.0, 0.0]])
+        self.loops = Items("vertex_index", [0, 1, 2, 2, 1, 3])
+        self.polygons = SimplePolygons([0, 3], [3, 3])
+        self.uv_layers = {"UV0": Layer([[20.0, 0.0], [36.0, 0.0], [20.0, 16.0], [20.0, 16.0], [36.0, 0.0], [36.0, 16.0]]), "UV1": Layer(numpy.zeros((6, 2)))}
+
+
+class SimplePolygons:
+    def __init__(self, starts, totals):
+        self.values = {"loop_start": starts, "loop_total": totals}
+
+    def __len__(self):
+        return len(self.values["loop_start"])
+
+    def foreach_get(self, name, flat):
+        flat[:] = self.values[name]
+
+
+def test_a_blender_meshs_layer_is_stretched_in_place_and_its_others_left():
+    mesh = Mesh()
+    retile.apply(mesh, "UV0", (0.72, 0.97, 1.0))
+    far_u, far_v = 20.0 + 16.0 * 0.97, 16.0 * 0.72
+    assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, [[20.0, 0.0], [far_u, 0.0], [20.0, far_v], [20.0, far_v], [far_u, 0.0], [far_u, far_v]], atol=1e-5)
+    assert not mesh.uv_layers["UV1"].data.rows.any()

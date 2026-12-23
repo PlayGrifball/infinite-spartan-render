@@ -541,18 +541,7 @@ def retile_scaled(objects):
         shared = obj.data.name
         obj.data = obj.data.copy()
         mesh = obj.data
-        co = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float32)
-        mesh.vertices.foreach_get("co", co)
-        corners = numpy.empty(len(mesh.loops), dtype=numpy.int32)
-        mesh.loops.foreach_get("vertex_index", corners)
-        starts, totals = (numpy.empty(len(mesh.polygons), dtype=numpy.int32) for _ in range(2))
-        mesh.polygons.foreach_get("loop_start", starts)
-        mesh.polygons.foreach_get("loop_total", totals)
-        layer = mesh.uv_layers[infinite_coating.UV]
-        uv = numpy.empty(len(mesh.loops) * 2, dtype=numpy.float32)
-        layer.data.foreach_get("uv", uv)
-        layer.data.foreach_set("uv", numpy.asarray(
-            retile.retiled(co.reshape(-1, 3)[corners], uv.reshape(-1, 2), starts, totals, tuple(obj.scale)), dtype=numpy.float32).ravel())
+        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale))
         if shared in coated_meshes:
             coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
         count += 1

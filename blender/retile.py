@@ -35,6 +35,11 @@ def _axes(positions, uvs, starts):
     return (e1 * d2[:, 1:2] - e2 * d1[:, 1:2]) / det, (e2 * d1[:, 0:1] - e1 * d2[:, 0:1]) / det, flat
 
 
+def _dot(a, b):
+    """The dot product of each row of `a` with the same row of `b`."""
+    return numpy.sum(a * b, axis=1)
+
+
 def _read(positions, uvs, starts):
     return numpy.asarray(positions, dtype=numpy.float64), numpy.asarray(uvs, dtype=numpy.float64), numpy.asarray(starts, dtype=numpy.int64)
 
@@ -61,9 +66,9 @@ def middle(positions, uvs, starts):
     positions, uvs, starts = _read(positions, uvs, starts)
     along_u, along_v, flat = _axes(positions, uvs, starts)
     # The origin from the first corner, as steps along u and v (least squares: what lies off the plane is left out)
-    uu, uv, vv = (numpy.einsum("ij,ij->i", a, b) for a, b in ((along_u, along_u), (along_u, along_v), (along_v, along_v)))
+    uu, uv, vv = _dot(along_u, along_u), _dot(along_u, along_v), _dot(along_v, along_v)
     to = -positions[starts]
-    tu, tv = numpy.einsum("ij,ij->i", to, along_u), numpy.einsum("ij,ij->i", to, along_v)
+    tu, tv = _dot(to, along_u), _dot(to, along_v)
     det = uu * vv - uv * uv
     known = ~flat & (numpy.abs(det) > 1e-18)
     det = numpy.where(known, det, 1.0)
@@ -80,3 +85,20 @@ def retiled(positions, uvs, starts, totals, scale):
     factor = numpy.repeat(stretch(positions, uvs, starts, scale), totals, axis=0)
     about = numpy.repeat(middle(positions, uvs, starts), totals, axis=0)
     return about + (uvs - about) * factor
+
+
+def _numbers(items, name, width, kind):
+    """A Blender collection's property `name` as rows of `width` numbers."""
+    flat = numpy.empty(len(items) * width, dtype=kind)
+    items.foreach_get(name, flat)
+    return flat.reshape(-1, width) if width > 1 else flat
+
+
+def apply(mesh, layer, scale):
+    """Stretches the UV layer `layer` of a Blender mesh in place for an object scaled by `scale` (retiled)."""
+    corners = _numbers(mesh.loops, "vertex_index", 1, numpy.int32)
+    positions = _numbers(mesh.vertices, "co", 3, numpy.float32)[corners]
+    starts, totals = _numbers(mesh.polygons, "loop_start", 1, numpy.int32), _numbers(mesh.polygons, "loop_total", 1, numpy.int32)
+    data = mesh.uv_layers[layer].data
+    out = retiled(positions, _numbers(data, "uv", 2, numpy.float32), starts, totals, scale)
+    data.foreach_set("uv", numpy.asarray(out, dtype=numpy.float32).ravel())
