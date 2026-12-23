@@ -24,7 +24,7 @@ def cube_pixels(size, mipmaps):
     data, colours = b"", {}
     for level, side in enumerate(cubemap.level_sizes(size, mipmaps)):
         for face in range(6):
-            block, colour = flat(40 + 100 * level + 10 * face)
+            block, colour = flat(470 + 20 * level + 3 * face)  # about 1, each a little apart
             data += block * (cubemap.level_bytes(side) // 16)
             colours[level, face] = colour
     return data, colours
