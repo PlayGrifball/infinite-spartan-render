@@ -68,4 +68,4 @@ def test_describe_gives_each_flipbook_as_a_grid_and_the_systems(monkeypatch):
     assert (described["pictures"]["splash"]["columns"], described["pictures"]["splash"]["rows"]) == (2, 1)
     png = base64.b64decode(described["pictures"]["steam"]["uri"].split(",", 1)[1])
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert set(described["systems"]) == {"steamFalling", "splashes"} and described["unitMeters"] == 3.048
+    assert set(described["systems"]) == {"steamFalling", "splashes"} and described["unitMeters"] == pytest.approx(3.048)
