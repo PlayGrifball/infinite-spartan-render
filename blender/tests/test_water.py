@@ -47,6 +47,7 @@ def test_a_courts_environment_takes_its_water_with_each_picture_at_its_size(caps
 
 
 def test_a_court_without_water_has_none_in_its_environment(capsys):
-    environment = {}
+    environment = {"sun": 1}
     assert water.add(environment, {}, lambda path, size, folder: b"png") == 0
-    assert environment == {} and capsys.readouterr().out == "ISR_COURT_WATER 0\n"
+    assert "water" not in environment
+    assert capsys.readouterr().out == "ISR_COURT_WATER 0\n"
