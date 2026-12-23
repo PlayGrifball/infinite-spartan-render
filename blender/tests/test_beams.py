@@ -50,7 +50,11 @@ def test_the_beam_entry_has_the_effects_loop_rise_colours_systems_and_pictures()
     assert beam["loop"] == {"main": 4.0, "delay": 4.0}
     assert (beam["rise"], beam["unitMeters"]) == (80.0, 3.048)
     assert beam["colors"]["override1"] == pytest.approx([0.425905, 0.694080, 0.796917])
-    assert [s["name"] for s in beam["systems"]] == ["column", "sparks", "flash", "ball", "ballLayer", "haze"]
+    assert [s["name"] for s in beam["systems"]] == ["column", "sparks", "flash", "ball", "ballLayer", "haze", "glow8a", "glow8b",
+                                                    "glow9", "glow10", "glow11", "glow12", "glow13", "glow14"]
+    # The glows ride the head for the 4 s of "main", camera-facing, each through its own picture
+    glow12 = next(s for s in beam["systems"] if s["name"] == "glow12")
+    assert (glow12["sprite"], glow12["scaleX"]["min"], glow12["billboard"], glow12["pixel"]["base"]) == ([-8, -1, 16, 2], 1.2, "camera", "glow12")
     assert set(beam["pictures"]) == set(beams.BITMAPS)
     for picture in beam["pictures"].values():
         assert base64.b64decode(picture.split(",", 1)[1])[:4] == b"\x89PNG"
@@ -82,3 +86,12 @@ def test_the_columns_rate_starts_at_its_first_value_and_ends_at_its_last():
     # v(0) = 0 -> rate 6; v(1) = 1 -> rate 4 (the curve's own ends)
     assert first[4] == 0 and sum(last[1:]) == pytest.approx(1.0)
     assert (rate["min"], rate["max"]) == (6, 4)
+
+
+def test_a_big_picture_is_kept_shrunk_to_the_side_the_file_keeps():
+    picture = numpy.zeros((1024, 1024, 4), numpy.uint8)
+    picture[:2, :2] = 200
+
+    small = bitmap.shrink(picture, 1024 // beams.PICTURE_SIDE)
+
+    assert small.shape == (512, 512, 4) and small[0, 0, 0] == 200 and small[1, 1, 0] == 0

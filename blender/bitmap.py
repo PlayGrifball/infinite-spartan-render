@@ -150,6 +150,14 @@ def decode_layers(data):
     return [bc7.decode(tail[i * sizes[0]:(i + 1) * sizes[0]], width, height) for i in range(count)]
 
 
+def shrink(picture, step):
+    """A picture (h, w, 4 uint8) made `step` times smaller each way: the average of each step x step block."""
+    h, w, _ = picture.shape
+    h, w = h // step * step, w // step * step
+    small = picture[:h, :w].reshape(h // step, step, w // step, step, 4).mean(axis=(1, 3))
+    return numpy.round(small).astype(numpy.uint8)
+
+
 def atlas(frames, side, columns):
     """Frames (each (h, w, 4) uint8) shrunk to `side` pixels square (an average of whole blocks) and laid in a grid of
     `columns`, left to right then top to bottom: a flipbook as one picture. Unused cells are clear."""
