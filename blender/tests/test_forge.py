@@ -361,13 +361,29 @@ def test_a_telescoping_object_reaches_within_the_radius_by_where_the_game_builds
     assert about_pivot.add([beam], 30).placed == 0
 
 
+def test_a_placed_telescoping_object_with_a_band_carries_how_it_is_built_and_others_do_not(tmp_path):
+    banded = {"7": [[0.02336, -0.11675, 0.06106, 0.0198], [0.00004, -0.4, 0.00004, 0.0399], [0.36196, -0.36196, 0.27632, 0.0399]], "8": BLOCK_SIDES}
+    measures = {"m": [forge.measure((BLOCK_LOW, (0.1, 0.4, 0.8)), 0, 0)]}
+    definitions = {"7": {"representations": [rep("m")]}, "8": {"representations": [rep("m")]}}
+    court, _, _ = court_for(tmp_path, {"m": [Thing("block")]}, definitions, telescoping=banded, measures=measures)
+
+    court.add([item(7, scale=(1.0, 28.125, 3.5248), mode=forge.TELESCOPING), item(8, scale=(1.0, 28.125, 3.5248), mode=forge.TELESCOPING),
+               item(7, scale=(1.0, 28.125, 3.5248))], 30)
+
+    built, sided, plain = court.blender.court.objects.items
+    assert built[forge.PIECES] == pytest.approx([v for axis in forge.pieces(banded["7"], (1.0, 28.125, 3.5248), BLOCK_LOW, (0.1, 0.4, 0.8)) for v in axis])
+    assert len(built[forge.PIECES]) == 12 and built.scale == (1.0, 28.125, 3.5248), "court.py builds it, after the bakes"
+    assert forge.PIECES not in sided and forge.PIECES not in plain
+
+
 def test_the_table_of_telescoping_objects_has_three_axes_each_with_a_side_or_none():
     table = forge.read_telescoping()
 
     assert len(table) > 50
-    assert all(len(sides) == 3 and all(side is None or len(side) == 2 for side in sides) for sides in table.values())
+    assert all(len(sides) == 3 and all(side is None or len(side) in (2, 4) for side in sides) for sides in table.values())
+    assert all(side[3] > 0 for sides in table.values() for side in sides if side is not None and len(side) == 4), "a band has a width"
     assert all(any(side is not None for side in sides) for sides in table.values()), "an object without any side is not listed"
-    assert table["-720374419"] == BLOCK_SIDES
+    assert [side[:2] for side in table["-720374419"]] == BLOCK_SIDES
 
 
 def test_a_table_that_cannot_be_read_lists_nothing(tmp_path):
@@ -655,6 +671,13 @@ def test_a_layers_stored_colour_paints_it_whatever_its_index():
     assert forge.forge_layer(None, none, SWATCHES, PALETTE)["mid_color"] == [1.0, 0.0, 0.0], "index 254 stores no colour"
     indexed = SimpleNamespace(**vars(choice(55, color=1)), rgb=None)
     assert forge.forge_layer(None, indexed, SWATCHES, PALETTE)["mid_color"] == pytest.approx((0.0, 0.0, 1.0)), "the palette's, without one stored"
+
+
+def test_a_layer_whose_index_says_no_colour_keeps_its_swatchs_own_though_its_file_stores_one():
+    # Sigma Stadium's shore (a grass swatch): index 254 beside a stored dark brown, which painted the shore dark
+    stored = SimpleNamespace(**vars(choice(55, color=254)), rgb=(0.108, 0.07, 0.015))
+    assert forge.layer_colour(stored, PALETTE) is None
+    assert forge.forge_layer(None, stored, SWATCHES, PALETTE)["mid_color"] == [1.0, 0.0, 0.0]
 
 
 def test_the_maps_file_gives_each_layer_of_its_materials_its_stored_colour():
@@ -1411,3 +1434,38 @@ def test_the_ball_is_baked_as_large_as_a_tile_of_the_light_model():
     import lite
 
     assert forge.BALL_PICTURE == lite.TILE
+
+
+def test_water_carries_every_field_of_its_shader_and_its_pictures_for_a_viewer_that_draws_it_per_pixel(tmp_path):
+    fields = {offset: [float(offset + i) for i in range(count)] for _, offset, count in forge.WATER_FIELDS}
+    pictures = {offset: 40 + i for i, (_, offset) in enumerate(forge.WATER_TEXTURES)} | {offset: 50 + i for i, (_, offset, _) in enumerate(forge.WATER_MEANS)}
+    data = probe(data_with(tmp_path), "77", forge.WATER_SHADER, fields | WAVES, pictures)
+    for bitmap in pictures.values():
+        (data / "probe" / "bitmaps" / f"{bitmap}_0.png").write_bytes(b"png")
+    materials = forge.Materials(data, None, None, Paints({"50_0.png": (1.0, 0.75, 1.0, 0.3), "51_0.png": (0.5, 1.0, 1.0, 1.0)}))
+
+    water = materials.paint_of("77", 0, 0).water
+
+    values = dict(water.values)
+    assert len(values) == len(forge.WATER_FIELDS) + len(forge.WATER_MEANS)
+    assert values["fog_color_top"] == pytest.approx((544.0, 545.0, 546.0)), "byte 544, three floats"
+    assert values["fog_cloudiness"] == pytest.approx((0.4,)) and values["vista_fade_distance"] == pytest.approx((352.0, 353.0))
+    assert values["occlusion_opacity_mask"] == pytest.approx((1.0, 0.75)), "the mask's mean: occlusion in red, opacity in green"
+    assert values["globalWaterDepth"] == pytest.approx((0.5,))
+    assert dict(water.textures) == {slot: str(data / "probe" / "bitmaps" / f"{40 + i}_0.png") for i, (slot, _) in enumerate(forge.WATER_TEXTURES)}
+
+
+def test_water_missing_a_picture_of_its_pixel_pass_keeps_its_flat_look_alone(tmp_path):
+    data = probe(data_with(tmp_path), "77", forge.WATER_SHADER, WAVES, {forge.WATER_AT.normal: 40})
+    paint = forge.Materials(data, None, None, Paints()).paint_of("77", 0, 0)
+
+    assert paint.water is None and paint.tiles is not None
+
+
+def test_a_water_material_is_listed_by_the_name_the_file_gives_it(tmp_path, monkeypatch):
+    _, materials, _ = tiled(tmp_path, monkeypatch, [Thing("lake", materials=["6"])])
+    assert materials.waters == {}, "a water without the pictures of its pixel pass is not listed"
+
+    lake = forge.Water((("fog_cloudiness", (0.4,)),), (("normal1", "a.png"),))
+    made = materials.material(forge.Look((0.1, 0.1, 0.1), 0.04), tiles=materials.paint_of("6", 0, 0).tiles, water=lake)
+    assert materials.waters == {made.name: lake}

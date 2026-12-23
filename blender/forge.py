@@ -153,6 +153,8 @@ class Tally:
         # Of the objects: `reaching` have their origin beyond the radius and stand partly within it, `unseen` are
         # ones the game never draws, and `unreadable` have a position, scale or rotation that is no usable number.
         self.reaching = self.unseen = self.unreadable = 0
+        # `scripted` are the ones a mode's own script owns (mode_scripted): not placed.
+        self.scripted = 0
         # `whole` says no radius was asked for; `beyond` are the usable objects a radius left out, `extent` how far
         # (engine units, on the ground) the furthest usable object is placed, and `crowded` that the count stopped
         # at more objects than a court may have.
@@ -189,7 +191,8 @@ class Tally:
     def notes(self):
         """What the summary line does not say, for the export's log."""
         return [f"Objects beyond the radius that reach within it: {self.reaching}; left out beyond it: {self.beyond}; "
-                f"never drawn (blockers): {self.unseen}; with an unusable position, scale or rotation: {self.unreadable}"]
+                f"never drawn (blockers): {self.unseen}; owned by the mode's script: {self.scripted}; "
+                f"with an unusable position, scale or rotation: {self.unreadable}"]
 
 
 # What court.py prints for the service: a refusal is the map's own (asking again would give the same, so the service
@@ -631,7 +634,7 @@ GRADIENT = ("top_color", "mid_color", "bot_color")
 # A map's own material in its file (the map's #8 elements): its id (#1/#0) and its layers (#3..#6). A layer stores its
 # colour as red, green and blue (#2, a zero left out) beside the palette's index (#10): the palette's own colour for an
 # index of the palette, the player's own for index 255 (a custom colour, which the palette does not hold), and nothing
-# for 254 (no colour: the swatch keeps its own). Ekur reads the index alone.
+# for 254 (no colour: the swatch keeps its own, whatever colour the file stores beside it). Ekur reads the index alone.
 MATERIAL_ID, MATERIAL_LAYERS, LAYER_COLOUR = 1, (3, 4, 5, 6), 2
 
 
@@ -664,9 +667,17 @@ def colour_layers(custom, colours):
             layer.rgb = colour
 
 
+# The index of a layer that paints nothing: its swatch keeps its own colours
+NO_COLOUR = 254
+
+
 def layer_colour(choice, palette):
     """The colour a map's layer paints its swatch with: the one its file stores (colour_layers), else the palette's
-    when its index is one of the palette's; None for neither."""
+    when its index is one of the palette's; None for neither, and for a layer whose index says no colour (NO_COLOUR):
+    its file may still store one (Sigma Stadium's shore: a grass swatch with index 254 beside a dark brown), which
+    the game does not paint with."""
+    if choice.color == NO_COLOUR:
+        return None
     return getattr(choice, "rgb", None) or (palette[choice.color] if 0 <= choice.color < len(palette) else None)
 
 
@@ -757,6 +768,8 @@ class Paint(NamedTuple):
     hard_light: tuple = None
     # A rock's whole material (a Rock), for a mesh that can be baked through its second coordinates
     rock: tuple = None
+    # A water surface as its shader draws it (a Water), for a viewer that draws it per pixel
+    water: tuple = None
 
 
 class Skin:
@@ -948,6 +961,31 @@ FOLIAGE_AT = SimpleNamespace(normal=8, control=36, top=64, mid=80, bottom=96, wh
 WATER_AT = SimpleNamespace(deep=560, roughness=332, normal=40, transform=48, strength=96, cloudiness=600, loss=336)
 # The water shader halves its fog colour before lighting it
 WATER_FOG_SHARE = 0.5
+# The water shader's whole pixel pass as it reads its buffer ($Globals in its bytecode: the field, its byte offset and
+# how many floats), for a viewer that draws the water per pixel (Grif's gameWater.ts is a port of it): what lies under
+# the water refracted and tinted by its depth, the waves' two scrolling layers, the caustics, the far "vista" look.
+WATER_FIELDS = (
+    ("flow_blend_period", 16, 1), ("waterLayer1_scrolling", 20, 2), ("waterLayer2_scrolling", 32, 2),
+    ("waterLayer1_normal_texture_transform", 48, 4), ("waterLayer2_normal_texture_transform", 80, 4),
+    ("water_normalIntensity", 96, 1), ("water_normal_scrolling_speed", 100, 1), ("specular_normal_intensity_multiplier", 104, 1),
+    ("normalWarpIntensity", 108, 1), ("normalIntensityNear", 112, 1), ("normalIntensityFar", 116, 1),
+    ("normalIntensityStart", 120, 1), ("normalIntensityEnd", 124, 1), ("packed_noise_texture_transform", 144, 4),
+    ("packed_noise_speed", 160, 2), ("foamAmount", 304, 1), ("water_roughness", 332, 1), ("surface_energy_loss", 336, 1),
+    ("vista_fade_distance", 352, 2), ("vista_fallback_color", 368, 3), ("vistaWaterDepth", 380, 1),
+    ("water_fade_edge_reflection", 420, 1), ("reflection_edge_fade_strength", 424, 1), ("waterEdgeFadeNormal", 428, 1),
+    ("waterEdgeFadeSpec", 432, 1), ("water_refraction_scale", 436, 1), ("offscreen_refraction_correction_scale", 440, 1),
+    ("refraction_screen_edge_falloff", 444, 1), ("refraction_center_falloff", 448, 1), ("refraction_disocclude_distance", 452, 1),
+    ("surface_porosity", 464, 1), ("caustics_texture_transform", 480, 4), ("caustics_color", 496, 3), ("caustics_opacity", 508, 1),
+    ("caustics_speed", 512, 2), ("caustics_noise_offset_multiplier", 520, 1), ("caustics_depth_falloff", 524, 1),
+    ("fog_color_top", 544, 3), ("fog_color_btm", 560, 3), ("fog_blend_scale", 592, 1), ("fog_blend_bias", 596, 1),
+    ("fog_cloudiness", 600, 1), ("fog_opacity", 604, 1), ("fog_opacity_blend", 608, 1), ("fog_top_down_modifier", 612, 1),
+)
+# Its pictures a viewer samples, by the byte offset of their index in the buffer: the waves' two layers, the noise
+# that warps them and the caustics
+WATER_TEXTURES = (("normal1", 40), ("normal2", 64), ("noise", 128), ("caustics", 468))
+# Its pictures that are one value all over on a Forge water plane, carried as their mean: the occlusion and opacity
+# mask (red and green) and the global water depth (red)
+WATER_MEANS = (("occlusion_opacity_mask", 528, 2), ("globalWaterDepth", 384, 1))
 # The third of a rock's three layers, which its mask shows all over: layer3_bottom_color, _mid_color, _top_color,
 # _control_map and _normal_map (their indices), the control map's transform, _uv_scale, _uv_offset, _use_uv2,
 # _roughness_black, _roughness_white, _normal_intensity
@@ -1080,6 +1118,24 @@ def hard_light(probed, picture, shader="hardLight"):
     if any(v is None for _, v in values) or any(p is None for _, p in textures):
         return None
     return HardLight(values, tuple((slot, str(path)) for slot, path in textures), shader)
+
+
+class Water(NamedTuple):
+    """A water surface's fields ((name, numbers)...) and pictures ((slot, picture path)...), as its shader reads them."""
+    values: tuple
+    textures: tuple
+
+
+def water(probed, picture, mean):
+    """A water surface from its probed material (picture(bitmap) -> its file or None; mean(bitmap) -> its picture's
+    mean or None); None when its buffer lacks a field or the data folder a picture."""
+    values = tuple((name, probed.at(offset, count)) for name, offset, count in WATER_FIELDS)
+    means = tuple((name, mean(probed.textures.get(offset))) for name, offset, _ in WATER_MEANS)
+    textures = tuple((slot, picture(probed.textures.get(offset))) for slot, offset in WATER_TEXTURES)
+    if any(v is None for _, v in (*values, *means)) or any(p is None for _, p in textures):
+        return None
+    values += tuple((name, tuple(float(c) for c in found[:count])) for (name, found), (_, _, count) in zip(means, WATER_MEANS))
+    return Water(values, tuple((slot, str(path)) for slot, path in textures))
 
 
 def read_probed(found):
@@ -1536,6 +1592,8 @@ class Materials:
         self.bare = {}
         # The light bridges' hard lights, numbered as their materials name them (hard_light_name)
         self.hard_lights = {}
+        # The water surfaces a viewer can draw per pixel, by the name of the material that shows each: {name: Water}
+        self.waters = {}
 
     def picture(self, bitmap):
         """A bitmap's picture: the one the dumper's research mode wrote for a shader the dump does not describe, else
@@ -1642,7 +1700,8 @@ class Materials:
         deep = tuple(c * share for c in deep)
         waves, scale, strength = self.picture(probed.textures.get(at.normal)), probed.at(at.transform, 2), probed.one(at.strength)
         tiles = Tiles(normal=(str(waves), strength), source=FLAT, scale=scale) if waves and strength and scale and all(scale) else None
-        return Paint(Look(_colour(deep), round(_clamp(roughness), 2)), "its water shader's deep colour as it lights it, roughness and waves", tiles=tiles)
+        return Paint(Look(_colour(deep), round(_clamp(roughness), 2)), "its water shader's deep colour as it lights it, roughness and waves", tiles=tiles,
+                     water=water(probed, self.picture, self.mean))
 
     def layer_look(self, probed, at):
         """A rock, snow or ice: the one of its shader's layers that shows all over (`at`), as that layer's control
@@ -1759,7 +1818,7 @@ class Materials:
             self.paints[key] = self.decide(*key)
         return self.paints[key]
 
-    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0, coating=-1, hard_light=None, glow=1.0):
+    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0, coating=-1, hard_light=None, glow=1.0, water=None):
         """The Blender material of a look: one for each look, shared by everything that looks so; a baked one is its
         skin's alone (one for each coating its slots wear, named for it: coating.material_name), and a tiled one is
         shared by everything that repeats the same pictures the same way. A tiled one is made for the first that asks,
@@ -1774,6 +1833,8 @@ class Materials:
         elif hard_light is not None:
             # Each hard light's own: its flat look stays for a viewer that does not draw the extension
             name = hard_light_name(name, self.hard_lights.setdefault(hard_light, len(self.hard_lights)))
+        if water is not None:
+            self.waters[name] = water
         if name not in self.made:
             if tiles is not None:
                 self.made[name] = self.blender.new_tiled(name, look, tiles, distance)
@@ -1815,9 +1876,9 @@ class Materials:
         if paint.hard_light is not None:
             return self.material(paint.look, hard_light=paint.hard_light)
         if paint.tiles is None or skinned or self.frames.setdefault(mesh.name, paint.tiles[3:]) != paint.tiles[3:]:
-            return self.material(paint.look)
+            return self.material(paint.look, water=paint.water)
         self.blender.tile(instance, paint.tiles, scale)
-        return self.material(paint.look, tiles=paint.tiles)
+        return self.material(paint.look, tiles=paint.tiles, water=paint.water)
 
     def whole_rock(self, mesh, paints):
         """Whether a mesh's rock is baked whole: every material it shows is a rock read whole, and the mesh has the
@@ -1864,7 +1925,7 @@ class Materials:
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.tile(instance, paint.tiles, instance.scale)
-                    self.blender.paint(instance, slot, self.material(paint.look, tiles=paint.tiles, distance=distance))
+                    self.blender.paint(instance, slot, self.material(paint.look, tiles=paint.tiles, distance=distance, water=paint.water))
             self.repeating.append(f"Too large to bake, its material repeated instead: {skin.mesh.name} {skin.area:.0f} m2")
         for number, skin in enumerate(baked_skins(self.skins.values())):
             # One picture holds the glow of all the skin's slots: over the strongest of them, which its materials multiply back
@@ -1933,7 +1994,8 @@ TELESCOPING = 3
 # {object: for each of its axes [a, b], or None}: the low side of the object's box at a scale s is at a + b * s
 # (engine units, in the object's own frame). Read from the game's tags with the dumper's research mode, for the
 # axes that have a flat face to read it from; an axis without one (None), and an object not listed, is placed as
-# before.
+# before. Where the tag's faces give it, an axis also has [.., middle, width]: the band between the corner pieces at
+# the smallest scale (1), which is all of the object that stretches along that axis.
 TELESCOPING_FILE = Path(__file__).with_name("telescoping.json")
 
 
@@ -1949,6 +2011,108 @@ def telescoped(sides, scale, low):
     return tuple(0.0 if side is None else side[0] + side[1] * s - s * at for side, s, at in zip(sides, scale, low))
 
 
+# The custom property of a placed telescoping object that court.py builds piece by piece (pieces)
+PIECES = "telescoping"
+
+
+def _piece_axis(side, scale, low, high, location):
+    """One axis of pieces: (from, to, where from goes, where to goes)."""
+    shift = 0.0 if side is None else side[0] + side[1] * scale - scale * low
+    out = scale * location + shift
+    whole = (low - location, high - location, scale * low + shift - out, scale * high + shift - out)
+    if side is None or len(side) < 4:
+        return whole
+    apart = (side[0] + side[1]) - low  # the object's frame from the model's, at the smallest scale (1)
+    start, end = side[2] - side[3] / 2 - apart, side[2] + side[3] / 2 - apart
+    lower, upper = start + apart + (scale - 1) * side[1], end + apart + (scale - 1) * (side[1] + high - low)
+    # Scaled down until its corner pieces would pass each other, it is the scaled model
+    return whole if upper <= lower else (start - location, end - location, lower - out, upper - out)
+
+
+def pieces(sides, scale, low, high, location=(0.0, 0.0, 0.0)):
+    """How the game builds a telescoping object of these scales out of its model's mesh, for a mesh at `location` in
+    the model whose instance is placed and scaled as before (telescoped): for each axis (from, to, where from goes,
+    where to goes), in the mesh's own coordinates and then the instance's, were it not scaled. What lies below
+    `from` moves with it and what lies above `to` with that, both at the model's size (the corner pieces); what lies
+    between stretches (the faces and edges). An axis without a band is the model scaled, as before. None when no
+    axis has a band or a scale is not above zero: the object stays the scaled model."""
+    if not any(side is not None and len(side) >= 4 for side in sides) or any(s <= 0 for s in scale):
+        return None
+    return tuple(_piece_axis(side, s, at, to, where) for side, s, at, to, where in zip(sides, scale, low, high, location))
+
+
+# How a map stores an object the game spawns as an object of its own (Ekur's ForgeObjectMode.Dynamic), which a script
+# may move, remove or spawn again while the game runs; the others are the map's fixed geometry.
+DYNAMIC = 1
+# The fields of a map object in the map's file: its properties, in them the base properties (a list of one), whose
+# labels are a list of ids, and the properties every Forge object has, whose first field is the mode.
+OBJECT_PROPERTIES, BASE_PROPERTIES, LABELS, FORGE_PROPERTIES, OBJECT_MODE = 8, 0, 9, 24, 0
+# The labels "Minigame Object 1" to "Minigame Object 5" of the game's Forge globals (their ids): what a Minigame mode's
+# own script finds its objects by. A dynamic object under one is the mode's to spawn, move and remove, and where it
+# is in a game is not in the map. Inferred, not read from a mode: on the one map looked at, the two such objects
+# with a model (a pipe cap on each end wall) are in none of the game's pictures of a Grifball Minigame game, and
+# nothing in their tags or in the map's own scripts hides them.
+MODE_OBJECT_LABELS = frozenset({-1734121946, -1537427652, -1843278509, 139087246, 1065383626})
+# The longest name Blender gives an object (bytes).
+NAME_LENGTH = 63
+# The Forge objects that are machines (a flag's or a ball's stand, a delivery plate, a door, a terminal): the data
+# folder's list gives them no representation, since it reads only an object's crate, and the game draws them. Each
+# with the name of its representation and its model, read from the game's tags with the dumper's research mode
+# (the object's machine or control, its model tag, that one's render model).
+MACHINES_FILE = Path(__file__).with_name("machines.json")
+
+
+def read_machines(path=MACHINES_FILE):
+    """The machines' representations, by the id a map names an object by; none when the file cannot be read."""
+    return read_json(path) or {}
+
+
+def with_machines(definitions, machines):
+    """The data folder's objects, each machine that the list gives no representation with its own (read_machines);
+    the list itself is left as it is."""
+    found = dict(definitions or {})
+    for key, machine in (machines or {}).items():
+        if not (found.get(key) or {}).get("representations"):
+            found[key] = {**(found.get(key) or {}), "representations": [{**machine, "variant": 0, "style": 0, "is_rtgo": False}]}
+    return found
+
+
+def _labels(base):
+    labels = base.get(LABELS) if isinstance(base, dict) else None
+    return {label.get(0) for label in labels if isinstance(label, dict)} if isinstance(labels, list) else set()
+
+
+def _first(values):
+    return values[0] if isinstance(values, list) and values and isinstance(values[0], dict) else {}
+
+
+def mode_scripted(items, plain):
+    """Which of a map's objects (their place in the map's list) a mode's own script owns: the dynamic ones under one
+    of its object labels (MODE_OBJECT_LABELS). `items` are the map file's #3 elements, `plain` what makes plain data
+    of one (environment.plain)."""
+    found = set()
+    for index, item in enumerate(items or []):
+        fields = plain(item)
+        properties = fields.get(OBJECT_PROPERTIES) if isinstance(fields, dict) else None
+        if not isinstance(properties, dict):
+            continue
+        dynamic = _first(properties.get(FORGE_PROPERTIES)).get(OBJECT_MODE) == DYNAMIC
+        if dynamic and _labels(_first(properties.get(BASE_PROPERTIES))) & MODE_OBJECT_LABELS:
+            found.add(index)
+    return found
+
+
+def node_name(name, item):
+    """What a placed object is called in the file: its representation's name, and for a dynamic object (one a script
+    may move, remove or spawn again) its place in the map's list after it (" @2009"), so that a viewer can tell such
+    objects apart; an object without a place is called by the name alone."""
+    index = getattr(item, "index", None)
+    if getattr(item, "mode", None) != DYNAMIC or index is None:
+        return str(name)
+    tail = f" @{index}"
+    return str(name)[:NAME_LENGTH - len(tail)] + tail
+
+
 class Court:
     """Puts a map's objects into Blender. `blender` is what court.py gives it of Blender and Ekur:
     import_model(path) (a model's mesh objects), new_object(name, mesh), the masters and court collections, the
@@ -1960,9 +2124,10 @@ class Court:
     bare geometry. `unseen` are the models of objects the game never draws (Forge's blockers): they are not placed.
     `marks` are sets of models that say where the court is, the first that the map has any of counting (the ball of a
     ball game, then the spawn points): pictures are sharpest around the middle of them (centre). `telescoping` are
-    the sides of the objects the game builds to size (read_telescoping; the file's own when not given)."""
+    the sides of the objects the game builds to size (read_telescoping; the file's own when not given). `scripted` are
+    the objects (their place in the map's list) a mode's own script owns (mode_scripted): they are not placed."""
 
-    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=(), telescoping=None):
+    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=(), telescoping=None, scripted=()):
         self.data = data
         self.marks = [set(models) for models in marks]
         self.centre = (0.0, 0.0)
@@ -1970,6 +2135,7 @@ class Court:
         self.blender = blender
         self.materials = materials
         self.unseen = set(unseen)
+        self.scripted = set(scripted)
         self.telescoping = read_telescoping() if telescoping is None else telescoping
         self.imported = {}
         self.measured = dict(getattr(blender, "measures", None) or {})
@@ -2015,7 +2181,7 @@ class Court:
         backdrop is placed by one point of it and may reach far from there, so how far out that point is does not
         count. Measured on the ground by the box around what it shows, turned and scaled as the object is."""
         rep = self.shown(item)
-        if rep is None or str(rep["model"]) in self.unseen:
+        if rep is None or str(rep["model"]) in self.unseen or getattr(item, "index", None) in self.scripted:
             return False
         box = self.box(str(rep["model"]), item.variant)
         if box is None:
@@ -2031,6 +2197,18 @@ class Court:
         sides = self.telescoping.get(str(item.global_id)) if getattr(item, "mode", None) == TELESCOPING else None
         box = self.box(str(rep["model"]), item.variant) if sides else None
         return telescoped(sides, item.scale, box[0]) if box else (0.0, 0.0, 0.0)
+
+    def pieces(self, item, rep, mesh):
+        """How a telescoping map object's mesh is built piece by piece (pieces), or None for any other object."""
+        sides = self.telescoping.get(str(item.global_id)) if getattr(item, "mode", None) == TELESCOPING else None
+        box = self.box(str(rep["model"]), item.variant) if sides else None
+        return pieces(sides, item.scale, box[0], box[1], mesh.location) if box else None
+
+    def mark(self, instance, item, rep, mesh):
+        """Says on a placed telescoping object how court.py is to build its mesh (PIECES), after the bakes."""
+        built = self.pieces(item, rep, mesh)
+        if built:
+            instance[PIECES] = [value for axis in built for value in axis]
 
     def shown(self, item):
         """The representation a map object shows: Ekur's choice, but among several models none of which the variant
@@ -2106,7 +2284,7 @@ class Court:
             paints = [None if slot in unseen else paint for slot, paint in enumerate(paints)]
             if unseen and paints and not any(paints):
                 continue
-            instance = self.blender.new_object(str(rep["name"]), mesh.data)  # the mesh is shared: one copy a model in the file
+            instance = self.blender.new_object(node_name(rep["name"], item), mesh.data)  # the mesh is shared: one copy a model in the file
             instance.location = self.blender.moved(item.position, mesh.location, item.scale, quat, shift)
             instance.rotation_mode = "QUATERNION"
             instance.rotation_quaternion = quat
@@ -2114,11 +2292,23 @@ class Court:
             # How far from the court it stands, for the size of its pictures (Materials.bake)
             instance["distance"] = ENGINE_UNIT_METERS * ground_distance(
                 (self.blender.moved(item.position, corner, item.scale, quat, shift) for corner in corners(self.blender.box(mesh))), self.centre)
+            self.mark(instance, item, rep, mesh)
             if paints:
                 self.materials.dress(instance, mesh, paints, item.scale)
             self.blender.court.objects.link(instance)
             count += 1
         return count
+
+    def left_out(self, item, rep):
+        """Whether an object with something to show is still not the court's: one the game never draws, or one a
+        mode's own script owns. The tally counts each."""
+        if str(rep["model"]) in self.unseen:
+            self.tally.unseen += 1
+            return True
+        if getattr(item, "index", None) in self.scripted:
+            self.tally.scripted += 1
+            return True
+        return False
 
     def add(self, objects, radius, most=0):
         """Every object of the map within the radius, by its origin or by what it shows reaching within it; the tally
@@ -2137,8 +2327,7 @@ class Court:
             rep = self.shown(item)
             if rep is None:
                 continue
-            if str(rep["model"]) in self.unseen:
-                self.tally.unseen += 1
+            if self.left_out(item, rep):
                 continue
             model = str(rep["model"])
             meshes = self.sources(model)

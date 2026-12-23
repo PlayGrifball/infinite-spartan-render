@@ -31,7 +31,10 @@ import forge  # noqa: E402
 import post  # noqa: E402
 import reflections  # noqa: E402
 import retile  # noqa: E402
+import telescope  # noqa: E402
+import water  # noqa: E402
 import rig  # noqa: E402
+import scoreboard  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
 MOD = "bl_ext.user_default.ekur"
@@ -555,6 +558,8 @@ except Exception as e:  # Ekur's reader raises whatever the bytes made it trip o
     refuse("The map file could not be read as a Forge map.")
 # The map's file as its own Bond, for what Ekur's reader leaves out: its materials' colours, its settings, its lights
 map_base = None
+# The objects a mode's own script owns (forge.mode_scripted): not placed
+scripted = set()
 if not ball_only:
     try:
         # NOSONAR below: the job's own map file, given by the service
@@ -565,8 +570,13 @@ if not ball_only:
         forge.colour_layers(level.materials, forge.stored_colours(stored.get_elements() if stored else [], environment.plain))
     except Exception as e:  # the layers then keep the palette's colours, as Ekur reads them
         print(f"The map's own colours could not be read: {type(e).__name__}: {e}", flush=True)
+    try:
+        placed = map_base.get_by_id(3) if map_base else None
+        scripted = forge.mode_scripted(placed.get_elements() if placed else [], environment.plain)
+    except Exception as e:  # every object is then placed
+        print(f"The map's labels could not be read: {type(e).__name__}: {e}", flush=True)
 catalog = json.loads(objects_path.read_text())
-definitions = catalog["objects"]
+definitions = forge.with_machines(catalog["objects"], forge.read_machines())
 if ball_only:
     ball = forge.ball_item(catalog.get("root_categories"), definitions)
     if ball is None:
@@ -604,7 +614,8 @@ court = forge.Court(DATA, definitions, SimpleNamespace(
     blockers=constants.BLOCKER_MATERIAL, incorrect=constants.INCORRECT_RTGOS,
     quaternion=lambda rows: Matrix(rows).to_quaternion(), moved=moved, size=size), materials,
     forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY) | (set() if ball_only else forge.named_models(catalog.get("root_categories"), forge.BALL)),
-    marks=(forge.named_models(catalog.get("root_categories"), forge.BALL), forge.category_models(catalog.get("root_categories"), forge.SPAWN_CATEGORY)))
+    marks=(forge.named_models(catalog.get("root_categories"), forge.BALL), forge.category_models(catalog.get("root_categories"), forge.SPAWN_CATEGORY)),
+    scripted=scripted)
 tally = court.add(level.objects, radius, limits.objects)
 for placed in collection.objects if ball_only else ():
     placed.name = forge.BALL_NODE  # the one node a viewer looks for in the ball's file
@@ -667,6 +678,32 @@ def hard_light_meshes(objects, lights):
     return made
 
 
+def build_telescoping(objects):
+    """The telescoping objects (forge.PIECES) get a mesh of their own, built as the game builds them: the corner
+    pieces at the model's size, what lies between stretched (telescope.apply), and the object itself no longer
+    scaled. One that wears a coating has its UV0 carried along, as a scaled object's is (retile_scaled, which then
+    leaves it alone: it has no scale). Objects of one mesh and one build share the new mesh. How many were built."""
+    made = {}
+    for obj in objects:
+        axes = obj.get(forge.PIECES) if obj.type == "MESH" else None
+        if axes is None:
+            continue
+        axes = tuple(float(value) for value in axes)
+        coated = infinite_coating.UV in obj.data.uv_layers and any(
+            slot.material and infinite_coating.coating_of(slot.material.name) is not None for slot in obj.material_slots)
+        key = (obj.data.name, axes, coated)
+        if key not in made:
+            shared = obj.data.name
+            mesh = made[key] = obj.data.copy()
+            telescope.apply(mesh, [axes[i:i + 4] for i in range(0, 12, 4)], infinite_coating.UV if coated else None)
+            if shared in coated_meshes:
+                coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
+        obj.data = made[key]
+        obj.scale = (1.0, 1.0, 1.0)
+        del obj[forge.PIECES]
+    return len(made)
+
+
 def retile_scaled(objects):
     """The scaled objects that wear a coating get a mesh of their own, its UV0 stretched as their scales stretch each
     face (retile.retiled): the game repeats a scaled block's swatches by the block's size (the court's floor: square
@@ -688,6 +725,7 @@ def retile_scaled(objects):
     return count
 
 
+print(f"ISR_COURT_TELESCOPING {build_telescoping(list(collection.all_objects))}", flush=True)
 print(f"ISR_COURT_RETILED {retile_scaled(list(collection.all_objects))}", flush=True)
 lit_meshes = hard_light_meshes(list(collection.all_objects), list(materials.hard_lights))
 hard_meshes = set().union(*lit_meshes.values()) if lit_meshes else set()
@@ -782,6 +820,14 @@ if not ball_only:
             sky["reflectionVolumes"] = reflections.reflection_volumes(
                 level.objects, reflections.boundaries(placed.get_elements() if placed else [], environment.plain), forge.to_viewer, forge.usable)
             print(f"ISR_COURT_REFLECTION_VOLUMES {len(sky['reflectionVolumes'])}", flush=True)
+            # The map's scoreboard: which of its objects (the nodes named "... @<place in the map's list>") its own script
+            # shows for each team's score; a map whose scripts show no score has none
+            board = scoreboard.read(scoreboard.graph_texts(environment.plain(base.get_by_id(7))))
+            if board:
+                sky["scoreboard"] = board
+            print(f"ISR_COURT_SCOREBOARD {len(board['teams']) if board else 0}", flush=True)
+            # The map's water as its shader draws it (water.py), for a viewer that draws it per pixel
+            water.add(sky, materials.waters, lambda path, size, folder: rig.scaled_picture(bpy, path, size, folder))
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR

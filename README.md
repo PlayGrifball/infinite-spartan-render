@@ -276,6 +276,42 @@ middle by the two of the object's scales the face spans (`hardlight.face_scale`)
 so each hard light panel has a mesh of its own, with the two scales as a UV layer. The game's colours are before its
 camera's exposure, which the file does not carry. The phone copy leaves the extension out.
 
+## Water
+
+A Forge water plane's shader (-1926097993) does more than a glTF material can: it shows what lies under the water. The
+flat look stays in the material (`forge.water_look`, see "Courts"); beside it a court's environment carries `water`
+(`water.py`): for each water material (`surfaces[].material`, the material's name in the file) every field the
+shader's pixel pass reads (`values`, under the shader's own names; `forge.WATER_FIELDS` has their offsets in its
+buffer) and its four pictures as PNG data URIs (`pictures`: the waves' two normal layers, the noise that warps them,
+the caustics), with how each is stored (`curves`, the bitmap tags' curve byte: the noise is sRGB, the others linear)
+and the unit of its distances and speeds (`unitMeters`).
+
+Exact (the pixel shader's bytecode, shbc -1053425405; D is the water's depth at the pixel along the view, in units):
+
+- It writes an opaque surface: its own light, and the normal and roughness the game's reflection pass takes afterwards
+  (the shader itself reflects nothing; its foam is its only surface colour, and a water plane has `foamAmount` 0).
+- What is under it: the scene's colour behind the pixel, x (1 + caustics) x (1 - `surface_porosity`). The refraction's
+  shift is at most 1 / (1280 x distance) of the picture's width, less than a pixel beyond a unit from the camera.
+- Its fog colour: 0.5 x lerp(`fog_color_top`, `fog_color_btm`, saturate(`fog_blend_scale` x D + `fog_blend_bias`)),
+  lit by the sun, the lights and the sky as an opaque surface is.
+- cloudy = lerp(under, fog colour x light, k), k = saturate(`fog_opacity` x D)^`fog_opacity_blend` (+
+  `fog_top_down_modifier` x n.v); clear = under x lerp(1, fog colour, saturate(`fog_opacity` x
+  saturate(`fog_opacity_blend` x D))); the water is lerp(clear, cloudy, `fog_cloudiness`) x (1 -
+  `surface_energy_loss`), plus the lights' highlights.
+- Far from the camera (`vista_fade_distance`: from 60 to 150 units) it fades to its "vista": the depth to (1 - the
+  global water depth picture) x `vistaWaterDepth` and what is under it to `vista_fallback_color` x light; there the
+  Fresnel term is taken off it.
+- Caustics: two samples of the caustics picture over the bed's own position (x `caustics_texture_transform`, one
+  mirrored about a half), scrolled by 0.1 x `caustics_speed` and the noise x `caustics_noise_offset_multiplier`; their
+  sum x `caustics_color` x light x `caustics_opacity` x saturate(`caustics_depth_falloff` x D) / (1 + `fog_opacity` x D).
+- Waves: the two normal pictures at the world position x their transforms, scrolled by `waterLayer1_scrolling` and
+  `waterLayer2_scrolling` x `water_normal_scrolling_speed`, cross-faded by a triangle wave of period 1 / (0.05 x
+  `flow_blend_period`) s, their place warped by the noise (0.02 x `normalWarpIntensity`); as strong as
+  `water_normalIntensity` x lerp(`normalIntensityNear`, `normalIntensityFar`, by the distance from
+  `normalIntensityStart` to `normalIntensityEnd`) x saturate(D / `waterEdgeFadeNormal`).
+
+Not read: the unit of the shader's clock (taken as seconds) and what the game's reflection pass does with the water.
+
 ## First person
 
 A replay's first-person view, as the game's theater shows it: the watched player's own arms (their gloves, lower and
@@ -474,8 +510,12 @@ it places between where the object's telescoping tag has them at the smallest an
 box that makes is as large as the model's scaled, but grows about a point of the object's own (a block 0.8 high on its
 pivot grows 0.362 down and 0.438 up for each unit of scale), so the court moves the scaled model to where that box is
 (`forge.telescoped`, from `blender/telescoping.json`: the low side of each such object's box by its scale, for the axes
-whose tag has a flat face to read it from; other axes and objects stay about the pivot). The model's own corners are
-scaled with it, where the game keeps them their size. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
+whose tag has a flat face to read it from; other axes and objects stay about the pivot). Where the tag's faces also
+give the band between the corner pieces, the object gets a mesh of its own, built as the game builds it
+(`forge.pieces`, `blender/telescope.py`): along each axis, what lies below the band moves with the low corners and
+what lies above it with the high ones, both at the model's size, and only the band stretches, so a trim along an edge
+keeps its width; a coated one's UV0 is carried along (`retile.followed`), repeating its swatches as a scaled
+object's are. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
 Forge's Blockers category) are left out; a mesh with a blocker material beside others is placed with that part
 unseen, like a decal. Once `done`, the counts say what became of the map's
 `objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model
@@ -569,10 +609,10 @@ left out:
   (the shader mixes "lit fog colour" against "what lies under the water" by `fog_cloudiness`, where the water is deep
   enough for its fog to be opaque, and takes `surface_energy_loss` off the result). Also exact: `water_roughness`, and
   the first of its two wave normal pictures (`waterLayer1_normal_texture`) at `water_normalIntensity`, repeated over
-  the plane. Left out, so the plane is opaque here: what lies under the water, refracted (the other `1 -
-  fog_cloudiness` of the mix, darkened by `surface_porosity` and the fog colour), shallow water's lighter fog
-  (`fog_color_top`), the shader's own reflection of the sky, foam, caustics, the second wave layer and the waves'
-  motion.
+  the plane. Left out of the material, so the plane is opaque in a viewer that draws the material alone: what lies under
+  the water (the other `1 - fog_cloudiness` of the mix, darkened by `surface_porosity` and the fog colour), shallow
+  water's lighter fog (`fog_color_top`), caustics, the second wave layer and the waves' motion. The environment's
+  `water` carries all of them for a viewer that draws the water per pixel (see "Water").
   The shader reads the picture at the world position times its transform (0.15), so it repeats every 20 m.
 - **Rocks**: baked whole, as the rock shader's pixel shader works a rock out (read from its bytecode; `forge.rock_surface`
   writes the sums once, Blender makes a shader node of each and the tests work them out on numbers). A rock has three

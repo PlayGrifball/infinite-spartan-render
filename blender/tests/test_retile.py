@@ -118,3 +118,25 @@ def test_a_blender_meshs_layer_is_stretched_in_place_and_its_others_left():
     far_u, far_v = 20.0 + 16.0 * 0.97, 16.0 * 0.72
     assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, [[20.0, 0.0], [far_u, 0.0], [20.0, far_v], [20.0, far_v], [far_u, 0.0], [far_u, far_v]], atol=1e-5)
     assert not mesh.uv_layers["UV1"].data.rows.any()
+
+
+def test_corners_moved_by_one_scale_are_followed_as_a_scaled_object_is_retiled():
+    positions = numpy.array([[0.0, 0.0, 0.0], [0.0, 16.0, 0.0], [-16.0, 0.0, 0.0], [-16.0, 0.0, 0.0], [0.0, 16.0, 0.0], [-16.0, 16.0, 4.0]])
+    uvs = numpy.array([[20.0, 0.0], [36.0, 0.0], [20.0, 16.0], [3.0, 1.0], [5.0, 9.0], [4.0, 2.0]])
+    scale = (0.72, 0.97, 1.0)
+    followed = retile.followed(positions, positions * scale, uvs, [0, 3], [3, 3])
+    assert numpy.allclose(followed[:3], retile.retiled(positions, uvs, [0, 3], [3, 3], scale)[:3]), "a face along the axes: the same"
+    assert numpy.allclose(followed[:3], [[20.0, 0.0], [20.0 + 16.0 * 0.97, 0.0], [20.0, 16.0 * 0.72]])
+
+
+def test_a_corner_that_moves_takes_its_swatches_as_far_and_one_that_stays_keeps_them():
+    # u along x, two repeats to a unit: the far corner moved 3 units on is 6 repeats on; a move off the face changes nothing
+    positions, uvs = face((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), repeats=2.0)
+    moved = positions + numpy.array([[0.0, 0.0, 0.0], [3.0, 0.0, 5.0], [0.0, 0.0, 0.0]])
+    assert numpy.allclose(retile.followed(positions, moved, uvs, [0], [3]), uvs + [[0.0, 0.0], [6.0, 0.0], [0.0, 0.0]])
+
+
+def test_a_face_without_area_in_its_uv_set_is_not_followed():
+    positions = numpy.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    uvs = numpy.full((3, 2), 0.25)
+    assert numpy.allclose(retile.followed(positions, positions * 3.0, uvs, [0], [3]), uvs)
