@@ -648,9 +648,9 @@ class Paints:
     def tile(self, instance, tiles, scale):
         self.tiled.append((instance, tiles, scale))
 
-    def new_material(self, name, look, pictures=None):
+    def new_material(self, name, look, pictures=None, glow=1.0):
         self.made.append(name)
-        return SimpleNamespace(name=name, look=look, pictures=pictures)
+        return SimpleNamespace(name=name, look=look, pictures=pictures, glow=glow)
 
     def paint(self, instance, slot, material):
         self.painted.append((instance, slot, material))
@@ -716,7 +716,7 @@ def test_a_maps_own_material_repaints_the_layers_blender_puts_in_the_graph(tmp_p
     custom = [SimpleNamespace(name=900, layers=[choice(56, color=1), choice(0)], grime=77, grime_amount=0.5, scratch_amount=0.25)]
     materials = forge.Materials(data, None, custom, Paints())
 
-    assert materials.paint_of("5", 0, 900).graph == forge.Graph("5", 0, 900, True), "the swatch glows"
+    assert materials.paint_of("5", 0, 900).graph == forge.Graph("5", 0, 900, True, 30.0), "the swatch glows, 30 times its colour"
     assert materials.paint_of("5", 0, 0).graph == forge.Graph("5", 0, 0, False), "an object with no material of the map's"
     assert materials.paint_of("5", 0, 12345) is materials.paint_of("5", 0, 0), "nor one the map does not hold"
     repainted = materials.repaint(900, 0, layer((0.5, 0.5, 0.5)))
@@ -724,6 +724,9 @@ def test_a_maps_own_material_repaints_the_layers_blender_puts_in_the_graph(tmp_p
     assert materials.repaint(900, 1, layer((0.5, 0.5, 0.5)))["mid_color"] == [0.5, 0.5, 0.5], "no swatch chosen"
     assert materials.repaint(900, 5, None) is None and materials.repaint(0, 0, None) is None
     assert materials.repaint(0, 0, layer((0.5, 0.5, 0.5), emissive_amount=13.0))["emissive_amount"] == pytest.approx(1.0)
+    assert materials.repainted(900, 0, layer((0.5, 0.5, 0.5)))["emissive_amount"] == pytest.approx(30.0), "the game's own amount"
+    assert materials.repaint(900, 0, layer((0.5, 0.5, 0.5)), 30.0)["emissive_amount"] == pytest.approx(1.0), "over its material's strength"
+    assert materials.repaint(900, 0, layer((0.5, 0.5, 0.5)), 60.0)["emissive_amount"] == pytest.approx(0.5), "beside a layer twice as bright"
     style = {"grime_swatch": layer((0.9, 0.9, 0.9)), "grime_amount": 1.0, "scratch_amount": 1.0, "regions": {}}
     assert materials.restyle(0, style) is style
     assert materials.restyle(900, style) == {"grime_swatch": layer((0.1, 0.1, 0.1)), "grime_amount": 0.5, "scratch_amount": 0.25, "regions": {}}
@@ -743,6 +746,20 @@ def test_a_maps_colour_replaces_all_three_colours_of_the_swatchs_gradient():
 
     assert repainted["top_color"] == (0.5, 0.5, 1.0) and repainted["bot_color"] == (0.0, 0.0, 0.5)
     assert repainted["mid_color"] == pytest.approx((0.1, 0.1, 0.6))
+
+
+def test_a_materials_glow_strength_is_its_brightest_shown_layers_amount_and_a_picture_holds_the_glow_over_it():
+    dim, bright, off = layer(emissive_amount=13.0), layer(emissive_amount=51.0), layer(emissive_amount=80.0, disabled=True)
+    assert forge.glow_strength([dim, None, bright, off]) == pytest.approx(51.0), "a disabled or missing layer does not count"
+    assert forge.glow_strength([layer(), layer(emissive_amount=0.5)]) == pytest.approx(1.0), "never under 1: a faint glow is the picture's"
+    assert forge.glow_strength([]) == pytest.approx(1.0)
+    assert forge.picture_glow(dim, 51.0)["emissive_amount"] == pytest.approx(13.0 / 51.0), "unlike amounts keep their ratio"
+    assert forge.picture_glow(bright, 51.0)["emissive_amount"] == pytest.approx(1.0)
+    assert forge.picture_glow(bright, 13.0)["emissive_amount"] == pytest.approx(1.0), "its own colour at most"
+    assert forge.picture_glow(bright)["emissive_amount"] == pytest.approx(1.0), "without a strength the amount is lost"
+    faint = layer(emissive_amount=0.5)
+    assert forge.picture_glow(faint) is faint and forge.picture_glow(faint, 1.0) is faint and forge.picture_glow(None, 5.0) is None
+    assert forge.picture_glow(layer(), 51.0)["emissive_amount"] == pytest.approx(0.0)
 
 
 def test_a_material_of_one_colour_picture_is_baked_and_may_glow(tmp_path):
@@ -884,13 +901,26 @@ def test_each_instance_is_painted_on_its_own_object_and_a_skin_is_baked_once_for
     assert paints.baked == []
 
     assert materials.bake() == 3
-    assert paints.baked == [("wall", {0: forge.Graph("5", 0, 900, False)}, 256, False), ("wall", {0: forge.Graph("5", 0, 901, True)}, 128, True),
+    assert paints.baked == [("wall", {0: forge.Graph("5", 0, 900, False)}, 256, False), ("wall", {0: forge.Graph("5", 0, 901, True, 2.0)}, 128, True),
                             ("wall", {0: forge.Graph("5", 0, 0, False)}, 128, False)], "as large as the largest object that wears it needs"
     baked = [(placed.index(instance), slot, material.name, material.pictures) for instance, slot, material in paints.painted[8:]]
     assert baked == [(0, 0, "court-ffffff-r40-m00-t0", "pictures 1"), (3, 0, "court-ffffff-r40-m00-t0", "pictures 1"),
                      (1, 0, "court-ffffff-r40-m00-t1", "pictures 2"), (2, 0, "court-ffffff-r40-m00-t2", "pictures 3")]
     assert wall.material_slots[0].material.name == "5", "the model's own materials are left as imported"
     assert tally.instances == 4
+    glows = {material.name: material.glow for _, _, material in paints.painted[8:]}
+    assert glows == {"court-ffffff-r40-m00-t0": 1.0, "court-ffffff-r40-m00-t1": 2.0, "court-ffffff-r40-m00-t2": 1.0}, \
+        "the material multiplies back what its picture holds the glow over"
+
+
+def test_a_graphs_strength_is_that_of_the_layers_as_the_map_repaints_them(tmp_path):
+    swatches = {"Dim": {"name": 55, "layer": layer((1.0, 0.0, 0.0), emissive_amount=13.0)}, "Bright": {"name": 56, "layer": layer((0.0, 1.0, 0.0), emissive_amount=51.0)}}
+    data = data_with(tmp_path, {"5": layered(), "7": layered()}, forge_materials={"layers": swatches, "colors": []}, stylelists=STYLELISTS,
+                     styles={**STYLES, "seven": {"regions": {"10": {"layers": {"100": layer((0.1, 0.1, 0.1), emissive_amount=51.0)}}}}})
+    custom = [SimpleNamespace(name=900, layers=[choice(55)], grime=0, grime_amount=0.0, scratch_amount=0.0)]
+    materials = forge.Materials(data, None, custom, Paints())
+    assert materials.paint_of("5", 0, 900).graph.strength == pytest.approx(13.0) and materials.paint_of("7", 7, 900).graph.strength == pytest.approx(13.0)
+    assert materials.paint_of("7", 7, 0).graph.strength == pytest.approx(51.0), "the style's own layer"
 
 
 class Coated(Paints):

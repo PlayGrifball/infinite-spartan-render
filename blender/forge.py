@@ -684,11 +684,13 @@ def main_look(layers, covers):
 class Graph(NamedTuple):
     """A material Ekur builds a shader graph for, as an object shows it: the material, the style of the object's
     representation and the map's own material that repaints it (0 for none). Blender bakes its colours into a picture;
-    `glow` says it may give off light, so its emission is baked as well."""
+    `glow` says it may give off light, so its emission is baked as well, and `strength` how many times its own colour
+    its brightest layer glows (glow_strength): the picture holds the glow over that, and the material multiplies it back."""
     name: str
     style: int
     custom: int
     glow: bool = False
+    strength: float = 1.0
 
 
 class Paint(NamedTuple):
@@ -843,12 +845,23 @@ def nearest(instances):
     return min((float(instance.get("distance", 0.0)) for instance in instances), default=0.0)
 
 
-def picture_glow(layer):
-    """A layer whose glow fits a picture: the game's emissive amounts go far above 1, which a baked picture can only
-    show as white, so the layer glows with its own colour at most."""
-    if not layer or (layer.get("emissive_amount") or 0.0) <= 1.0:
+def glow_strength(layers):
+    """How many times its own colour the brightest of a material's layers glows, 1 at least: the game's emissive
+    amounts go far above 1 (a swatch's emissive_amount: 13, 51), and the game adds a layer's colour times its amount
+    to the light the surface gives off. A layer that is missing or disabled does not count."""
+    return max([1.0] + [float(layer.get("emissive_amount") or 0.0) for layer in layers if layer and not layer.get("disabled")])
+
+
+def picture_glow(layer, strength=None):
+    """A layer whose glow fits a picture: a baked picture can only show an amount above 1 as white, so the layer
+    glows with its amount over `strength` (its material's glow_strength, which the file's material multiplies back:
+    layers of unlike amounts keep their ratio), and with its own colour at most. Without a strength, at its own
+    colour: the amount itself is then lost."""
+    amount = (layer or {}).get("emissive_amount") or 0.0
+    if not layer or amount <= 0.0:
         return layer
-    return dict(layer, emissive_amount=1.0)
+    scaled = amount / strength if strength and strength > 1.0 else amount
+    return layer if scaled == amount and amount <= 1.0 else dict(layer, emissive_amount=min(scaled, 1.0))
 
 
 def restyle(style, custom, swatches):
@@ -1181,11 +1194,16 @@ class Materials:
         """A material's file in the data folder, or None."""
         return read_json(Path(self.data, "materials", f"{name}.json"))
 
-    def repaint(self, custom, index, layer):
+    def repainted(self, custom, index, layer):
         """A layer of a material's style (its `index` counts from the base) as the map's own material `custom` (an id,
-        0 for none) shows it: what Blender puts in Ekur's graph in its place."""
+        0 for none) shows it, with the game's own emissive amount."""
         choice = next(iter(self.custom[custom].layers[index:index + 1]), None) if custom in self.custom else None
-        return picture_glow(layer if choice is None else forge_layer(layer, choice, self.swatches, self.palette))
+        return layer if choice is None else forge_layer(layer, choice, self.swatches, self.palette)
+
+    def repaint(self, custom, index, layer, strength=None):
+        """That layer as Blender puts it in Ekur's graph: its glow over its material's `strength` (picture_glow), so
+        the baked picture holds it."""
+        return picture_glow(self.repainted(custom, index, layer), strength)
 
     def restyle(self, custom, style):
         """A style as the map's own material `custom` changes its grime and scratches."""
@@ -1200,11 +1218,12 @@ class Materials:
         if coating is None:
             return Paint(NEUTRAL, "its style is not in the data", False)
         layers = style_layers(info, coating, self.entries, self.blender.any_region, old="_" in str(reference))
-        layers = [self.repaint(custom, i, layer) for i, layer in enumerate(layers)]
+        layers = [self.repainted(custom, i, layer) for i, layer in enumerate(layers)]
         most = main_look(layers, self.covers(material.get("textures") or {})) or NEUTRAL
         glow = any(layer and not layer.get("disabled") and layer.get("emissive_amount") for layer in layers)
         main = next((layer for layer in layers if layer and not layer.get("disabled") and layer_look(layer) == most), None)
-        return blended(material, Paint(Look(WHITE, most.roughness, most.metallic), "baked from its layers", True, Graph(name, style, custom, glow),
+        graph = Graph(name, style, custom, glow, glow_strength(layers))
+        return blended(material, Paint(Look(WHITE, most.roughness, most.metallic), "baked from its layers", True, graph,
                                        self.swatch_tiles(main, info)))
 
     def swatch_tiles(self, layer, info):
@@ -1367,7 +1386,7 @@ class Materials:
             self.paints[key] = self.decide(*key)
         return self.paints[key]
 
-    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0, coating=-1, hard_light=None):
+    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0, coating=-1, hard_light=None, glow=1.0):
         """The Blender material of a look: one for each look, shared by everything that looks so; a baked one is its
         skin's alone (one for each coating its slots wear, named for it: coating.material_name), and a tiled one is
         shared by everything that repeats the same pictures the same way. A tiled one is made for the first that asks,
@@ -1383,7 +1402,10 @@ class Materials:
             # Each hard light's own: its flat look stays for a viewer that does not draw the extension
             name = hard_light_name(name, self.hard_lights.setdefault(hard_light, len(self.hard_lights)))
         if name not in self.made:
-            self.made[name] = self.blender.new_material(name, look, pictures) if tiles is None else self.blender.new_tiled(name, look, tiles, distance)
+            if tiles is not None:
+                self.made[name] = self.blender.new_tiled(name, look, tiles, distance)
+            else:
+                self.made[name] = self.blender.new_material(name, look, pictures, glow) if glow != 1.0 else self.blender.new_material(name, look, pictures)
         return self.made[name]
 
     def own_paint(self, own, style, material_id):
@@ -1463,13 +1485,15 @@ class Materials:
                     self.blender.paint(instance, slot, self.material(paint.look, tiles=paint.tiles, distance=distance))
             self.repeating.append(f"Too large to bake, its material repeated instead: {skin.mesh.name} {skin.area:.0f} m2")
         for number, skin in enumerate(baked_skins(self.skins.values())):
-            graphs = {slot: paint.graph for slot, paint in skin.paints.items()}
+            # One picture holds the glow of all the skin's slots: over the strongest of them, which its materials multiply back
+            glow = max(paint.graph.strength for paint in skin.paints.values())
+            graphs = {slot: paint.graph._replace(strength=glow) for slot, paint in skin.paints.items()}
             near = nearest(skin.instances)
             pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area, near), any(graph.glow for graph in graphs.values()), bake_side(skin.area, near))
             coatings = {slot: self.coating(skin.mesh, graph) if coated(near) else -1 for slot, graph in graphs.items()}
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
-                    self.blender.paint(instance, slot, self.material(paint.look, pictures, number, coating=coatings[slot]))
+                    self.blender.paint(instance, slot, self.material(paint.look, pictures, number, coating=coatings[slot], glow=glow))
         return len(baked_skins(self.skins.values()))
 
     def coating(self, mesh, graph):

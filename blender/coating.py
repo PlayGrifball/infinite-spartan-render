@@ -184,8 +184,10 @@ class Table:
     def __init__(self):
         self.coatings, self._index = [], {}
 
-    def index(self, material):
-        """The index of `material`'s coating, read once; -1 for a material without one."""
+    def index(self, material, glow=1.0):
+        """The index of `material`'s coating, read once; -1 for a material without one. `glow` is what its zones'
+        emissive amounts are multiplied by: a court's graph holds them over its material's strength (forge's
+        picture_glow), and the coating carries the game's own."""
         key = material.name
         if key not in self._index:
             try:
@@ -198,6 +200,10 @@ class Table:
                 self._index[key] = -1
             else:
                 self._index[key] = len(self.coatings)
+                if glow != 1.0:
+                    for zone in coating["zones"]:
+                        if zone is not None:
+                            zone["emissive"] *= glow
                 self.coatings.append(coating)
         return self._index[key]
 

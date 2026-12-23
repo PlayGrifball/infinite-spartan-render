@@ -130,9 +130,10 @@ BAKE_UV = "bake"
 COLOUR, EMISSION = "Base Color", "Emission Color"
 
 
-def new_material(name, look, pictures=None):
+def new_material(name, look, pictures=None, glow=1.0):
     """A glTF-exportable material: a Principled BSDF with the look's factors and, for a baked one, its pictures read
-    through the bake's texture coordinates."""
+    through the bake's texture coordinates. `glow` is how many times its emission picture it glows (forge's
+    glow_strength: the file's KHR_materials_emissive_strength)."""
     material = bpy.data.materials.new(name)
     material.use_nodes = True
     tree = material.node_tree
@@ -154,7 +155,7 @@ def new_material(name, look, pictures=None):
         tree.links.new(coordinates.outputs["UV"], picture.inputs["Vector"])
         tree.links.new(picture.outputs["Color"], shader.inputs[key])
         if key == EMISSION:
-            shader.inputs["Emission Strength"].default_value = 1.0
+            shader.inputs["Emission Strength"].default_value = glow
     return material
 
 
@@ -272,8 +273,9 @@ class Repainted:
     """While it is open, Ekur's layered shader builds a material as a map's own material shows it: each layer the
     style gives goes through forge's repaint, and the style's grime and scratches through its restyle."""
 
-    def __init__(self, custom):
+    def __init__(self, custom, strength=None):
         self.custom = custom
+        self.strength = strength
         self.depth = 0
 
     def __enter__(self):
@@ -287,7 +289,7 @@ class Repainted:
                 layer = repainted.get_intention(shader, intention, reg, common, entries, is_old_system, index)
             finally:
                 repainted.depth -= 1
-            return layer if repainted.depth else materials.repaint(repainted.custom, index, layer)
+            return layer if repainted.depth else materials.repaint(repainted.custom, index, layer, repainted.strength)
 
         def create_style(shader, style, entries, is_old_system=False):
             return repainted.create_style(shader, materials.restyle(repainted.custom, style), entries, is_old_system)
@@ -310,7 +312,7 @@ def graph_material(graph):
         material.node_tree.nodes.clear()
         options.use_default_coating = False
         options.coating_id = str(graph.style)
-        with Repainted(graph.custom):
+        with Repainted(graph.custom, graph.strength):
             run_material(materials.definition(graph.name), material.node_tree)
         graphs[graph] = material
     return graphs[graph]
@@ -329,7 +331,7 @@ def coating(mesh, graph):
     material that is not the layered shader, or a mesh without both layers its pictures are read through."""
     if any(name not in mesh.data.uv_layers for name in COATING_UVS):
         return -1
-    index = COATINGS.index(graph_material(graph))
+    index = COATINGS.index(graph_material(graph), graph.strength)
     if index >= 0:
         coated_meshes.add(mesh.data.name)
     return index
