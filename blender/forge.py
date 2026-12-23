@@ -624,20 +624,58 @@ def style_layers(info, coating, entries, any_region, old=False):
 GRADIENT = ("top_color", "mid_color", "bot_color")
 
 
+# A map's own material in its file (the map's #8 elements): its id (#1/#0) and its layers (#3..#6). A layer stores its
+# colour as red, green and blue (#2, a zero left out) beside the palette's index (#10): the palette's own colour for an
+# index of the palette, the player's own for index 255 (a custom colour, which the palette does not hold), and nothing
+# for 254 (no colour: the swatch keeps its own). Ekur reads the index alone.
+MATERIAL_ID, MATERIAL_LAYERS, LAYER_COLOUR = 1, (3, 4, 5, 6), 2
+
+
+def _stored_colour(layer):
+    stored = layer.get(LAYER_COLOUR) if isinstance(layer, dict) else None
+    if not isinstance(stored, dict) or not stored:
+        return None
+    return tuple(float(stored.get(channel) or 0.0) for channel in range(3))
+
+
+def stored_colours(materials, plain):
+    """{material id: its layers' colours as the map's file stores them, None for a layer that stores none}, the layers
+    in Ekur's order (those the file has, #3 first). `materials` are the map file's #8 elements, `plain` what makes
+    plain data of one (environment.plain)."""
+    found = {}
+    for material in materials or []:
+        fields = plain(material)
+        name = fields.get(MATERIAL_ID) if isinstance(fields, dict) else None
+        name = name.get(0) if isinstance(name, dict) else None
+        if isinstance(name, int):
+            found[name] = [_stored_colour(fields[key]) for key in MATERIAL_LAYERS if fields.get(key)]
+    return found
+
+
+def colour_layers(custom, colours):
+    """Gives each layer of the map's own materials (Ekur's ForgeMat) the colour its file stores (stored_colours), as
+    `rgb`: what forge_layer paints it with."""
+    for material in custom or []:
+        for layer, colour in zip(material.layers, colours.get(material.name) or ()):
+            layer.rgb = colour
+
+
 def forge_layer(layer, choice, swatches, palette):
     """A layer as a map's own material changes it. `choice` is the map's layer (Ekur's ForgeLayer): its swatch
-    replaces the layer (none chosen keeps the model's), its colour, when it is one of the palette's, replaces the
-    swatch's as far as its intensity says, its roughness scales the swatch's, and metal can be forced on or off."""
+    replaces the layer (none chosen keeps the model's), its colour replaces the swatch's as far as its intensity says
+    (the one its file stores, colour_layers: a custom colour too; else the palette's, when it is one of the palette's),
+    its roughness scales the swatch's, and metal can be forced on or off."""
     chosen = swatches.get(choice.swatch) if choice.swatch else None
     if chosen is None and layer is None:
         return None
     result = dict(chosen or layer)
     if chosen is None:
         return result
-    if 0 <= choice.color < len(palette):
+    colour = getattr(choice, "rgb", None) or (palette[choice.color] if 0 <= choice.color < len(palette) else None)
+    if colour is not None:
         for key in GRADIENT:
             if key in result:
-                result[key] = _mix(result[key], palette[choice.color], _clamp(choice.color_intensity))
+                result[key] = _mix(result[key], colour, _clamp(choice.color_intensity))
     for key in ("roughness_white", "roughness_black"):
         result[key] = _clamp(result.get(key, 0.8) * choice.roughness)
     if choice.force_metallic:
@@ -785,13 +823,23 @@ def bake_side(area, distance):
 # as NEAR_METERS) carries its coating besides its bake (coating.py): a viewer draws the game's layered material per
 # pixel, its swatches repeated over the surface as the game repeats them. A baked picture spreads a few texels over each
 # meter of a floor 94 m long, and the floor's tiles, a swatch the game repeats about once a meter, come out as one flat
-# grey; further out the bake is what a viewer sees of it anyway.
+# grey; further out the bake is what a viewer sees of it anyway, but for what is huge: a tower 117 m tall, 113 m off,
+# fills a viewer's view (picture_budget's exception), and its bake holds neither the panels engraved in it (a swatch's
+# normal map, repeated), nor its ASG picture's shading, nor the roughness of its layers. A surface that fills a view
+# carries its coating too.
 COATED_METERS = NEAR_METERS
 
 
-def coated(distance):
-    """Whether a baked surface whose nearest object stands `distance` meters from the court's centre carries its coating."""
-    return distance <= COATED_METERS
+def fills_view(area, distance):
+    """Whether a surface of `area` m2, `distance` meters off, is large enough there to earn the largest picture a far
+    surface may have (picture_budget: FILL_PICTURE)."""
+    return bool(area) and area > 0 and distance > 0 and APPARENT_TEXELS * math.sqrt(area) / distance >= FILL_PICTURE
+
+
+def coated(distance, area=None):
+    """Whether a baked surface whose nearest object stands `distance` meters from the court's centre carries its
+    coating: what is looked at closely, and what fills a view from the court (`area`, the m2 it shows, where known)."""
+    return distance <= COATED_METERS or fills_view(area, distance)
 
 
 def tile_side(side, distance):
@@ -1466,7 +1514,7 @@ class Materials:
             graphs = {slot: paint.graph for slot, paint in skin.paints.items()}
             near = nearest(skin.instances)
             pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area, near), any(graph.glow for graph in graphs.values()), bake_side(skin.area, near))
-            coatings = {slot: self.coating(skin.mesh, graph) if coated(near) else -1 for slot, graph in graphs.items()}
+            coatings = {slot: self.coating(skin.mesh, graph) if coated(near, skin.area) else -1 for slot, graph in graphs.items()}
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.paint(instance, slot, self.material(paint.look, pictures, number, coating=coatings[slot]))

@@ -110,6 +110,16 @@ def forge_lights(objects, settings, to_viewer, usable):
     return out
 
 
+# Forge's "Reflection Volume": where the game makes the map's own reflection cubemap, for what stands in the volume
+REFLECTION_VOLUME = 43333489
+
+
+def reflection_volumes(objects, to_viewer, usable):
+    """Where each of the map's Reflection Volumes stands: [{"position": [x, y, z]}] in the file's axes and meters."""
+    return [{"position": [round(v, 4) for v in to_viewer([float(p) for p in item.position])]}
+            for item in objects if getattr(item, "global_id", None) == REFLECTION_VOLUME and usable(item)]
+
+
 def settings_of(elements, plain):
     """{index: plain #8/#18/#0} for the map file's objects (its #3 elements) that carry light settings."""
     found = {}

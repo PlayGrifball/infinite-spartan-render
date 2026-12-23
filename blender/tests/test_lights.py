@@ -70,3 +70,12 @@ def test_the_settings_are_read_from_the_objects_that_carry_them():
     elements = [light, Bond({8: Bond({23: Bond()})}), Bond(), light]
 
     assert lights.settings_of(elements, lambda block: {"plain": block}) == {0: {"plain": "settings"}, 3: {"plain": "settings"}}
+
+
+def test_the_maps_reflection_volumes_are_given_where_they_stand():
+    volume = placed(3, global_id=lights.REFLECTION_VOLUME, position=(0.0, 0.0, 50.75))
+
+    found = lights.reflection_volumes([placed(1), volume, placed(4, global_id=lights.REFLECTION_VOLUME, position=(float("nan"), 0.0, 0.0))],
+                                      forge.to_viewer, forge.usable)
+
+    assert found == [{"position": pytest.approx([0.0, 154.686, 0.0], abs=1e-3)}], "in the file's axes and meters; a light is none, nor one with no place"

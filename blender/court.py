@@ -425,6 +425,14 @@ except TimeoutError:
 except Exception as e:  # Ekur's reader raises whatever the bytes made it trip on
     print(f"The map could not be read: {type(e).__name__}: {e}", flush=True)
     refuse("The map file could not be read as a Forge map.")
+if not ball_only:
+    try:
+        # The colour each layer of the map's own materials stores (a custom colour is nowhere else): Ekur reads its index alone
+        with open(map_path, "rb") as map_file:  # NOSONAR: the job's own map file, as above
+            stored = importlib.import_module(src + ".madeleine.madeleine").get_base_struct(map_file).get_by_id(8)
+        forge.colour_layers(level.materials, forge.stored_colours(stored.get_elements() if stored else [], environment.plain))
+    except Exception as e:  # the layers then keep the palette's colours, as Ekur reads them
+        print(f"The map's own colours could not be read: {type(e).__name__}: {e}", flush=True)
 catalog = json.loads(objects_path.read_text())
 definitions = catalog["objects"]
 if ball_only:
@@ -602,6 +610,8 @@ if not ball_only:
             sky["lights"] = lights.forge_lights(level.objects, lights.settings_of(placed.get_elements() if placed else [], environment.plain),
                                                 forge.to_viewer, forge.usable)
             print(f"ISR_COURT_LIGHTS {len(sky['lights'])}", flush=True)
+            # Where the map has the game make its own reflection cubemap: a viewer draws the court's surroundings from there
+            sky["reflections"] = lights.reflection_volumes(level.objects, forge.to_viewer, forge.usable)
             # The map's effect objects (its waterfall): where each plays, its scale and colours
             sky["placedEffects"] = effects.placed(level.objects, effects.settings_of(placed.get_elements() if placed else [], environment.plain),
                                                   forge.to_viewer, forge.usable)
