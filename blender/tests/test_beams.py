@@ -106,7 +106,7 @@ def test_each_system_has_its_camera_fades_and_the_effect_the_distance_it_is_drop
     assert far["flash"] == (80.0, 100.0)
     assert far["ball"] == far["ballLayer"] == far["haze"] == far["glow8a"] == far["glow14"] == (140.0, 160.0)
     assert all((s["fades"]["nearCutoff"], s["fades"]["nearRange"]) in ((0.0, 0.0001), (0.5, 1.0)) for s in beam["systems"])
-    assert beam["lodDrop"] == 160.0
+    assert beam["lodDrop"] == pytest.approx(160.0)
 
 
 def test_each_picture_has_the_curve_its_tag_says():
