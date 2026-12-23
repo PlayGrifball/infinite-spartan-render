@@ -69,22 +69,27 @@ class Graph:
             node = (self.leaving.get((node, DONE_PIN)) or [None])[0]
         return sorted(set(found))
 
+    def whole(self, node, key):
+        """A node's setting when it is a whole number, else None."""
+        value = self.values(node).get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
+            return None
+        return int(value)
+
+    def shown(self, compare):
+        """The objects spawned where a comparison holds: the chain its branch starts when it is true."""
+        return sorted({index for branch in self.leaving.get((compare, EQUAL_PIN), [])
+                       for first in self.leaving.get((branch, TRUE_PIN), []) for index in self.spawned(first)})
+
     def scores(self):
         """{team: {score: objects}} of this graph."""
         found = {}
         for node in self.nodes:
-            team = self.values(node).get(TEAM) if self.kind(node) == TEAM_SCORE else None
-            if not isinstance(team, int) or isinstance(team, bool):
-                continue
-            for compare in self.leaving.get((node, SCORE_PIN), []):
-                score = self.values(compare).get(COMPARED)
-                if not isinstance(score, (int, float)) or isinstance(score, bool) or score != int(score):
-                    continue
-                for branch in self.leaving.get((compare, EQUAL_PIN), []):
-                    for first in self.leaving.get((branch, TRUE_PIN), []):
-                        objects = self.spawned(first)
-                        if objects:
-                            found.setdefault(team, {})[int(score)] = objects
+            team = self.whole(node, TEAM) if self.kind(node) == TEAM_SCORE else None
+            for compare in self.leaving.get((node, SCORE_PIN), []) if team is not None else []:
+                score, objects = self.whole(compare, COMPARED), self.shown(compare)
+                if score is not None and objects:
+                    found.setdefault(team, {})[score] = objects
         return found
 
 
