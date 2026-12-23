@@ -1,23 +1,42 @@
 name: CI
 
+# The test job runs on every push to a pull request and to main. The integration job runs only when asked (see the
+# job): its runner is heavy and competes with the running service for memory, so it does not start on its own.
 on:
   pull_request:
+    # labeled: so that adding the integration label starts the integration job
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: A branch, tag or commit of this repository to test (empty = the branch the run is started from)
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 # A new push to a PR cancels the older run, so slow integration jobs do not pile up on the one in-cluster runner.
+# A run by hand has its own group, one a ref. Any other label than integration starts a run with nothing to do: it
+# gets its own group too, so it cancels nothing.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: >-
+    ci-${{ github.ref }}${{
+    github.event_name == 'workflow_dispatch' && format('-dispatch-{0}', inputs.ref) || '' }}${{
+    github.event.action == 'labeled' && github.event.label.name != 'integration' && '-other-label' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
+    # Not again for a label that asks for something else (clip-review, pose-sheet)
+    if: github.event.action != 'labeled' || github.event.label.name == 'integration'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -39,16 +58,29 @@ jobs:
           npm ci --ignore-scripts
           node --test
 
-  # Real Blender and Ekur renders on the in-cluster runner, which mounts the same trimmed game data the service
-  # uses at /data (homelab arc-infinite-spartan-render). Never for pull requests from forks: the data is private.
+  # Real Blender and Ekur renders on a large self-hosted runner, which mounts the same trimmed game data the service
+  # uses at /data. Never for pull requests from forks: the data is private.
+  #
+  # Only when asked, because the runner is heavy and competes with the running service for memory:
+  # - a pull request with the integration label: adding the label starts it, and so does each push while the label is
+  #   on (take the label off to stop that; a run already going is not cancelled)
+  # - Actions > CI > Run workflow, with an optional ref
+  # Not on a plain push to a pull request, and not on a push to main: nothing that publishes or deploys waits for it.
   integration:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'integration') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'integration'))
     runs-on: infinite-spartan-render-k8s
     env:
       ISR_INTEGRATION: "1"
       ISR_ARTIFACTS: ${{ github.workspace }}/renders
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
       # The runner image carries the SDK main built it with: install the one global.json asks for, into the job's temp
       # folder (writable), so a change of SDK is tested before the image is rebuilt
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -261,10 +293,10 @@ jobs:
           retention-days: 30
           overwrite: true
 
-  # On a PR, one comment linking the renders, which each run updates in place.
+  # On a PR, one comment linking the renders, which each run updates in place. Only when the integration job ran.
   renders-comment:
     needs: integration
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ !cancelled() && needs.integration.result != 'skipped' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

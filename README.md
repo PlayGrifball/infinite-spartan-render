@@ -711,7 +711,7 @@ metres, see "The GLB's space"), and what is not known is left out:
                "equirect": { "uri": "data:image/png;base64,...", "scale": 4, "width": 1024, "height": 512 } },  // equirect only when the data folder has the picture (not by default)
   "sun":     { "direction": [x, y, z], "color": [r, g, b], "intensity": n },
   "ambient": [r, g, b],
-  "timeOfDay": 13.5,
+  "automaticLightProbesSpacing": 13.5,
   "source": "level-template-probe"
 }
 ```
@@ -736,7 +736,7 @@ after the export (`environment.py`); a level without them in the data folder has
 | cube faces: +x -x +y -y +z -z of the engine's axes (x forward, y left, z up), Direct3D face orientation, mip-major | `bitm` | confirmed for up, down and the sky's look (face 4 is the zenith, 5 the ground); the seams between side faces do not meet exactly (see below) |
 | `sky.zenith`, `sky.horizon`, `ambient` | means of the picture at 75 to 90 degrees, 2 to 12 degrees, above 5 degrees | measured, but of the baked dusk probe |
 | `sun.direction`, `.color`, `.intensity` | brightest place above the ground (colour weighted within 3 degrees; intensity is the probe's luminance there) | measured on the probe; the sun there is low and orange |
-| `timeOfDay` | map file `#1/#46`, 13.5 in both maps read | guess: it looks like an hour, nothing confirms it |
+| `automaticLightProbesSpacing` | map file `#1/#46`, 13.5 in both maps read | confirmed: the game's map settings name field 46 `m_automaticLightProbesSpacing` (a distance; field 47 beside it is `m_bakedContentStatus`). Files made before this named it `timeOfDay`, a guess: a map has no time of day setting, and the sun's time of day stays the level's (`dws.sun.timeOfDayAngle`) |
 | weather (`#1/#34`, string id of `Snow Heavy`), lighting name (`#1/#28`, `Default`), ambience (`#1/#41`) | map file | the ids are confirmed to be those strings; the file does not carry them yet |
 | `fogg` (656 bytes): floats at 256 to 272 (30, then 1.109, 1.297, 1.222, 1), 304 to 320 (40, 0.1, 100), 320 to 332 (0.601, 0.903, 1.508, 1), 608 to 620 (0.1176, 0.1406, 0.15, 1) | raw | guess: they look like distances and colours, no field is named and none was exported |
 | `LigS` (3624 bytes) | raw | no values of use: floats of 1, 4 and 0 and padding, both settings of the canvas equal but for their id |
@@ -940,6 +940,16 @@ generator system (efge `1363059485`).
 Forge colour 10 (the map's secondary colour for it) is black: the table's entry has a name the strings lack and colour
 bytes all zero, so its second layer, tinted by it, adds nothing there.
 
+**Reflection volumes.** A map's Forge Reflection Volumes (object `43333489`) are in the court's extras as
+`environment.reflectionVolumes` (`reflections.py`): for each, `position` (where the game makes the volume's cubemap:
+the object's place) and `min`, `max` (the box round its boundary), in the file's axes and meters. The boundary is the
+shape every Forge zone has, at `#8/#0/#0/#0/#0` of the map file's object: `#0` the shape (3 a box), `#5`..`#8` the
+box's width, length, top and bottom from the object's place, each a struct of one 16.16 fixed-point integer in game
+units. Read: the numbers (Sigma Stadium's: 125, 125, 1, 1: a slab over the whole court whose top is 1.75 units over
+the floor). Inferred: which is which (their order, and Forge's names for a zone's box), and that the width lies
+across the object's forward. Measured in the game's pictures: the floor in that slab mirrors the sky as one soft
+patch where a mirror would show the middle of the slab's top, which is what a cubemap fitted to this box does.
+
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 
 ## Settings (`Render:` section / `Render__X` environment)
@@ -972,6 +982,7 @@ Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 - **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`, an animation export's `kind` = `animations`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span, each court export one `court` span.
 - **Client address**: behind a proxy, set `ForwardedHeaders:KnownIPNetworks` (or `KnownProxies`, `ForwardedForHeaderName`) so the submit rate limit counts real clients.
 - **Helm chart**: `charts/infinite-spartan-render` (one replica, Recreate, read-only root, the game data PVC mounted read-only at `/data`, a cache PVC, NetworkPolicy, Traefik IngressRoute, PrometheusRule). CI lints, unit-tests and schema-checks it.
+- **Integration tests** (`TestCategory=Integration`: real Blender and Ekur renders against the game data) run in CI only when asked, because their runner is heavy and competes with the running service for memory: add the `integration` label to a pull request (it then runs on each push while the label is on), or start the `CI` workflow by hand (Actions > CI > Run workflow, with an optional ref). They do not run on a plain push to a pull request or on a push to main; the unit tests, the image build and the analysis run on every push as before.
 
 ## .NET client
 

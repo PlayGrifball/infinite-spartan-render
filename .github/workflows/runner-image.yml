@@ -1,8 +1,8 @@
 name: Runner image
 
 # The in-cluster runner for the integration tests: the Dockerfile's runner target (GitHub's runner image plus the
-# .NET SDK, Blender and Ekur). Signed keyless like the service image; run by the homelab's
-# arc-infinite-spartan-render scale set, which mounts the same game-data volume the service uses.
+# .NET SDK, Blender and Ekur). Signed keyless like the service image; run by a self-hosted
+# runner scale set, which mounts the same game-data volume the service uses.
 
 on:
   pull_request:

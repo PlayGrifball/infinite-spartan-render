@@ -29,6 +29,7 @@ import hardlight  # noqa: E402
 import lights  # noqa: E402
 import forge  # noqa: E402
 import post  # noqa: E402
+import reflections  # noqa: E402
 import retile  # noqa: E402
 import rig  # noqa: E402
 
@@ -758,12 +759,12 @@ if rocks_baked:
 sky = None
 if not ball_only:
     try:
-        # the level the map is made on and the hour it sets: a map without an environment in the data folder has none in its file
+        # the level the map is made on and its light probes' spacing: a map without an environment in the data folder has none in its file
         base = map_base
         settings = base.get_by_id(1)
         kept = settings.get_by_id(0).get_by_id(0)
-        hour = settings.get_by_id(46)
-        sky = environment.with_map(environment.read_environment(DATA, kept.value), hour.value if hour else None,
+        spacing = settings.get_by_id(46)
+        sky = environment.with_map(environment.read_environment(DATA, kept.value), spacing.value if spacing else None,
                                    environment.plain(settings.get_by_id(39)))
         if sky:
             # Where the map's Forge beacons shoot their beams from (the level's environment says how they look)
@@ -777,6 +778,10 @@ if not ball_only:
             sky["placedEffects"] = effects.placed(level.objects, effects.settings_of(placed.get_elements() if placed else [], environment.plain),
                                                   forge.to_viewer, forge.usable)
             print(f"ISR_COURT_EFFECTS {len(sky['placedEffects'])}", flush=True)
+            # The map's Reflection Volumes: where each one's cubemap is made, and its box
+            sky["reflectionVolumes"] = reflections.reflection_volumes(
+                level.objects, reflections.boundaries(placed.get_elements() if placed else [], environment.plain), forge.to_viewer, forge.usable)
+            print(f"ISR_COURT_REFLECTION_VOLUMES {len(sky['reflectionVolumes'])}", flush=True)
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
