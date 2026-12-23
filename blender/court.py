@@ -32,6 +32,7 @@ import post  # noqa: E402
 import reflections  # noqa: E402
 import retile  # noqa: E402
 import telescope  # noqa: E402
+import water  # noqa: E402
 import rig  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
@@ -810,6 +811,12 @@ if not ball_only:
             sky["reflectionVolumes"] = reflections.reflection_volumes(
                 level.objects, reflections.boundaries(placed.get_elements() if placed else [], environment.plain), forge.to_viewer, forge.usable)
             print(f"ISR_COURT_REFLECTION_VOLUMES {len(sky['reflectionVolumes'])}", flush=True)
+            # The map's water as its shader draws it (water.py), for a viewer that draws it per pixel
+            with tempfile.TemporaryDirectory(prefix="isr-water-") as folder:
+                surface = water.describe(materials.waters, lambda path, slot: rig.scaled_picture(bpy, path, water.SIZES[slot], folder))
+            if surface:
+                sky["water"] = surface
+            print(f"ISR_COURT_WATER {len(surface['surfaces']) if surface else 0}", flush=True)
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR

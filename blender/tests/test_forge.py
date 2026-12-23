@@ -1427,3 +1427,38 @@ def test_the_ball_is_baked_as_large_as_a_tile_of_the_light_model():
     import lite
 
     assert forge.BALL_PICTURE == lite.TILE
+
+
+def test_water_carries_every_field_of_its_shader_and_its_pictures_for_a_viewer_that_draws_it_per_pixel(tmp_path):
+    fields = {offset: [float(offset + i) for i in range(count)] for _, offset, count in forge.WATER_FIELDS}
+    pictures = {offset: 40 + i for i, (_, offset) in enumerate(forge.WATER_TEXTURES)} | {offset: 50 + i for i, (_, offset, _) in enumerate(forge.WATER_MEANS)}
+    data = probe(data_with(tmp_path), "77", forge.WATER_SHADER, fields | WAVES, pictures)
+    for bitmap in pictures.values():
+        (data / "probe" / "bitmaps" / f"{bitmap}_0.png").write_bytes(b"png")
+    materials = forge.Materials(data, None, None, Paints({"50_0.png": (1.0, 0.75, 1.0, 0.3), "51_0.png": (0.5, 1.0, 1.0, 1.0)}))
+
+    water = materials.paint_of("77", 0, 0).water
+
+    values = dict(water.values)
+    assert len(values) == len(forge.WATER_FIELDS) + len(forge.WATER_MEANS)
+    assert values["fog_color_top"] == pytest.approx((544.0, 545.0, 546.0)), "byte 544, three floats"
+    assert values["fog_cloudiness"] == pytest.approx((0.4,)) and values["vista_fade_distance"] == pytest.approx((352.0, 353.0))
+    assert values["occlusion_opacity_mask"] == pytest.approx((1.0, 0.75)), "the mask's mean: occlusion in red, opacity in green"
+    assert values["globalWaterDepth"] == pytest.approx((0.5,))
+    assert dict(water.textures) == {slot: str(data / "probe" / "bitmaps" / f"{40 + i}_0.png") for i, (slot, _) in enumerate(forge.WATER_TEXTURES)}
+
+
+def test_water_missing_a_picture_of_its_pixel_pass_keeps_its_flat_look_alone(tmp_path):
+    data = probe(data_with(tmp_path), "77", forge.WATER_SHADER, WAVES, {forge.WATER_AT.normal: 40})
+    paint = forge.Materials(data, None, None, Paints()).paint_of("77", 0, 0)
+
+    assert paint.water is None and paint.tiles is not None
+
+
+def test_a_water_material_is_listed_by_the_name_the_file_gives_it(tmp_path, monkeypatch):
+    _, materials, _ = tiled(tmp_path, monkeypatch, [Thing("lake", materials=["6"])])
+    assert materials.waters == {}, "a water without the pictures of its pixel pass is not listed"
+
+    lake = forge.Water((("fog_cloudiness", (0.4,)),), (("normal1", "a.png"),))
+    made = materials.material(forge.Look((0.1, 0.1, 0.1), 0.04), tiles=materials.paint_of("6", 0, 0).tiles, water=lake)
+    assert materials.waters == {made.name: lake}

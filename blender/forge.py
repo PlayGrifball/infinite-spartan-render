@@ -757,6 +757,8 @@ class Paint(NamedTuple):
     hard_light: tuple = None
     # A rock's whole material (a Rock), for a mesh that can be baked through its second coordinates
     rock: tuple = None
+    # A water surface as its shader draws it (a Water), for a viewer that draws it per pixel
+    water: tuple = None
 
 
 class Skin:
@@ -948,6 +950,31 @@ FOLIAGE_AT = SimpleNamespace(normal=8, control=36, top=64, mid=80, bottom=96, wh
 WATER_AT = SimpleNamespace(deep=560, roughness=332, normal=40, transform=48, strength=96, cloudiness=600, loss=336)
 # The water shader halves its fog colour before lighting it
 WATER_FOG_SHARE = 0.5
+# The water shader's whole pixel pass as it reads its buffer ($Globals in its bytecode: the field, its byte offset and
+# how many floats), for a viewer that draws the water per pixel (Grif's gameWater.ts is a port of it): what lies under
+# the water refracted and tinted by its depth, the waves' two scrolling layers, the caustics, the far "vista" look.
+WATER_FIELDS = (
+    ("flow_blend_period", 16, 1), ("waterLayer1_scrolling", 20, 2), ("waterLayer2_scrolling", 32, 2),
+    ("waterLayer1_normal_texture_transform", 48, 4), ("waterLayer2_normal_texture_transform", 80, 4),
+    ("water_normalIntensity", 96, 1), ("water_normal_scrolling_speed", 100, 1), ("specular_normal_intensity_multiplier", 104, 1),
+    ("normalWarpIntensity", 108, 1), ("normalIntensityNear", 112, 1), ("normalIntensityFar", 116, 1),
+    ("normalIntensityStart", 120, 1), ("normalIntensityEnd", 124, 1), ("packed_noise_texture_transform", 144, 4),
+    ("packed_noise_speed", 160, 2), ("foamAmount", 304, 1), ("water_roughness", 332, 1), ("surface_energy_loss", 336, 1),
+    ("vista_fade_distance", 352, 2), ("vista_fallback_color", 368, 3), ("vistaWaterDepth", 380, 1),
+    ("water_fade_edge_reflection", 420, 1), ("reflection_edge_fade_strength", 424, 1), ("waterEdgeFadeNormal", 428, 1),
+    ("waterEdgeFadeSpec", 432, 1), ("water_refraction_scale", 436, 1), ("offscreen_refraction_correction_scale", 440, 1),
+    ("refraction_screen_edge_falloff", 444, 1), ("refraction_center_falloff", 448, 1), ("refraction_disocclude_distance", 452, 1),
+    ("surface_porosity", 464, 1), ("caustics_texture_transform", 480, 4), ("caustics_color", 496, 3), ("caustics_opacity", 508, 1),
+    ("caustics_speed", 512, 2), ("caustics_noise_offset_multiplier", 520, 1), ("caustics_depth_falloff", 524, 1),
+    ("fog_color_top", 544, 3), ("fog_color_btm", 560, 3), ("fog_blend_scale", 592, 1), ("fog_blend_bias", 596, 1),
+    ("fog_cloudiness", 600, 1), ("fog_opacity", 604, 1), ("fog_opacity_blend", 608, 1), ("fog_top_down_modifier", 612, 1),
+)
+# Its pictures a viewer samples, by the byte offset of their index in the buffer: the waves' two layers, the noise
+# that warps them and the caustics
+WATER_TEXTURES = (("normal1", 40), ("normal2", 64), ("noise", 128), ("caustics", 468))
+# Its pictures that are one value all over on a Forge water plane, carried as their mean: the occlusion and opacity
+# mask (red and green) and the global water depth (red)
+WATER_MEANS = (("occlusion_opacity_mask", 528, 2), ("globalWaterDepth", 384, 1))
 # The third of a rock's three layers, which its mask shows all over: layer3_bottom_color, _mid_color, _top_color,
 # _control_map and _normal_map (their indices), the control map's transform, _uv_scale, _uv_offset, _use_uv2,
 # _roughness_black, _roughness_white, _normal_intensity
@@ -1080,6 +1107,24 @@ def hard_light(probed, picture, shader="hardLight"):
     if any(v is None for _, v in values) or any(p is None for _, p in textures):
         return None
     return HardLight(values, tuple((slot, str(path)) for slot, path in textures), shader)
+
+
+class Water(NamedTuple):
+    """A water surface's fields ((name, numbers)...) and pictures ((slot, picture path)...), as its shader reads them."""
+    values: tuple
+    textures: tuple
+
+
+def water(probed, picture, mean):
+    """A water surface from its probed material (picture(bitmap) -> its file or None; mean(bitmap) -> its picture's
+    mean or None); None when its buffer lacks a field or the data folder a picture."""
+    values = tuple((name, probed.at(offset, count)) for name, offset, count in WATER_FIELDS)
+    means = tuple((name, mean(probed.textures.get(offset))) for name, offset, _ in WATER_MEANS)
+    textures = tuple((slot, picture(probed.textures.get(offset))) for slot, offset in WATER_TEXTURES)
+    if any(v is None for _, v in (*values, *means)) or any(p is None for _, p in textures):
+        return None
+    values += tuple((name, tuple(float(c) for c in found[:count])) for (name, found), (_, _, count) in zip(means, WATER_MEANS))
+    return Water(values, tuple((slot, str(path)) for slot, path in textures))
 
 
 def read_probed(found):
@@ -1536,6 +1581,8 @@ class Materials:
         self.bare = {}
         # The light bridges' hard lights, numbered as their materials name them (hard_light_name)
         self.hard_lights = {}
+        # The water surfaces a viewer can draw per pixel, by the name of the material that shows each: {name: Water}
+        self.waters = {}
 
     def picture(self, bitmap):
         """A bitmap's picture: the one the dumper's research mode wrote for a shader the dump does not describe, else
@@ -1642,7 +1689,8 @@ class Materials:
         deep = tuple(c * share for c in deep)
         waves, scale, strength = self.picture(probed.textures.get(at.normal)), probed.at(at.transform, 2), probed.one(at.strength)
         tiles = Tiles(normal=(str(waves), strength), source=FLAT, scale=scale) if waves and strength and scale and all(scale) else None
-        return Paint(Look(_colour(deep), round(_clamp(roughness), 2)), "its water shader's deep colour as it lights it, roughness and waves", tiles=tiles)
+        return Paint(Look(_colour(deep), round(_clamp(roughness), 2)), "its water shader's deep colour as it lights it, roughness and waves", tiles=tiles,
+                     water=water(probed, self.picture, self.mean))
 
     def layer_look(self, probed, at):
         """A rock, snow or ice: the one of its shader's layers that shows all over (`at`), as that layer's control
@@ -1759,7 +1807,7 @@ class Materials:
             self.paints[key] = self.decide(*key)
         return self.paints[key]
 
-    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0, coating=-1, hard_light=None, glow=1.0):
+    def material(self, look, pictures=None, skin=None, tiles=None, distance=0.0, coating=-1, hard_light=None, glow=1.0, water=None):
         """The Blender material of a look: one for each look, shared by everything that looks so; a baked one is its
         skin's alone (one for each coating its slots wear, named for it: coating.material_name), and a tiled one is
         shared by everything that repeats the same pictures the same way. A tiled one is made for the first that asks,
@@ -1774,6 +1822,8 @@ class Materials:
         elif hard_light is not None:
             # Each hard light's own: its flat look stays for a viewer that does not draw the extension
             name = hard_light_name(name, self.hard_lights.setdefault(hard_light, len(self.hard_lights)))
+        if water is not None:
+            self.waters[name] = water
         if name not in self.made:
             if tiles is not None:
                 self.made[name] = self.blender.new_tiled(name, look, tiles, distance)
@@ -1815,9 +1865,9 @@ class Materials:
         if paint.hard_light is not None:
             return self.material(paint.look, hard_light=paint.hard_light)
         if paint.tiles is None or skinned or self.frames.setdefault(mesh.name, paint.tiles[3:]) != paint.tiles[3:]:
-            return self.material(paint.look)
+            return self.material(paint.look, water=paint.water)
         self.blender.tile(instance, paint.tiles, scale)
-        return self.material(paint.look, tiles=paint.tiles)
+        return self.material(paint.look, tiles=paint.tiles, water=paint.water)
 
     def whole_rock(self, mesh, paints):
         """Whether a mesh's rock is baked whole: every material it shows is a rock read whole, and the mesh has the
@@ -1864,7 +1914,7 @@ class Materials:
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.tile(instance, paint.tiles, instance.scale)
-                    self.blender.paint(instance, slot, self.material(paint.look, tiles=paint.tiles, distance=distance))
+                    self.blender.paint(instance, slot, self.material(paint.look, tiles=paint.tiles, distance=distance, water=paint.water))
             self.repeating.append(f"Too large to bake, its material repeated instead: {skin.mesh.name} {skin.area:.0f} m2")
         for number, skin in enumerate(baked_skins(self.skins.values())):
             # One picture holds the glow of all the skin's slots: over the strongest of them, which its materials multiply back
