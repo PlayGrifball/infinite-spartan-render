@@ -153,6 +153,8 @@ class Tally:
         # Of the objects: `reaching` have their origin beyond the radius and stand partly within it, `unseen` are
         # ones the game never draws, and `unreadable` have a position, scale or rotation that is no usable number.
         self.reaching = self.unseen = self.unreadable = 0
+        # `scripted` are the ones a mode's own script owns (mode_scripted): not placed.
+        self.scripted = 0
         # `whole` says no radius was asked for; `beyond` are the usable objects a radius left out, `extent` how far
         # (engine units, on the ground) the furthest usable object is placed, and `crowded` that the count stopped
         # at more objects than a court may have.
@@ -189,7 +191,8 @@ class Tally:
     def notes(self):
         """What the summary line does not say, for the export's log."""
         return [f"Objects beyond the radius that reach within it: {self.reaching}; left out beyond it: {self.beyond}; "
-                f"never drawn (blockers): {self.unseen}; with an unusable position, scale or rotation: {self.unreadable}"]
+                f"never drawn (blockers): {self.unseen}; owned by the mode's script: {self.scripted}; "
+                f"with an unusable position, scale or rotation: {self.unreadable}"]
 
 
 # What court.py prints for the service: a refusal is the map's own (asking again would give the same, so the service
@@ -1980,6 +1983,78 @@ def pieces(sides, scale, low, high, location=(0.0, 0.0, 0.0)):
     return tuple(_piece_axis(side, s, at, to, where) for side, s, at, to, where in zip(sides, scale, low, high, location))
 
 
+# How a map stores an object the game spawns as an object of its own (Ekur's ForgeObjectMode.Dynamic), which a script
+# may move, remove or spawn again while the game runs; the others are the map's fixed geometry.
+DYNAMIC = 1
+# The fields of a map object in the map's file: its properties, in them the base properties (a list of one), whose
+# labels are a list of ids, and the properties every Forge object has, whose first field is the mode.
+OBJECT_PROPERTIES, BASE_PROPERTIES, LABELS, FORGE_PROPERTIES, OBJECT_MODE = 8, 0, 9, 24, 0
+# The labels "Minigame Object 1" to "Minigame Object 5" of the game's Forge globals (their ids): what a Minigame mode's
+# own script finds its objects by. A dynamic object under one is the mode's to spawn, move and remove, and where it
+# is in a game is not in the map. Inferred, not read from a mode: on the one map looked at, the two such objects
+# with a model (a pipe cap on each end wall) are in none of the game's pictures of a Grifball Minigame game, and
+# nothing in their tags or in the map's own scripts hides them.
+MODE_OBJECT_LABELS = frozenset({-1734121946, -1537427652, -1843278509, 139087246, 1065383626})
+# The longest name Blender gives an object (bytes).
+NAME_LENGTH = 63
+# The Forge objects that are machines (a flag's or a ball's stand, a delivery plate, a door, a terminal): the data
+# folder's list gives them no representation, since it reads only an object's crate, and the game draws them. Each
+# with the name of its representation and its model, read from the game's tags with the dumper's research mode
+# (the object's machine or control, its model tag, that one's render model).
+MACHINES_FILE = Path(__file__).with_name("machines.json")
+
+
+def read_machines(path=MACHINES_FILE):
+    """The machines' representations, by the id a map names an object by; none when the file cannot be read."""
+    return read_json(path) or {}
+
+
+def with_machines(definitions, machines):
+    """The data folder's objects, each machine that the list gives no representation with its own (read_machines);
+    the list itself is left as it is."""
+    found = dict(definitions or {})
+    for key, machine in (machines or {}).items():
+        if not (found.get(key) or {}).get("representations"):
+            found[key] = {**(found.get(key) or {}), "representations": [{**machine, "variant": 0, "style": 0, "is_rtgo": False}]}
+    return found
+
+
+def _labels(base):
+    labels = base.get(LABELS) if isinstance(base, dict) else None
+    return {label.get(0) for label in labels if isinstance(label, dict)} if isinstance(labels, list) else set()
+
+
+def _first(values):
+    return values[0] if isinstance(values, list) and values and isinstance(values[0], dict) else {}
+
+
+def mode_scripted(items, plain):
+    """Which of a map's objects (their place in the map's list) a mode's own script owns: the dynamic ones under one
+    of its object labels (MODE_OBJECT_LABELS). `items` are the map file's #3 elements, `plain` what makes plain data
+    of one (environment.plain)."""
+    found = set()
+    for index, item in enumerate(items or []):
+        fields = plain(item)
+        properties = fields.get(OBJECT_PROPERTIES) if isinstance(fields, dict) else None
+        if not isinstance(properties, dict):
+            continue
+        dynamic = _first(properties.get(FORGE_PROPERTIES)).get(OBJECT_MODE) == DYNAMIC
+        if dynamic and _labels(_first(properties.get(BASE_PROPERTIES))) & MODE_OBJECT_LABELS:
+            found.add(index)
+    return found
+
+
+def node_name(name, item):
+    """What a placed object is called in the file: its representation's name, and for a dynamic object (one a script
+    may move, remove or spawn again) its place in the map's list after it (" @2009"), so that a viewer can tell such
+    objects apart; an object without a place is called by the name alone."""
+    index = getattr(item, "index", None)
+    if getattr(item, "mode", None) != DYNAMIC or index is None:
+        return str(name)
+    tail = f" @{index}"
+    return str(name)[:NAME_LENGTH - len(tail)] + tail
+
+
 class Court:
     """Puts a map's objects into Blender. `blender` is what court.py gives it of Blender and Ekur:
     import_model(path) (a model's mesh objects), new_object(name, mesh), the masters and court collections, the
@@ -1991,9 +2066,10 @@ class Court:
     bare geometry. `unseen` are the models of objects the game never draws (Forge's blockers): they are not placed.
     `marks` are sets of models that say where the court is, the first that the map has any of counting (the ball of a
     ball game, then the spawn points): pictures are sharpest around the middle of them (centre). `telescoping` are
-    the sides of the objects the game builds to size (read_telescoping; the file's own when not given)."""
+    the sides of the objects the game builds to size (read_telescoping; the file's own when not given). `scripted` are
+    the objects (their place in the map's list) a mode's own script owns (mode_scripted): they are not placed."""
 
-    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=(), telescoping=None):
+    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=(), telescoping=None, scripted=()):
         self.data = data
         self.marks = [set(models) for models in marks]
         self.centre = (0.0, 0.0)
@@ -2001,6 +2077,7 @@ class Court:
         self.blender = blender
         self.materials = materials
         self.unseen = set(unseen)
+        self.scripted = set(scripted)
         self.telescoping = read_telescoping() if telescoping is None else telescoping
         self.imported = {}
         self.measured = dict(getattr(blender, "measures", None) or {})
@@ -2046,7 +2123,7 @@ class Court:
         backdrop is placed by one point of it and may reach far from there, so how far out that point is does not
         count. Measured on the ground by the box around what it shows, turned and scaled as the object is."""
         rep = self.shown(item)
-        if rep is None or str(rep["model"]) in self.unseen:
+        if rep is None or str(rep["model"]) in self.unseen or getattr(item, "index", None) in self.scripted:
             return False
         box = self.box(str(rep["model"]), item.variant)
         if box is None:
@@ -2149,7 +2226,7 @@ class Court:
             paints = [None if slot in unseen else paint for slot, paint in enumerate(paints)]
             if unseen and paints and not any(paints):
                 continue
-            instance = self.blender.new_object(str(rep["name"]), mesh.data)  # the mesh is shared: one copy a model in the file
+            instance = self.blender.new_object(node_name(rep["name"], item), mesh.data)  # the mesh is shared: one copy a model in the file
             instance.location = self.blender.moved(item.position, mesh.location, item.scale, quat, shift)
             instance.rotation_mode = "QUATERNION"
             instance.rotation_quaternion = quat
@@ -2183,6 +2260,9 @@ class Court:
                 continue
             if str(rep["model"]) in self.unseen:
                 self.tally.unseen += 1
+                continue
+            if getattr(item, "index", None) in self.scripted:
+                self.tally.scripted += 1
                 continue
             model = str(rep["model"])
             meshes = self.sources(model)
