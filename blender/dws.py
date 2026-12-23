@@ -11,6 +11,8 @@ the tag's struct table: its main struct is 0x1888 bytes."""
 import struct
 
 MAIN_SIZE = 0x1888
+# A data block's section: 1 the tag data, 2 the resource data that follows all of it
+RESOURCE_SECTION = 2
 GLOBAL_STATE = 0x48
 # Within the global state (StateDefinition)
 DYNAMIC_SUNS, DYNAMIC_SKY, DYNAMIC_ATMOSPHERE = 12, 32, 260
@@ -38,17 +40,30 @@ class TagFile:
     def __init__(self, data):
         if len(data) < 80 or data[:4] != b"ucsh":
             raise ValueError("not a tag file")
-        (deps, blocks, structs, _, _, _, _, _, header_size) = struct.unpack_from("<IIIIIIIII", data, 24)
-        self.data, self.header_size = data, header_size
+        (deps, blocks, structs, _, _, _, _, _, header_size, data_size) = struct.unpack_from("<IIIIIIIIII", data, 24)
+        self.data, self.header_size, self.data_size = data, header_size, data_size
         at = 80 + deps * 24
         self.blocks = [struct.unpack_from("<IHHQ", data, at + i * 16) for i in range(blocks)]
         at += blocks * 16
         self.structs = [struct.unpack_from("<HHiiI", data, at + i * 32 + 16) for i in range(structs)]
 
     def block(self, index):
-        """A data block's start in the file and its size."""
-        size, _, _, offset = self.blocks[index]
-        return self.header_size + offset, size
+        """A data block's start in the file and its size. A block of section 2 (resource data: a material's constants, a
+        model's vertex buffers) lies after the whole of section 1 (the tag data), not at its start."""
+        size, _, section, offset = self.blocks[index]
+        return self.header_size + (self.data_size if section == RESOURCE_SECTION else 0) + offset, size
+
+    def resources(self):
+        """The blocks of section 2 in the tag's order: [(start, size)]."""
+        return [self.block(i) for i, b in enumerate(self.blocks) if b[2] == RESOURCE_SECTION]
+
+    def child(self, field_offset):
+        """The (start, size) of the block a block field of the main struct points at; None when it has none."""
+        main = self.structs[self.main()[0]][2]
+        for kind, _, target, field_block, offset in self.structs:
+            if kind == 1 and field_block == main and offset == field_offset and target >= 0:
+                return self.block(target)
+        return None
 
     def main(self):
         """The main struct's index in the struct table, its start and its size."""

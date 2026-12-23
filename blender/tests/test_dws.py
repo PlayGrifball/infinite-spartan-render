@@ -53,3 +53,23 @@ def test_a_tag_that_is_not_the_dws_globals_is_refused():
         dws.read_dwsg(tag(main_size=dws.MAIN_SIZE + 16))
     with pytest.raises(ValueError):
         dws.read_dwsg(b"not a tag" * 20)
+
+
+def test_a_resource_block_lies_after_all_the_tag_data_and_a_main_field_finds_its_block():
+    # Main struct in block 1 (as a prt3's), a child block on its field 80, and one resource block (section 2)
+    blocks = [(16, 1, 0), (96, 1, 16), (8, 1, 112), (32, 2, 0)]
+    structs = [(0, 0, 1, -1, 0), (1, 0, 2, 1, 80), (1, 0, -1, 1, 60)]
+    header_size = HEADER + len(blocks) * 16 + len(structs) * 32
+    head = struct.pack("<4sIqq", b"ucsh", 27, 0, 0) + struct.pack("<IIIIIIIIIIII", 0, len(blocks), len(structs), 0, 0, 0, 0, 0,
+                                                                   header_size, 120, 32, 0) + bytes(8)
+    table = b"".join(struct.pack("<IHHQ", size, 0, section, offset) for size, section, offset in blocks)
+    table += b"".join(bytes(16) + struct.pack("<HHiiI", *s) for s in structs)
+    read = dws.TagFile(head + table + bytes(152))
+
+    # Section 2 starts at the header's size plus the tag data's (120 bytes), not at the header's size
+    assert read.block(3) == (header_size + 120, 32)
+    assert read.resources() == [(header_size + 120, 32)]
+    assert read.block(2) == (header_size + 112, 8)
+    assert read.child(80) == (header_size + 112, 8)
+    # A field without a block (target -1), or one the table does not have
+    assert read.child(60) is None and read.child(4) is None

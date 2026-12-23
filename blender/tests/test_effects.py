@@ -1,4 +1,5 @@
 import base64
+import struct
 from types import SimpleNamespace
 
 import numpy
@@ -6,6 +7,7 @@ import pytest
 
 import bitmap
 import effects
+import environment_dump
 import forge
 
 
@@ -34,6 +36,41 @@ def test_an_effect_without_settings_takes_its_defaults_and_one_with_numbers_no_m
 
     assert len(found) == 1
     assert (found[0]["fxScale"], found[0]["primary"], found[0]["secondary"]) == (1.0, effects.FORGE_COLORS[55], effects.FORGE_COLORS[55])
+
+
+def test_the_energy_stream_is_placed_with_its_scale_and_a_colour_the_table_lacks_is_none_not_another():
+    # As the map places it: on its side (its up level), FX scale 5, colour indexes 7 (a grey) and 10 (black)
+    stream = placed(0, global_id=-735518571, position=(-32.2, -35.4, 49.8), up=(0.5, -0.866027, 0.0))
+
+    [found] = effects.placed([stream], {0: {4: 7, 6: 10, 7: 5.0}}, forge.to_viewer, forge.usable)
+
+    assert (found["effect"], found["fxScale"]) == ("energyStream", 5.0)
+    assert (found["primary"], found["secondary"]) == (effects.FORGE_COLORS[7], [0, 0, 0])
+    # An index the table has no colour for: none, as its own default is none
+    [odd] = effects.placed([stream], {0: {4: 7, 6: 12345}}, forge.to_viewer, forge.usable)
+    assert odd["secondary"] is None
+    # The marker 0.2 units along the object's up
+    assert found["position"] == pytest.approx(list(forge.to_viewer((-32.2 + 0.1, -35.4 - 0.2 * 0.866027, 49.8))), abs=1e-3)
+    # Without settings: no colour of its own the table names
+    [bare] = effects.placed([stream], {}, forge.to_viewer, forge.usable)
+    assert (bare["fxScale"], bare["primary"], bare["secondary"]) == (1.0, None, None)
+
+
+def test_the_energy_stream_is_a_model_of_two_layers_with_the_numbers_of_its_tags():
+    stream = effects.MODELS["energyStream"]
+
+    # 7.5 units long (its y), 3 wide, shown to 200 units: the steam is dropped at 20
+    size = [hi - lo for lo, hi in zip(stream["bounds"]["min"], stream["bounds"]["max"])]
+    assert size == pytest.approx([0.7185, 7.5055, 2.9797], abs=1e-3)
+    assert stream["lodDropDistance"] == pytest.approx(200.0)
+    assert stream["lodDropDistance"] > effects.SYSTEMS["steamFalling"]["lodDropDistance"]
+    assert [(layer["color"], layer["offset"][2], len(layer["pictures"])) for layer in stream["layers"]] == [("primary", -7.0, 6), ("secondary", -7.2, 6)]
+    # The first layer's light: 250 until 0.796667 of the camera's range, down to 1 at its end (the segments meet)
+    intensity = stream["layers"][0]["intensity"]
+    hold, fall = intensity["segments"]
+    assert (intensity["min"], intensity["max"], intensity["of"]) == (1.0, 250.0, "camera")
+    assert fall[3] * hold[0] + fall[4] == pytest.approx(1.0, abs=1e-4) and fall[3] + fall[4] == pytest.approx(0.0, abs=1e-6)
+    assert all(part["picture"] in range(6) for layer in stream["layers"] for part in layer["scroll"])
 
 
 class Bond:
@@ -69,3 +106,140 @@ def test_describe_gives_each_flipbook_as_a_grid_and_the_systems(monkeypatch):
     png = base64.b64decode(described["pictures"]["steam"]["uri"].split(",", 1)[1])
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     assert set(described["systems"]) == {"steamFalling", "splashes"} and described["unitMeters"] == pytest.approx(3.048)
+
+
+def tag_file(blocks, structs, body, data_size):
+    """A tag file as the dump tool's probe writes it: `blocks` [(size, section, offset)], `structs` the struct table's
+    rows, `body` its data (section 1, `data_size` bytes, then section 2)."""
+    header_size = 80 + len(blocks) * 16 + len(structs) * 32
+    head = struct.pack("<4sIqq", b"ucsh", 27, 0, 0) + struct.pack("<IIIIIIIIIIII", 0, len(blocks), len(structs), 0, 0, 0, 0, 0,
+                                                                   header_size, data_size, len(body) - data_size, 0) + bytes(8)
+    table = b"".join(struct.pack("<IHHQ", size, 0, section, offset) for size, section, offset in blocks)
+    table += b"".join(bytes(16) + struct.pack("<HHiiI", *s) for s in structs)
+    return head + table + body
+
+
+def prt3_tag(rows):
+    """A prt3 with 100 bytes of tag data (all -1.0, -1.0, 2.0, 2.0: what a read at the section's wrong start finds) and
+    its material constants in the resource section: `rows` {row: 16 bytes}."""
+    constants = bytearray(effects.STREAM_ROWS * 16)
+    for row, raw in rows.items():
+        constants[row * 16:row * 16 + 16] = raw
+    data = struct.pack("<4f", -1.0, -1.0, 2.0, 2.0) * 7
+    return tag_file([(len(data), 1, 0), (len(constants), 2, 0)], [(0, 0, 0, -1, 0), (1, 0, 1, 0, 88)], data + bytes(constants), len(data))
+
+
+def test_the_material_constants_are_read_from_the_resource_section_after_all_the_tag_data():
+    tag = prt3_tag({5: struct.pack("<4f", 1.0, 1.0, 0.5, 0.0), 6: struct.pack("<4i", 1, 0, 7, 7), 8: struct.pack("<4f", 2.0, 1.5, 0.0, 0.0),
+                    9: struct.pack("<4f", 0.1, 0.1, 0.15, 0.4), 13: struct.pack("<4f", 0.025, 0.08, 0.0, 0.0),
+                    15: struct.pack("<4f", 1.0, -0.7, 0.0, 0.0), 25: struct.pack("<4i", 0, 0, 0, 1)})
+
+    read = effects.material(tag)
+
+    # Tex_01 (row 5), Texture_02 (8) and Tex_Alpha_02 (15) in the pictures' order; not the tag data's (-1, -1, 2, 2)
+    assert read["transforms"][1] == pytest.approx([1.0, 1.0, 0.5, 0.0])
+    assert read["transforms"][2] == pytest.approx([2.0, 1.5, 0.0, 0.0])
+    assert read["transforms"][4] == pytest.approx([1.0, -0.7, 0.0, 0.0])
+    constants = read["constants"]
+    assert (constants["distortTex01"], constants["distortTex02"], constants["multiplyTexs"], constants["premultipliedAlpha"]) == (True, False, True, False)
+    assert (constants["tex01DistMultiplier"], constants["tex01Pow"], constants["tex01Mult"]) == pytest.approx((0.1, 0.15, 0.4))
+    assert (constants["distortionXStrength"], constants["yDistortionPower"]) == pytest.approx((0.025, 0.08))
+
+
+def test_a_tag_without_material_constants_is_refused():
+    data = bytes(64)
+    with pytest.raises(ValueError):
+        effects.material(tag_file([(len(data), 1, 0)], [(0, 0, 0, -1, 0)], data, len(data)))
+    with pytest.raises(ValueError):
+        effects.material(prt3_tag({})[:-16])
+
+
+def pmdf_tag(positions, uvs, bounds, uv_bounds):
+    """A pmdf: the main struct, its compression block on field 80, then the position and texcoord buffers as resource
+    blocks."""
+    main = bytes(96)
+    compression = struct.pack("<HH", 3, 0) + struct.pack("<6f", *bounds) + struct.pack("<4f", *uv_bounds) + bytes(40)
+    first = b"".join(struct.pack("<4H", *p, 0) for p in positions)
+    second = b"".join(struct.pack("<2H", *uv) for uv in uvs)
+    data = main + compression
+    blocks = [(len(main), 1, 0), (len(compression), 1, len(main)), (len(first), 2, 0), (len(second), 2, len(first))]
+    return tag_file(blocks, [(0, 0, 0, -1, 0), (1, 0, 1, 0, effects.PMDF_COMPRESSION)], data + first + second, len(data))
+
+
+def test_the_model_is_its_compressed_vertices_joined_and_indexed_with_its_bounds():
+    # Two triangles sharing an edge: six vertices in the tag, four different ones
+    corners = [(0, 0, 0), (65535, 0, 0), (65535, 65535, 0), (0, 65535, 65535)]
+    uvs = [(0, 0), (65535, 0), (65535, 65535), (0, 65535)]
+    order = [0, 1, 2, 0, 2, 3]
+    tag = pmdf_tag([corners[i] for i in order], [uvs[i] for i in order], (-0.5, 0.5, -1.0, 7.0, -1.5, 1.5), (0.0, 1.0, 0.25, 1.0))
+
+    mesh = effects.model(tag)
+
+    assert mesh["vertices"] == 4
+    assert (mesh["bounds"], mesh["uvBounds"]) == ({"min": [-0.5, -1.0, -1.5], "max": [0.5, 7.0, 1.5]}, {"min": [0.0, 0.25], "max": [1.0, 1.0]})
+    positions = numpy.frombuffer(base64.b64decode(mesh["positions"]), "<u2").reshape(-1, 3)
+    texcoords = numpy.frombuffer(base64.b64decode(mesh["uvs"]), "<u2").reshape(-1, 2)
+    indices = numpy.frombuffer(base64.b64decode(mesh["indices"]), "<u2")
+    # Indexed, the triangles are the tag's own, vertex by vertex
+    assert [tuple(positions[i]) for i in indices] == [corners[i] for i in order]
+    assert [tuple(texcoords[i]) for i in indices] == [uvs[i] for i in order]
+
+
+def test_a_model_that_is_not_a_compressed_triangle_list_is_refused():
+    with pytest.raises(ValueError):
+        effects.model(pmdf_tag([(0, 0, 0)] * 2, [(0, 0)] * 2, (0, 1, 0, 1, 0, 1), (0, 1, 0, 1)))
+    data = bytes(96)
+    with pytest.raises(ValueError):
+        effects.model(tag_file([(len(data), 1, 0)], [(0, 0, 0, -1, 0)], data, len(data)))
+
+
+def stream_tags():
+    corners = [(0, 0, 0), (65535, 0, 0), (65535, 65535, 0)]
+    stream = effects.MODELS["energyStream"]
+    return {"model": pmdf_tag(corners, [(0, 0)] * 3, (0, 1, 0, 1, 0, 1), (0, 1, 0, 1)),
+            "layers": {layer["prt3"]: prt3_tag({9: struct.pack("<4f", 0.1 * (i + 1), 0, 0, 0)}) for i, layer in enumerate(stream["layers"])},
+            "bitmaps": {tag_id: (b"big" if tag_id == -1239267157 else b"small", []) for tag_id in effects.stream_bitmaps()}}
+
+
+def test_the_stream_is_described_with_its_model_materials_and_pictures_and_none_twice(monkeypatch):
+    monkeypatch.setattr(bitmap, "decode_layers", lambda data: [numpy.zeros((512, 512, 4), numpy.uint8)])
+    monkeypatch.setattr(bitmap, "decode", lambda data, resources: numpy.zeros((1024, 2048, 4) if data == b"big" else (256, 256, 4), numpy.uint8))
+
+    described = effects.describe({631483598: b"steam", 414382808: b"splash"}, 3.048, stream_tags())
+
+    stream = described["models"]["energyStream"]
+    assert stream["mesh"]["vertices"] == 3
+    assert [layer["material"]["constants"]["tex01DistMultiplier"] for layer in stream["layers"]] == pytest.approx([0.1, 0.2])
+    # The distortion map and the ball's layer are the beam's pictures already: named there, not written again
+    assert stream["beamPictures"] == {"1743576194": "distortion", "-72222524": "ballLayer"}
+    assert set(described["modelPictures"]) == {"2085518271", "-1466678930", "226144825", "-1239267157", "-525236736"}
+    # A big picture is kept at the beam's side: 2048 x 1024 -> 512 x 256
+    png = base64.b64decode(described["modelPictures"]["-1239267157"].split(",", 1)[1])
+    assert struct.unpack(">II", png[16:24]) == (512, 256)
+    # The table itself keeps the numbers only
+    assert "mesh" not in effects.MODELS["energyStream"] and "material" not in effects.MODELS["energyStream"]["layers"][0]
+
+
+def test_without_the_streams_tags_the_effects_are_its_numbers_only(monkeypatch):
+    monkeypatch.setattr(bitmap, "decode_layers", lambda data: [numpy.zeros((512, 512, 4), numpy.uint8)])
+
+    described = effects.describe({631483598: b"steam", 414382808: b"splash"}, 3.048)
+
+    assert described["modelPictures"] == {} and "mesh" not in described["models"]["energyStream"]
+
+
+def test_the_streams_tags_come_from_the_probe_folder_when_it_has_the_model(tmp_path):
+    assert environment_dump.stream_tags(tmp_path) is None
+    (tmp_path / "pmdf_279794466.bin").write_bytes(b"model")
+    for prt3 in (255473252, -1819255022):
+        (tmp_path / f"prt3_{prt3}.bin").write_bytes(b"layer")
+    for tag_id in (2085518271, -1466678930, 226144825, -1239267157, -525236736):
+        (tmp_path / f"bitm_{tag_id}.bin").write_bytes(b"tag")
+    (tmp_path / "bitm_226144825_resource_7.bin").write_bytes(b"chunk")
+
+    found = environment_dump.stream_tags(tmp_path)
+
+    assert (found["model"], found["layers"]) == (b"model", {255473252: b"layer", -1819255022: b"layer"})
+    # The beam's own pictures are not asked for again
+    assert set(found["bitmaps"]) == {2085518271, -1466678930, 226144825, -1239267157, -525236736}
+    assert found["bitmaps"][226144825] == (b"tag", [b"chunk"])
