@@ -24,6 +24,7 @@ import coating as infinite_coating  # noqa: E402
 import beams  # noqa: E402
 import effects  # noqa: E402
 import environment  # noqa: E402
+import rocks  # noqa: E402
 import hardlight  # noqa: E402
 import lights  # noqa: E402
 import forge  # noqa: E402
@@ -126,8 +127,21 @@ def image_mean(path):
 
 
 BAKE_UV = "bake"
+# The Principled inputs a rock's normal picture and its occlusion-roughness picture feed
+BUMPS, ROUGH = "Normal", "Roughness"
 # The Principled inputs a bake's pictures feed.
-COLOUR, EMISSION = "Base Color", "Emission Color"
+COLOUR, EMISSION, PRINCIPLED = rocks.COLOUR, rocks.EMISSION, "Principled BSDF"
+
+
+def occlusion(tree):
+    """Where a material's occlusion goes: the input of the node group the glTF exporter reads it from."""
+    group = bpy.data.node_groups.get("glTF Material Output")
+    if group is None:
+        group = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
+        group.interface.new_socket("Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
+    node = tree.nodes.new("ShaderNodeGroup")
+    node.node_tree = group
+    return node.inputs["Occlusion"]
 
 
 def new_material(name, look, pictures=None, glow=1.0):
@@ -137,14 +151,14 @@ def new_material(name, look, pictures=None, glow=1.0):
     material = bpy.data.materials.new(name)
     material.use_nodes = True
     tree = material.node_tree
-    shader = tree.nodes["Principled BSDF"]
+    shader = tree.nodes[PRINCIPLED]
     shader.inputs[COLOUR].default_value = (*look.color, 1.0)
     shader.inputs["Roughness"].default_value = look.roughness
     shader.inputs["Metallic"].default_value = look.metallic
     shader.inputs["Alpha"].default_value = look.alpha
     if any(look.emissive):
         shader.inputs[EMISSION].default_value = (*look.emissive, 1.0)
-        shader.inputs["Emission Strength"].default_value = 1.0
+        shader.inputs[rocks.STRENGTH].default_value = 1.0
     if look.alpha < 1:
         material.surface_render_method = "BLENDED"
     for key, image in (pictures or {}).items():
@@ -153,9 +167,23 @@ def new_material(name, look, pictures=None, glow=1.0):
         coordinates = tree.nodes.new("ShaderNodeUVMap")
         coordinates.uv_map = BAKE_UV
         tree.links.new(coordinates.outputs["UV"], picture.inputs["Vector"])
+        if key == BUMPS:
+            bumps = tree.nodes.new("ShaderNodeNormalMap")
+            bumps.uv_map = BAKE_UV
+            tree.links.new(picture.outputs["Color"], bumps.inputs["Color"])
+            tree.links.new(bumps.outputs["Normal"], shader.inputs[key])
+            continue
+        if key == ROUGH:
+            # One picture, as glTF reads it: occlusion in red, roughness in green, metal in blue
+            split = tree.nodes.new("ShaderNodeSeparateColor")
+            tree.links.new(picture.outputs["Color"], split.inputs["Color"])
+            tree.links.new(split.outputs["Green"], shader.inputs["Roughness"])
+            tree.links.new(split.outputs["Blue"], shader.inputs["Metallic"])
+            tree.links.new(split.outputs["Red"], occlusion(tree))
+            continue
         tree.links.new(picture.outputs["Color"], shader.inputs[key])
         if key == EMISSION:
-            shader.inputs["Emission Strength"].default_value = glow
+            shader.inputs[rocks.STRENGTH].default_value = glow
     return material
 
 
@@ -201,7 +229,7 @@ def new_tiled(name, look, tiles, distance=0.0):
     """A material that repeats pictures over its surface (forge.Tiles), read through the mesh's tile coordinates."""
     material = new_material(name, look)
     tree = material.node_tree
-    shader = tree.nodes["Principled BSDF"]
+    shader = tree.nodes[PRINCIPLED]
     coordinates = tree.nodes.new("ShaderNodeUVMap")
     coordinates.uv_map = TILE_UV
 
@@ -337,7 +365,7 @@ def coating(mesh, graph):
     return index
 
 
-def bake_pass(mesh, kind, space, side, work):
+def bake_pass(mesh, kind, space, side, work, margin=4):
     """One bake of a mesh's materials into a new picture of `work` px a side, through its bake coordinates, scaled
     down to `side`: texels no island of a small picture covers are not left black."""
     image = bpy.data.images.new(f"{mesh.name} {kind}", work, work, alpha=False)
@@ -352,7 +380,7 @@ def bake_pass(mesh, kind, space, side, work):
     # The colour pass of a metal is black: its base colour is baked with metal off
     restore = rig.metal_off(trees) if kind == "DIFFUSE" else (lambda: None)
     try:
-        bpy.ops.object.bake(type=kind, margin=4, margin_type="EXTEND", **({"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {}))
+        bpy.ops.object.bake(type=kind, margin=margin, margin_type="EXTEND", **({"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {}))
     finally:
         restore()
         for tree, node in targets:
@@ -395,6 +423,98 @@ def bake(mesh, slots, side, glow, work=None):
             pictures[EMISSION] = emission[0]
         else:
             bpy.data.images.remove(emission[0])
+    return pictures
+
+
+
+# A rock baked whole (forge.Rock): the game's two sets of coordinates, which its pictures are read through; its
+# pictures are baked through the second (its own normal picture's, one place for each place on the rock), at
+# ROCK_WORK times the side they keep (a bake reads one texel a pixel: scaled down, the repeated layers are smooth),
+# with a margin wide enough for the smaller copies a viewer draws far off.
+ROCK_UVS = rocks.UVS
+ROCK_WORK, ROCK_MARGIN = 2, 16
+# A layer's pictures in the file, for a viewer that lays the layers itself: this side at most (they repeat)
+ROCK_LAYER = 1024
+rock_pictures = {}
+# The rocks baked, in the order they are (the number in their material's name): each rock and its weights picture
+rocks_baked = []
+rock_meshes = set()
+
+
+def rock_ready(mesh):
+    return all(name in mesh.data.uv_layers for name in ROCK_UVS)
+
+
+def rock_coordinates(instance):
+    """A rock's mesh gets the bake's coordinates: its second set's, once for all the objects that share it."""
+    data = instance.data
+    rock_meshes.add(data.name)
+    if BAKE_UV in data.uv_layers:
+        return
+    uv = numpy.empty(len(data.loops) * 2, dtype=numpy.float32)
+    data.uv_layers[ROCK_UVS[1]].data.foreach_get("uv", uv)
+    data.uv_layers.new(name=BAKE_UV, do_init=False).data.foreach_set("uv", uv)
+
+
+def rock_picture(path, side=None):
+    """One of the game's pictures as a rock's shader reads it: its channels as stored (none weighed by its alpha),
+    scaled down to `side` when it is larger."""
+    if (path, side) not in rock_pictures:
+        image = bpy.data.images.load(path)
+        image.colorspace_settings.name = "Non-Color"
+        image.alpha_mode = "CHANNEL_PACKED"
+        if side and max(image.size) > side:
+            image.scale(min(side, image.size[0]), min(side, image.size[1]))
+        rock_pictures[(path, side)] = image
+    return rock_pictures[(path, side)]
+
+
+def rock_material(rock, work, layered=True):
+    """The Blender material of a rock as its shader draws it, or of what lies under its layers (rocks.Graph)."""
+    material = bpy.data.materials.new(f"rock {len(bpy.data.materials)}")
+    material.use_nodes = True
+    rocks.Graph(material.node_tree, rock, rock_picture, work).build(material.node_tree.nodes[PRINCIPLED], layered)
+    return material
+
+
+def rock_bytes(what, kind, folder):
+    """A rock's picture for its extension (rocks.add_rocks), as JPEG bytes: its baked weights, or one of the game's
+    pictures at ROCK_LAYER at most: a control picture's roughness, occlusion and place along its colours (red, green,
+    blue), or a normal picture's two channels as they are."""
+    if kind == "weights":
+        image, made = what, False
+    else:
+        texels = channels(what, ROCK_LAYER)
+        kept = texels[..., [forge.ROUGH_CHANNEL, forge.OCCLUSION_CHANNEL, forge.GRADIENT_CHANNEL]] if kind == "control" else texels[..., :3]
+        image, made = bpy.data.images.new(f"rock {kind}", texels.shape[1], texels.shape[0], alpha=False), True
+        image.colorspace_settings.name = "Non-Color"
+        image.pixels.foreach_set(numpy.concatenate([kept, numpy.ones(kept.shape[:2] + (1,), dtype=numpy.float32)], axis=2).ravel())
+    path = Path(folder) / f"rock-{len(list(Path(folder).iterdir()))}.jpg"
+    image.filepath_raw, image.file_format = str(path), "JPEG"
+    image.save(quality=forge.JPEG_QUALITY)
+    if made:
+        bpy.data.images.remove(image)
+    return path.read_bytes()
+
+
+def bake_rock(mesh, slot, rock, side):
+    """A rock's pictures, baked on one of its meshes through its second coordinates: its colours, its own normals
+    without its layers' (in the tangent frame of those coordinates) and, in one picture, its occlusion (red),
+    roughness (green) and metal (blue, none), by the Principled input each feeds. How much of its second and third
+    layer shows is baked too, and kept for the rock's extension (rocks_baked)."""
+    rock_coordinates(mesh)
+    rig.bake_layer(mesh.data.uv_layers, BAKE_UV)
+    while len(mesh.material_slots) <= slot:
+        mesh.data.materials.append(None)
+    select_only(mesh)
+    pictures = {}
+    for layered, passes in ((True, ((COLOUR, "DIFFUSE", "sRGB"), (ROUGH, "EMIT", "Non-Color"))), (False, ((BUMPS, "NORMAL", "Non-Color"), (None, "EMIT", "Non-Color")))):
+        material = rock_material(rock, side * ROCK_WORK, layered)
+        for index, worn in enumerate(mesh.material_slots):
+            worn.material = material if index == slot else blank
+        for key, kind, space in passes:
+            rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({key: bake_pass(mesh, kind, space, side, side * ROCK_WORK, ROCK_MARGIN)}))
+    rocks_baked.append((rock, pictures.pop(None)))
     return pictures
 
 
@@ -470,7 +590,8 @@ phase("map")
 
 materials = forge.Materials(DATA, catalog.get("root_categories"), level.materials, SimpleNamespace(
     image_mean=image_mean, new_material=new_material, new_tiled=new_tiled, tile=tile, paint=paint, areas=areas, bake=bake,
-    any_region=constants.ANY_REGION, coating=coating))
+    any_region=constants.ANY_REGION, coating=coating,
+    rock_ready=rock_ready, rock_coordinates=rock_coordinates, bake_rock=bake_rock))
 court = forge.Court(DATA, definitions, SimpleNamespace(
     import_model=lambda path: ModelImporter().start_import(path, bones=False),
     new_object=bpy.data.objects.new, masters=masters, court=collection, box=box, measures=forge.load_measures(MEASURES),
@@ -497,7 +618,7 @@ if problem:
 for line in tally.notes():
     print(line, flush=True)
 # Before any picture is baked: the bake is what takes the time and the memory
-pictures, pixels = forge.bake_plan(materials.skins.values())
+pictures, pixels = (sum(counts) for counts in zip(forge.bake_plan(materials.skins.values()), forge.rock_plan(materials.stones.values())))
 print(f"Pictures to bake: {pictures} pixels: {pixels}", flush=True)
 for line in forge.coarsest(materials.skins.values()):
     print(line, flush=True)
@@ -553,7 +674,9 @@ for mesh in bpy.data.meshes:
     # The file carries one set of texture coordinates: the bake's or the tiles', and none for a mesh of flat colours
     kept = next((name for name in (BAKE_UV, TILE_UV) if name in mesh.uv_layers), None)
     if kept:
-        rig.keep_only_uv(mesh.uv_layers, kept, also=COATING_UVS if kept == BAKE_UV and mesh.name in coated_meshes else None)
+        # A baked rock keeps the game's first set beside the bake's (its second): its layers repeat over either
+        also = COATING_UVS if kept == BAKE_UV and mesh.name in coated_meshes else ROCK_UVS[0] if mesh.name in rock_meshes else None
+        rig.keep_only_uv(mesh.uv_layers, kept, also=also)
     else:
         while mesh.uv_layers:
             mesh.uv_layers.remove(mesh.uv_layers[0])
@@ -597,6 +720,14 @@ if hard_meshes:
             lambda path, slot: rig.scaled_picture(bpy, path, hardlight.SIZES[slot], folder),
             rig._Embedder, rig._glb_chunks, rig._glb))
     print(f"ISR_COURT_HARD_LIGHTS {len(materials.hard_lights)} meshes {len(hard_meshes)} sets {sets}", flush=True)
+if rocks_baked:
+    stones = [mesh for mesh in bpy.data.meshes if mesh.name in rock_meshes]
+    with tempfile.TemporaryDirectory(prefix="isr-rock-") as folder:
+        # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
+        Path(out).write_bytes(rocks.add_rocks(  # NOSONAR
+            Path(out).read_bytes(), rocks_baked, [infinite_coating.place(stones, name) for name in (ROCK_UVS[0], BAKE_UV)],  # NOSONAR
+            lambda what, kind: rock_bytes(what, kind, folder), rig._Embedder, rig._glb_chunks, rig._glb))
+    print(f"ISR_COURT_ROCKS {len(rocks_baked)} meshes {len(stones)}", flush=True)
 sky = None
 if not ball_only:
     try:

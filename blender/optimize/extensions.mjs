@@ -199,6 +199,9 @@ export const [InfiniteCoating, InfiniteCoatingExtension] = jsonExtension(INFINIT
 export const HARD_LIGHT = 'PLAYGRIFBALL_hard_light';
 /** A light bridge panel's PLAYGRIFBALL_hard_light (blender/hardlight.py): its fields and its pictures by slot. */
 export const [HardLight, HardLightExtension] = jsonExtension(HARD_LIGHT, 'HardLight');
+export const ROCK = 'PLAYGRIFBALL_rock';
+/** A baked rock's PLAYGRIFBALL_rock (blender/rocks.py): its layers, and their pictures and its weights by name. */
+export const [Rock, RockExtension] = jsonExtension(ROCK, 'Rock');
 
 /** A primitive's look and layout: two with the same can be one. */
 const signature = (p) => [p.getMode(), p.listTargets().length, p.getIndices() ? 1 : 0,
@@ -229,19 +232,19 @@ export function mergePrimitives(document) {
   return merged;
 }
 
-/** The coatings and hard lights left out of `document` (a phone draws the bake and the flat look), and the pictures
+/** The coatings, hard lights and rock layers left out of `document` (a phone draws the bake and the flat look), and the pictures
  *  only they held with them. How many it left out. */
 export async function withoutCoatings(document) {
   // A phone draws neither a coating nor a hard light: it shows the flat look the file has besides
   let removed = 0;
   for (const material of document.getRoot().listMaterials()) {
-    for (const name of [INFINITE_COATING, HARD_LIGHT]) {
+    for (const name of [INFINITE_COATING, HARD_LIGHT, ROCK]) {
       if (!material.getExtension(name)) continue;
       material.setExtension(name, null);
       removed++;
     }
   }
-  for (const name of [INFINITE_COATING, HARD_LIGHT]) document.getRoot().listExtensionsUsed().find((e) => e.extensionName === name)?.dispose();
+  for (const name of [INFINITE_COATING, HARD_LIGHT, ROCK]) document.getRoot().listExtensionsUsed().find((e) => e.extensionName === name)?.dispose();
   // The light model's mesh is split by coating, one copy of its material each: alike again, they are one material and
   // the mesh's primitives one draw
   await document.transform(dedup({ propertyTypes: [PropertyType.MATERIAL] }));
@@ -250,7 +253,7 @@ export async function withoutCoatings(document) {
   return removed;
 }
 
-export const EXTENSIONS = [EnergySwordExtension, InfiniteCoatingExtension, HardLightExtension];
+export const EXTENSIONS = [EnergySwordExtension, InfiniteCoatingExtension, HardLightExtension, RockExtension];
 
 /** What a phone does not draw of a court's environment (scenes[0].extras.environment): the game's sky (dws), its
  * display transform (display), the Forge beacons' effect (beam), the waterfall's (effects) and the sky dome's stars

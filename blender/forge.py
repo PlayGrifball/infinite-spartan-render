@@ -751,6 +751,8 @@ class Paint(NamedTuple):
     name: str = None
     # A light bridge's hard light as its shader draws it (a HardLight), for a viewer that draws it per pixel
     hard_light: tuple = None
+    # A rock's whole material (a Rock), for a mesh that can be baked through its second coordinates
+    rock: tuple = None
 
 
 class Skin:
@@ -1007,7 +1009,7 @@ SHADERS = {WATER_SHADER: ("water_look", WATER_AT), ROCK_SHADER: ("layer_look", R
            BEAM_SHADER: ("beam_look", BEAM_AT), FOLIAGE_SHADER: ("foliage_look", FOLIAGE_AT), TERRAIN_SHADER: ("layer_look", TERRAIN_AT),
            ICICLE_SHADER: ("layer_look", ICICLE_AT)}
 # The channels of a control picture ("rohg"): roughness, occlusion, height and where along its gradient the colour is.
-ROUGH_CHANNEL, GRADIENT_CHANNEL = 0, 3
+ROUGH_CHANNEL, OCCLUSION_CHANNEL, HEIGHT_CHANNEL, GRADIENT_CHANNEL = 0, 1, 2, 3
 RED, GREEN, BLUE = 0, 1, 2
 # A swatch's gradient picture: where along its gradient the colour is in red, its roughness in blue. A swatch's
 # roughness is scaled by a quarter of its roughness amount (4 leaves it as it is).
@@ -1196,6 +1198,309 @@ class Tiles(NamedTuple):
     cut: float = None
 
 
+# A rock as its shader draws it (ROCK_SHADER's pixel shader, read from its bytecode): three layers, each a control
+# picture (roughness, occlusion, height and where along its three colours the colour is), a normal picture and how
+# often they repeat; a mask picture whose red and green say where the second and the third layer show; and the rock's
+# own large normal picture, in the model's axes, which stands for the surface's normal under the layers' bumps. The
+# fields of each layer in the shader's buffer (byte offsets; the first layer lies under the others and has no opacity,
+# height blend or mask of its own):
+ROCK_LAYERS = (
+    SimpleNamespace(control=512, normal=228, transform=528, bumps=240, bottom=176, mid=160, top=148, white=416, black=420, scale=8, offset=0,
+                    second=212, world=216, strength=144, height=424, opacity=None, previous=None, blend=None, lift=None),
+    SimpleNamespace(control=280, normal=112, transform=288, bumps=128, bottom=496, mid=480, top=464, white=268, black=272, scale=96, offset=104,
+                    second=628, world=632, strength=68, height=260, opacity=16, previous=256, blend=264, lift=332),
+    SimpleNamespace(control=380, normal=72, transform=400, bumps=80, bottom=368, mid=352, top=336, white=316, black=320, scale=200, offset=192,
+                    second=220, world=224, strength=208, height=328, opacity=188, previous=324, blend=308, lift=312))
+# macro_normal_map (its index, transform and intensity), macro_mask_map (index and transform), macroNormalBlendStart
+# and macroNormalDistanceBlendEnd
+ROCK_MACRO = SimpleNamespace(normal=28, transform=48, strength=64, mask=428, mask_transform=448, start=24, end=20)
+NO_TRANSFORM = (1.0, 1.0, 0.0, 0.0)
+
+
+class RockLayer(NamedTuple):
+    """One layer of a rock: its control and normal pictures' files, its bottom, middle and top colours, the roughness
+    its control picture's black and white stand for, how often each picture repeats and from where (`frame` and
+    `bumps_frame`: a scale and an offset), whether they are read through the mesh's second coordinates, its normal
+    picture's strength, its height's scale, and how it lies over the layers under it: its opacity, how much the
+    height under it pushes it back (`previous`), how sharp its edge is (`blend`) and what is added to its mask (`lift`)."""
+    control: str
+    bumps: str
+    colours: tuple
+    rough: tuple
+    frame: tuple
+    bumps_frame: tuple
+    second: bool
+    strength: float
+    height: float
+    opacity: float = 1.0
+    previous: float = 0.0
+    blend: float = 0.0
+    lift: float = 0.0
+
+
+class Rock(NamedTuple):
+    """A rock's whole material: its own normal picture's file and strength, its mask picture's file and its three
+    layers, the lowest first."""
+    macro: str
+    mask: str
+    strength: float
+    layers: tuple
+
+
+def _framed(scale, offset, transform):
+    """How often a picture repeats and from where: a layer's scale and offset, then the picture's own transform."""
+    return ((scale[0] * transform[0], scale[1] * transform[1]), (offset[0] * transform[0] + transform[2], offset[1] * transform[1] + transform[3]))
+
+
+def _transform(probed, offset):
+    found = probed.at(offset, 4)
+    return found if found and found[0] and found[1] else NO_TRANSFORM
+
+
+def _rock_layer(probed, at, picture):
+    """One layer of a probed rock material; None when the buffer or the data folder lacks something of it, or it is
+    laid over the world rather than over the mesh (no rock of the game is)."""
+    colours = tuple(probed.at(offset, 3) for offset in (at.bottom, at.mid, at.top))
+    control, bumps = picture(probed.textures.get(at.control)), picture(probed.textures.get(at.normal))
+    numbers = [probed.one(offset) for offset in (at.black, at.white, at.strength, at.height)]
+    scale, offset = probed.at(at.scale, 2), probed.at(at.offset, 2)
+    if None in colours or None in numbers or not control or not bumps or not scale or not offset or probed.one(at.world):
+        return None
+    over = [probed.one(offset) if offset is not None else default for offset, default in ((at.opacity, 1.0), (at.previous, 0.0), (at.blend, 0.0), (at.lift, 0.0))]
+    if None in over:
+        return None
+    return RockLayer(str(control), str(bumps), tuple(tuple(float(v) for v in c) for c in colours), (numbers[0], numbers[1]),
+                     _framed(scale, offset, _transform(probed, at.transform)), _framed(scale, offset, _transform(probed, at.bumps)),
+                     bool(probed.one(at.second)), numbers[2], numbers[3], *over)
+
+
+def rock_of(probed, picture):
+    """A probed rock material whole (a Rock), `picture` giving a bitmap's file; None when something of it is missing,
+    or its own normal picture fades with distance or is read through a transform (none of the game's rocks': such a
+    rock keeps its one repeated layer)."""
+    at = ROCK_MACRO
+    macro, mask = picture(probed.textures.get(at.normal)), picture(probed.textures.get(at.mask))
+    strength, start, end = probed.one(at.strength), probed.one(at.start), probed.one(at.end)
+    layers = [_rock_layer(probed, layer, picture) for layer in ROCK_LAYERS]
+    plain = _transform(probed, at.transform) == NO_TRANSFORM and _transform(probed, at.mask_transform) == NO_TRANSFORM
+    if not macro or not mask or None in (strength, start, end) or None in layers or not plain or end > start:
+        return None
+    return Rock(str(macro), str(mask), strength, tuple(layers))
+
+
+MASK, MACRO, SURFACE, CONTROL, BUMPS = "mask", "macro", "surface", "control", "bumps"
+
+
+class Sums:
+    """A surface worked out from its pictures, as steps each written once, in the order they are worked out: a step
+    is (operation, arguments), an argument an earlier step's number. Blender makes a shader node of each step
+    (court.py), and `worked` works them out on numbers. The leaves: ("value", a number), ("picture", which, channel)
+    (a texel's channel of one of the surface's pictures), ("surface",) (the surface's own normal), ("macro",) (the
+    rock's own normal picture's, in the world, a unit long), ("frame", layer, x, y, z) (a normal in a layer's tangent
+    frame, in the world; y up the picture) and ("part", a vector step, an axis)."""
+
+    def __init__(self):
+        self.steps = []
+        self.known = {}
+
+    def step(self, operation, *arguments):
+        key = (operation, *arguments)
+        if key not in self.known:
+            self.known[key] = len(self.steps)
+            self.steps.append(key)
+        return self.known[key]
+
+    def of(self, value):
+        """A step's number as it is; a number (always written as a float) as its value step."""
+        return self.step("value", value) if isinstance(value, float) else value
+
+    def two(self, operation, a, b):
+        if isinstance(a, float) and isinstance(b, float):  # two numbers are worked out now
+            return WORKED[operation](a, b)
+        return self.step(operation, self.of(a), self.of(b))
+
+    def add(self, a, b):
+        return self.two("add", a, b)
+
+    def sub(self, a, b):
+        return self.two("sub", a, b)
+
+    def mul(self, a, b):
+        return self.two("mul", a, b)
+
+    def div(self, a, b):
+        return self.two("div", a, b)
+
+    def below(self, a, b):
+        """1 where a is under b, else 0."""
+        return self.two("below", a, b)
+
+    def sat(self, a):
+        return _clamp(a) if isinstance(a, float) else self.step("sat", a)
+
+    def root(self, a):
+        return WORKED["root"](a) if isinstance(a, float) else self.step("root", a)
+
+    def mix(self, a, b, t):
+        return self.add(a, self.mul(self.sub(b, a), t))
+
+    def picture(self, which, channel):
+        return self.step("picture", which, channel)
+
+    def parts(self, vector):
+        return tuple(self.step("part", vector, axis) for axis in range(3))
+
+    def dot(self, a, b):
+        return self.add(self.add(self.mul(a[0], b[0]), self.mul(a[1], b[1])), self.mul(a[2], b[2]))
+
+    def cross(self, a, b):
+        return tuple(self.sub(self.mul(a[i], b[j]), self.mul(a[j], b[i])) for i, j in ((1, 2), (2, 0), (0, 1)))
+
+    def each(self, operation, a, b):
+        """An operation on each axis of a vector; `b` a vector or one number for all."""
+        return tuple(operation(x, b[axis] if isinstance(b, tuple) else b) for axis, x in enumerate(a))
+
+    def turned(self, start, end, vector):
+        """A vector turned as `start` turns onto `end` (the shortest way: the shader's quaternion between two normals)."""
+        along = self.add(1.0, self.dot(start, end))
+        length = self.root(self.mul(2.0, along))
+        axis, w = self.each(self.div, self.cross(start, end), length), self.div(along, length)
+        kept = self.each(self.mul, vector, self.sub(self.mul(w, w), self.dot(axis, axis)))
+        swung = self.each(self.mul, axis, self.mul(2.0, self.dot(axis, vector)))
+        return self.each(self.add, self.each(self.add, swung, self.each(self.mul, self.cross(axis, vector), self.mul(2.0, w))), kept)
+
+    def worked(self, read):
+        """Every step's value: `read(step)` gives a leaf's (a picture's channel, a vector's three numbers; for a
+        frame it is given the step with its x, y and z worked out)."""
+        values = []
+        for operation, *arguments in self.steps:
+            if operation == "value":
+                values.append(arguments[0])
+            elif operation in ("picture", SURFACE, MACRO):
+                values.append(read((operation, *arguments)))
+            elif operation == "frame":
+                values.append(read((operation, arguments[0], *(values[i] for i in arguments[1:]))))
+            elif operation == "part":
+                values.append(values[arguments[0]][arguments[1]])
+            else:
+                values.append(WORKED[operation](*(values[i] for i in arguments)))
+        return values
+
+
+WORKED = {"add": lambda a, b: a + b, "sub": lambda a, b: a - b, "mul": lambda a, b: a * b, "div": lambda a, b: a / b,
+          "below": lambda a, b: 1.0 if a < b else 0.0, "sat": lambda a: _clamp(a), "root": lambda a: math.sqrt(max(a, 0.0))}
+
+
+def _rock_weight(sums, layer, mask, height, under):
+    """How much of a layer shows over those under it: its mask (with its lift) three times over, its own height
+    against the height under it, sharpened by its blend range, times its opacity."""
+    shown = sums.sat(sums.add(sums.sub(sums.sub(height, 1.0), under), sums.mul(3.0, sums.sat(sums.add(mask, layer.lift)))))
+    return sums.mul(sums.sat(sums.sub(sums.mul(10.0 * layer.blend + 1.0, shown), 5.0 * layer.blend)), layer.opacity)
+
+
+def _rock_layer_steps(sums, number, layer):
+    """One layer's colour, roughness, occlusion, height (about its middle) and normal in the world."""
+    control = [sums.picture((CONTROL, number), channel) for channel in range(4)]
+    where = control[GRADIENT_CHANNEL]
+    low, high = sums.sat(sums.sub(1.0, sums.mul(2.0, where))), sums.sat(sums.sub(sums.mul(2.0, where), 1.0))
+    mid = sums.sub(sums.sub(1.0, low), high)
+    colour = tuple(sums.add(sums.add(sums.mul(b, low), sums.mul(m, mid)), sums.mul(t, high)) for b, m, t in zip(*layer.colours))
+    rough = sums.add(sums.mul(control[ROUGH_CHANNEL], layer.rough[1]), layer.rough[0])
+    shade = sums.sat(sums.add(sums.mul(_clamp(layer.strength), sums.sub(control[OCCLUSION_CHANNEL], 1.0)), 1.0))
+    height = sums.mul(layer.height, sums.sub(control[HEIGHT_CHANNEL], 0.5))
+    # The normal picture stores -1..1 as 0..1; its y runs down the picture, a tangent frame's up it
+    x, y = (sums.mul(sums.sub(sums.mul(2.0, sums.picture((BUMPS, number), channel)), 1.0), layer.strength) for channel in (RED, GREEN))
+    z = sums.root(sums.sat(sums.sub(sums.sub(1.0, sums.mul(x, x)), sums.mul(y, y))))
+    normal = sums.parts(sums.step("frame", number, x, sums.sub(0.0, y), z))
+    return colour, rough, shade, height, normal
+
+
+def rock_surface(rock):
+    """A rock's surface as its shader works it out (a Sums), and the steps that are its colour (linear red, green and
+    blue), its normal in the world (not yet a unit long), its roughness and its occlusion; and, for a viewer that
+    lays the layers itself, how much of the second and of the third layer shows (`weights`) and the rock's own normal
+    (`own`). The second layer lies over
+    the first where the mask's red says, their colours, roughness, occlusion, heights and normals mixed; the third
+    lies over both where its green says: its colour is laid over theirs as a hard light (not mixed), their normal is
+    turned onto its own. The whole is then turned from the surface's normal onto the rock's own normal picture's.
+    Left out: the blend with the terrain a rock stands in (it reads the level's terrain, which a court does not carry)."""
+    sums = Sums()
+    mask = [sums.picture((MASK,), channel) for channel in (RED, GREEN)]
+    first, second, third = (_rock_layer_steps(sums, number, layer) for number, layer in enumerate(rock.layers))
+    over = _rock_weight(sums, rock.layers[1], mask[0], second[3], sums.mul(rock.layers[1].previous, first[3]))
+    colour = sums.each(lambda a, b: sums.mix(a, b, over), first[0], second[0])
+    rough, shade, height = (sums.mix(first[i], second[i], over) for i in (1, 2, 3))
+    normal = sums.each(lambda a, b: sums.mix(a, b, over), first[4], second[4])
+    top = _rock_weight(sums, rock.layers[2], mask[1], third[3], sums.mul(rock.layers[2].previous, height))
+    dark = sums.each(lambda a, b: sums.mul(sums.mul(2.0, a), b), third[0], colour)
+    light = sums.each(lambda a, b: sums.sub(1.0, sums.mul(sums.mul(2.0, sums.sub(1.0, a)), sums.sub(1.0, b))), third[0], colour)
+    laid = tuple(sums.mix(l, d, sums.below(c, 0.5)) for l, d, c in zip(light, dark, third[0]))
+    colour = tuple(sums.mix(c, l, top) for c, l in zip(colour, laid))
+    rough, shade = sums.mix(rough, third[1], top), sums.mix(shade, third[2], top)
+    surface = sums.parts(sums.step(SURFACE))
+    normal = tuple(sums.mix(n, t, top) for n, t in zip(normal, sums.turned(surface, third[4], normal)))
+    own = sums.each(sums.mul, sums.parts(sums.step(MACRO)), rock.strength)
+    return sums, SimpleNamespace(colour=tuple(sums.of(c) for c in colour), normal=tuple(sums.of(n) for n in sums.turned(surface, own, normal)),
+                                 rough=sums.of(rough), shade=sums.of(shade), weights=(sums.of(over), sums.of(top)), own=tuple(sums.of(n) for n in own))
+
+
+# A rock's pictures (its colours, its normals, and its occlusion, roughness and metal together) are baked through the
+# coordinates its own normal picture is read through, one set for a material: within NEAR_METERS at ROCK_PICTURE a side,
+# further out with the texels it takes to fill a view at its distance (as picture_budget), never under ROCK_SMALLEST.
+ROCK_PICTURE, ROCK_SMALLEST = 1024, 512
+# Four pictures a rock: its colours, its own normals, its occlusion and roughness, and how much of each layer shows
+ROCK_PICTURES = 4
+
+
+def rock_side(area, distance):
+    """The side of a rock's baked pictures: `area` (m2) is the largest surface an object shows of it, `distance` how
+    far from the court's centre the nearest stands."""
+    if distance <= NEAR_METERS or area <= 0:
+        return ROCK_PICTURE
+    filling = 2 ** int(math.log2(max(1.0, APPARENT_TEXELS * math.sqrt(area) / distance)))
+    return max(ROCK_SMALLEST, min(ROCK_PICTURE, filling))
+
+
+def rock_picture_side(side, source, repeats):
+    """The side a layer's picture is read at while a rock is baked `side` px a side: it repeats `repeats` times
+    over the rock, so more texels than the bake has for one repeat would only be skipped over (a bake reads one
+    texel a pixel). A power of two, at most the picture's own."""
+    wanted = max(1.0, side / max(repeats, 1.0))
+    return max(1, min(source, 2 ** math.ceil(math.log2(wanted))))
+
+
+class Stone:
+    """A rock material whole on a court: the paint it was decided as, and each mesh that wears it with the slot, the
+    largest surface (m2) an object shows of it and its objects."""
+
+    def __init__(self, paint):
+        self.paint = paint
+        self.meshes = {}
+
+    def add(self, mesh, slot, instance, area):
+        worn = self.meshes.setdefault((mesh.name, slot), [mesh, slot, 0.0, []])
+        worn[2] = max(worn[2], area)
+        worn[3].append(instance)
+
+    def baked(self):
+        """The mesh the pictures are baked on (the one that shows the largest surface) and its slot: a rock's sizes
+        share its pictures, as they share the game's."""
+        mesh, slot, _, _ = max(self.meshes.values(), key=lambda worn: worn[2])
+        return mesh, slot
+
+    def instances(self):
+        return [(instance, slot) for _, slot, _, instances in self.meshes.values() for instance in instances]
+
+    def side(self):
+        return rock_side(max(worn[2] for worn in self.meshes.values()), nearest([instance for instance, _ in self.instances()]))
+
+
+def rock_plan(stones):
+    """What baking the rocks takes: how many pictures and how many pixels (as bake_plan)."""
+    stones = list(stones)
+    return ROCK_PICTURES * len(stones), sum(ROCK_PICTURES * stone.side() ** 2 for stone in stones)
+
+
 class Materials:
     """Decides how each material of a court looks. `blender` is what court.py gives it: image_mean(path) (the mean
     red, green, blue and alpha of a picture as stored, or None), new_material(name, look, pictures, glow) (pictures: what a
@@ -1222,6 +1527,8 @@ class Materials:
         self.tiled = {}
         self.frames = {}
         self.repeating = []
+        # The rocks baked whole: {Rock: Stone}
+        self.stones = {}
         self.bare = {}
         # The light bridges' hard lights, numbered as their materials name them (hard_light_name)
         self.hard_lights = {}
@@ -1351,7 +1658,8 @@ class Materials:
                       SECOND if at.second is not None and probed.one(at.second) else FIRST,
                       (scale[0] * transform[0], scale[1] * transform[1]), (offset[0] + transform[2], offset[1] + transform[3]))
         look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2))
-        return Paint(look, f"{at.what}: colours, roughness and bumps", tiles=tiles)
+        # A rock is more than that layer: whole, it is baked where its mesh can be (dress), else the layer is repeated
+        return Paint(look, f"{at.what}: colours, roughness and bumps", tiles=tiles, rock=rock_of(probed, self.picture) if at is ROCK_AT else None)
 
     def foliage_look(self, probed, at):
         """Leaves on cards (a bush's boughs): the colour is the gradient channel of the leaves' picture through the
@@ -1507,6 +1815,12 @@ class Materials:
         self.blender.tile(instance, paint.tiles, scale)
         return self.material(paint.look, tiles=paint.tiles)
 
+    def whole_rock(self, mesh, paints):
+        """Whether a mesh's rock is baked whole: every material it shows is a rock read whole, and the mesh has the
+        coordinates for it (a Blender that bakes no rocks has none)."""
+        ready = getattr(self.blender, "rock_ready", None)
+        return ready is not None and all(paint is None or paint.rock is not None for paint in paints) and ready(mesh)
+
     def dress(self, instance, mesh, paints, scale):
         """Paints an instance of a mesh, slot by slot, on its object: the mesh stays shared by objects of other
         materials. A flat slot is painted now, a baked one once its picture is (bake); a decal beside materials that
@@ -1515,6 +1829,7 @@ class Materials:
         look. The surface of each is counted for the report."""
         areas = list(self.blender.areas(mesh, scale))
         skinned = any(paint is not None and paint.graph is not None for paint in paints)
+        whole = self.whole_rock(mesh, paints)
         baked = {}
         for slot, paint in enumerate(paints):
             area = areas[slot] if slot < len(areas) else 0.0
@@ -1526,6 +1841,8 @@ class Materials:
             self.surface[key] = self.surface.get(key, 0.0) + area
             if paint.graph is not None:
                 baked[slot] = (paint, area)
+            elif whole:
+                self.stones.setdefault(paint.rock, Stone(paint)).add(mesh, slot, instance, area)
             else:
                 self.blender.paint(instance, slot, self.unbaked(instance, mesh, paint, scale, skinned))
         if baked:
@@ -1555,7 +1872,17 @@ class Materials:
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.paint(instance, slot, self.material(paint.look, pictures, number, coating=coatings[slot], glow=glow))
+        self.bake_rocks()
         return len(baked_skins(self.skins.values()))
+
+    def bake_rocks(self):
+        """Bakes each rock's pictures on the mesh that shows most of it, and paints every object that wears it."""
+        for number, stone in enumerate(self.stones.values()):
+            mesh, slot = stone.baked()
+            material = self.material(stone.paint.look, self.blender.bake_rock(mesh, slot, stone.paint.rock, stone.side()), f"r{number}")
+            for instance, at in stone.instances():
+                self.blender.rock_coordinates(instance)
+                self.blender.paint(instance, at, material)
 
     def coating(self, mesh, graph):
         """The index of the coating a baked slot of `mesh` wears (Blender's coating(mesh, graph): the coating Ekur's graph
@@ -1568,7 +1895,8 @@ class Materials:
         of being baked, and the objects most often placed whose mesh has no material (or the game's stand-in for
         one) and that name none of their own."""
         bare = sorted(self.bare.items(), key=lambda row: -row[1])[:MOST_BARE]
-        return self.repeating + [f"No material of its own: object {thing} variant {variant} model {model}, {count} placed"
+        rocks = [f"Rock baked whole: {stone.baked()[0].name} in {stone.side()} px, {len(stone.instances())} objects" for stone in self.stones.values()]
+        return self.repeating + rocks + [f"No material of its own: object {thing} variant {variant} model {model}, {count} placed"
                                  for (thing, variant, model), count in bare]
 
     def report(self):
