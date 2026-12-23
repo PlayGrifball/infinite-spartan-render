@@ -62,6 +62,33 @@ def _unit(v):
     return [x / length for x in v] if length > 0 else None
 
 
+def _named(fields):
+    """The settings by name (FIELDS), their defaults where the file has none, and the light's colour."""
+    named = {}
+    for key, (field, default) in FIELDS.items():
+        raw = fields.get(field)
+        if isinstance(raw, bool) and isinstance(default, bool):
+            named[key] = raw
+        else:
+            named[key] = _number(raw) if _number(raw) is not None else default
+    palette = fields.get(28)
+    named["color"] = color_of(palette if isinstance(palette, int) else 2, fields.get(1))
+    return named
+
+
+def _placement(item, marker, shines, to_viewer):
+    """Where the light is (its marker on the object, scaled with it) and the way it shines, in the file's axes."""
+    forward = _unit([float(v) for v in item.rotation_forward]) or [1.0, 0.0, 0.0]
+    up = _unit([float(v) for v in item.rotation_up]) or [0.0, 0.0, 1.0]
+    left = [up[1] * forward[2] - up[2] * forward[1], up[2] * forward[0] - up[0] * forward[2], up[0] * forward[1] - up[1] * forward[0]]
+    axes = (forward, left, up)
+    scale = [float(s) for s in item.scale]
+    offset = [sum(marker[k] * scale[k] * axes[k][i] for k in range(3)) for i in range(3)]
+    way = [sum(shines[k] * axes[k][i] for k in range(3)) for i in range(3)]
+    engine = [float(p) + d for p, d in zip(item.position, offset)]
+    return [round(v, 4) for v in to_viewer(engine)], _direction(way, to_viewer)
+
+
 def forge_lights(objects, settings, to_viewer, usable):
     """The map's lights: [{"object", "position" (the light's marker), "direction" (the way a spot shines), named
     settings (FIELDS, their defaults where the file has none), "color" (linear RGB), "fields": the settings as the file
@@ -75,18 +102,8 @@ def forge_lights(objects, settings, to_viewer, usable):
         name, marker, shines = known
         fields = settings.get(getattr(item, "index", None))
         fields = fields if isinstance(fields, dict) else {}
-        forward = _unit([float(v) for v in item.rotation_forward]) or [1.0, 0.0, 0.0]
-        up = _unit([float(v) for v in item.rotation_up]) or [0.0, 0.0, 1.0]
-        left = [up[1] * forward[2] - up[2] * forward[1], up[2] * forward[0] - up[0] * forward[2], up[0] * forward[1] - up[1] * forward[0]]
-        scale = [float(s) for s in item.scale]
-        in_world = lambda v, scaled: [sum((v[k] * (scale[k] if scaled else 1.0)) * axis[i] for k, axis in enumerate((forward, left, up))) for i in range(3)]
-        engine = [float(p) + d for p, d in zip(item.position, in_world(marker, True))]
-        light = {"object": name, "position": [round(v, 4) for v in to_viewer(engine)], "direction": _direction(in_world(shines, False), to_viewer)}
-        for key, (field, default) in FIELDS.items():
-            raw = fields.get(field)
-            light[key] = raw if isinstance(raw, bool) and isinstance(default, bool) else (_number(raw) if _number(raw) is not None else default)
-        palette = fields.get(28)
-        light["color"] = color_of(palette if isinstance(palette, int) else 2, fields.get(1))
+        position, direction = _placement(item, marker, shines, to_viewer)
+        light = {"object": name, "position": position, "direction": direction, **_named(fields)}
         light["fields"] = {str(key): value for key, value in sorted(fields.items(), key=lambda kv: str(kv[0]))}
         out.append(light)
     return out
