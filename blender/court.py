@@ -557,6 +557,8 @@ except Exception as e:  # Ekur's reader raises whatever the bytes made it trip o
     refuse("The map file could not be read as a Forge map.")
 # The map's file as its own Bond, for what Ekur's reader leaves out: its materials' colours, its settings, its lights
 map_base = None
+# The objects a mode's own script owns (forge.mode_scripted): not placed
+scripted = set()
 if not ball_only:
     try:
         # NOSONAR below: the job's own map file, given by the service
@@ -567,8 +569,13 @@ if not ball_only:
         forge.colour_layers(level.materials, forge.stored_colours(stored.get_elements() if stored else [], environment.plain))
     except Exception as e:  # the layers then keep the palette's colours, as Ekur reads them
         print(f"The map's own colours could not be read: {type(e).__name__}: {e}", flush=True)
+    try:
+        placed = map_base.get_by_id(3) if map_base else None
+        scripted = forge.mode_scripted(placed.get_elements() if placed else [], environment.plain)
+    except Exception as e:  # every object is then placed
+        print(f"The map's labels could not be read: {type(e).__name__}: {e}", flush=True)
 catalog = json.loads(objects_path.read_text())
-definitions = catalog["objects"]
+definitions = forge.with_machines(catalog["objects"], forge.read_machines())
 if ball_only:
     ball = forge.ball_item(catalog.get("root_categories"), definitions)
     if ball is None:
@@ -606,7 +613,8 @@ court = forge.Court(DATA, definitions, SimpleNamespace(
     blockers=constants.BLOCKER_MATERIAL, incorrect=constants.INCORRECT_RTGOS,
     quaternion=lambda rows: Matrix(rows).to_quaternion(), moved=moved, size=size), materials,
     forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY) | (set() if ball_only else forge.named_models(catalog.get("root_categories"), forge.BALL)),
-    marks=(forge.named_models(catalog.get("root_categories"), forge.BALL), forge.category_models(catalog.get("root_categories"), forge.SPAWN_CATEGORY)))
+    marks=(forge.named_models(catalog.get("root_categories"), forge.BALL), forge.category_models(catalog.get("root_categories"), forge.SPAWN_CATEGORY)),
+    scripted=scripted)
 tally = court.add(level.objects, radius, limits.objects)
 for placed in collection.objects if ball_only else ():
     placed.name = forge.BALL_NODE  # the one node a viewer looks for in the ball's file
