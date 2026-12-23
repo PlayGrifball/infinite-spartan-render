@@ -1,29 +1,52 @@
-"""The lights a Forge map places: the "Light" object, and the objects that carry one ("w/Light"), where each stands and
-its settings as the map file has them, for a viewer to light the court with them. Pure: court.py reads the map file
-(Ekur's objects, and each light's settings from the file's own Bond) and calls this.
+"""The lights a Forge map places: the "Light" object, and the objects that carry one ("w/Light"), where each shines from
+and its settings, for a viewer to light the court with them. Pure: court.py reads the map file (Ekur's objects, and each
+light's settings from the file's own Bond) and calls this.
 
-A light's settings are its property block's #18 (#8/#18/#0 of the map file's object): numbered fields. They are named
-after the game's own Forge menu (the Lua tag forge_menu_objectproperties_light, luas 1894347551: its entries' names and
-ranges, in menu order), matched by range: see the README, "Map lights". Every field is also kept as the file has it."""
+A light's settings are its property block's #18 (#8/#18/#0 of the map file's object). The fields are the game's
+m_lightProperties as its Bond (de)serialiser reads them (exe 0x14330d058, with its reflection names and defaults; the
+struct's equality function agrees): see the README, "Map lights". Every field is also kept as the file has it."""
 import math
 
-# The Forge objects that are, or carry, a light (forge_objects.json: global id -> its name in the Forge menu)
-LIGHT_OBJECTS = {-722308271: "Light", -2901354: "Forerunner Light C w/Light"}
+import palettes
 
-# The settings' fields by name: the menu's entry, its range, and the test map's values (a Light, a Forerunner Light C)
+# The Forge objects that are, or carry, a light (forge_objects.json: global id -> its name in the Forge menu), and where
+# the light is on the object's model: its marker 0x46e4ed91 on node 0 (game units, in the object's axes: x forward,
+# y left, z up), and which way the marker's x (the way a spot shines) points in those axes
+LIGHT_OBJECTS = {
+    -722308271: ("Light", (0.0, 0.0, 0.007237), (0.0, 0.0, -1.0)),
+    -2901354: ("Forerunner Light C w/Light", (0.0, 0.036566, -0.037911), (0.0, 1.0, 0.0)),
+}
+
+# The settings' fields: (field, default when the file leaves it out)
 FIELDS = {
-    "type": 0,         # Type (a dropdown; 0 on the test map's Lights)
-    "colorIndex": 1,   # Color: an index into the menu's colours (ForgeAvailableColors "BasicAndLighting"); 61, 74
-    "brightness": 2,   # Brightness: 0.5..1000; 25, 3.5
-    "outerCone": 18,   # Outer Cone Angle: 5..170 degrees; 110, 170
-    "innerCone": 19,   # Inner Cone Angle; 20, 0.2
-    "range": 20,       # Light Range: ..1500; 100, 4.8
+    "type": (0, 1),                # 0 point, 1 spot (INFERRED: the light tag's enum, Omni 0, Spot 1; the menu lists point, spot)
+    "colorIndex": (1, None),
+    "brightness": (2, None),
+    "animationRate": (7, None),
+    "innerCone": (17, 0),          # degrees
+    "outerCone": (18, 60),         # degrees
+    "nearAttenuation": (19, 0.1),  # where the light's distance window starts (units)
+    "range": (20, 10),             # its far attenuation: Light Range (units)
+    "staticShadows": (21, True),
+    "dynamicShadows": (22, False),
+    "shadowStart": (23, None),
+    "palette": (28, None),         # 0 Basic, 1 Lighting, 2 BasicAndLighting
+    "minimumRoughness": (38, None),
+    "fogIntensity": (41, 1),
 }
 
 
-def _number(fields, key):
-    v = fields.get(key)
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+def _number(value):
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def color_of(palette, index):
+    """A light's colour (linear RGB) from its palette and index: Lighting's for palette 1, Basic's for 0; for
+    BasicAndLighting (2) Lighting's (INFERRED: its resolver was not found). White without a colour."""
+    if not isinstance(index, int) or isinstance(index, bool):
+        return [1.0, 1.0, 1.0]
+    table = palettes.BASIC if palette == 0 else palettes.LIGHTING
+    return list(table.get(index, [1.0, 1.0, 1.0]))
 
 
 def _direction(vector, to_viewer):
@@ -34,25 +57,36 @@ def _direction(vector, to_viewer):
     return [round(v / length, 6) for v in axis] if length > 0 else None
 
 
+def _unit(v):
+    length = math.sqrt(sum(x * x for x in v))
+    return [x / length for x in v] if length > 0 else None
+
+
 def forge_lights(objects, settings, to_viewer, usable):
-    """The map's lights: [{"object", "position", "forward", "up", named settings (FIELDS, None when the file has no such
-    number), "fields": the settings as the file has them}] in the file's axes and meters. `objects` are Ekur's (with
-    .index, the object's place in the file); `settings` {index: plain #8/#18/#0}, the light settings of those that have
-    them. An object that is no light, or whose numbers no model could take, is left out."""
+    """The map's lights: [{"object", "position" (the light's marker), "direction" (the way a spot shines), named
+    settings (FIELDS, their defaults where the file has none), "color" (linear RGB), "fields": the settings as the file
+    has them}] in the file's axes and meters. `objects` are Ekur's (with .index, the object's place in the file);
+    `settings` {index: plain #8/#18/#0}. An object that is no light, or whose numbers no model could take, is left out."""
     out = []
     for item in objects:
-        name = LIGHT_OBJECTS.get(getattr(item, "global_id", None))
-        if name is None or not usable(item):
+        known = LIGHT_OBJECTS.get(getattr(item, "global_id", None))
+        if known is None or not usable(item):
             continue
+        name, marker, shines = known
         fields = settings.get(getattr(item, "index", None))
         fields = fields if isinstance(fields, dict) else {}
-        light = {
-            "object": name,
-            "position": [round(v, 4) for v in to_viewer([float(p) for p in item.position])],
-            "forward": _direction(item.rotation_forward, to_viewer),
-            "up": _direction(item.rotation_up, to_viewer),
-        }
-        light.update({key: _number(fields, field) for key, field in FIELDS.items()})
+        forward = _unit([float(v) for v in item.rotation_forward]) or [1.0, 0.0, 0.0]
+        up = _unit([float(v) for v in item.rotation_up]) or [0.0, 0.0, 1.0]
+        left = [up[1] * forward[2] - up[2] * forward[1], up[2] * forward[0] - up[0] * forward[2], up[0] * forward[1] - up[1] * forward[0]]
+        scale = [float(s) for s in item.scale]
+        in_world = lambda v, scaled: [sum((v[k] * (scale[k] if scaled else 1.0)) * axis[i] for k, axis in enumerate((forward, left, up))) for i in range(3)]
+        engine = [float(p) + d for p, d in zip(item.position, in_world(marker, True))]
+        light = {"object": name, "position": [round(v, 4) for v in to_viewer(engine)], "direction": _direction(in_world(shines, False), to_viewer)}
+        for key, (field, default) in FIELDS.items():
+            raw = fields.get(field)
+            light[key] = raw if isinstance(raw, bool) and isinstance(default, bool) else (_number(raw) if _number(raw) is not None else default)
+        palette = fields.get(28)
+        light["color"] = color_of(palette if isinstance(palette, int) else 2, fields.get(1))
         light["fields"] = {str(key): value for key, value in sorted(fields.items(), key=lambda kv: str(kv[0]))}
         out.append(light)
     return out

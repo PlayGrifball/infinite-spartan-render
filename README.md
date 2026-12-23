@@ -778,8 +778,9 @@ fades and the distance it is dropped at) and its flipbook as one picture (a 2D a
 of 512 pixels; splash `414382808`, 2 of 1024; laid out in a grid of 256-pixel cells). An array's pixels are the tag's
 last bytes mip by mip, each mip every layer in turn (`bitmap.decode_layers`).
 
-Not read yet: how the FX scale reaches the effect (taken as a uniform scale: positions, sizes and distances), the gravity
-constant the multiplier scales (taken as 4.1667 units/s²), and the optical-flow maps the flipbook's frames blend by.
+Not read yet: how the FX scale reaches the effect (the particle shaders scale initial sizes and emission-shape offsets by an
+instance scale, not speeds, gravity or lifetimes: taken as that), the gravity constant the multiplier scales (taken as
+real gravity, 3.2174 units/s²), and the optical-flow maps the flipbook's frames blend by.
 
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 

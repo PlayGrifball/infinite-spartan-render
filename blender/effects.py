@@ -11,6 +11,7 @@ import base64
 import math
 
 import bitmap
+import palettes
 from beams import constant, cubic, function, ranged
 
 # The Forge objects that are these effects (forge_objects.json: global id -> its name in the Forge menu), and the
@@ -18,14 +19,14 @@ from beams import constant, cubic, function, ranged
 PLACED = {1694480405: "steamFalling", -106979345: "splashes"}
 MARKER_UP = 0.2
 
-# forg 81 "forge colors": the colour indexes the map's effects use (property block #25 keys 4 and 6), linear RGB
-FORGE_COLORS = {0: [1.0, 1.0, 1.0], 5: [0.21952, 0.21952, 0.21952], 7: [0.071761, 0.071761, 0.071761],
-                47: [0.0, 0.163641, 0.487765], 55: [0.425905, 0.694080, 0.796917]}
+# The colours the map's effects pick (property block #25 keys 4 and 6): indexes into forg 81 "forge colors"
+FORGE_COLORS = palettes.BASIC
 DEFAULT_COLORS = {"steamFalling": (55, 55), "splashes": (0, 0)}
 
-# The halo gravity the particle simulation's gravity multiplier scales (units/s^2; the sim adds -0.5 x multiplier x
-# this x dt each step). INFERRED: the constant buffer's writer was not found; 4.1667 is the game's own gravity
-GRAVITY = 4.1667
+# The gravity the particle simulation's multiplier scales (units/s^2; the sim adds -0.5 x multiplier x this x dt each
+# step). INFERRED: the constant buffer's writer was not found and no other value is in the executable; 9.80665 m/s^2
+# in units of 3.048 m
+GRAVITY = 3.2174
 
 # Each effect's particle system: the waterfall's prt3s, effe -590121296 (steam) and 807061757 (splashes)
 SYSTEMS = {
