@@ -97,6 +97,21 @@ def named_geometry(definition, variant):
     return None if named is None else (named, models)
 
 
+# Ekur's ForgeObjectMode of a map object whose size Forge's editor sets by stretching it (its blocks, posts and panels of
+# a few sizes each): the map's variant selector says so, first field 3.
+TELESCOPING = 3
+
+
+def offset_scale(item):
+    """The scale a mesh's own offset in its model takes where the map puts the object. A telescoping piece grows about
+    its own middle, so its offset stays as the model has it: the map gives the place of the piece at its first size,
+    and the game's pictures of a court show its stretched pieces centred there (a scoreboard's backing, stretched five
+    times sideways, centred on the two banners in front of it; a wall's base block, stretched three and a half times
+    upward, a third as high over the floor as it would stand stretched from its foot). Any other object is scaled about
+    the point the map places it by, its meshes' offsets with it."""
+    return (1.0, 1.0, 1.0) if getattr(item, "mode", None) == TELESCOPING else item.scale
+
+
 def closest(sizes, target):
     """Which of the sizes (each the extent along x, y and z) is nearest the target; None among them is never it, and
     None is the answer when there is nothing to compare."""
@@ -1676,7 +1691,7 @@ class Court:
             if unseen and paints and not any(paints):
                 continue
             instance = self.blender.new_object(str(rep["name"]), mesh.data)  # the mesh is shared: one copy a model in the file
-            instance.location = self.blender.moved(item.position, mesh.location, item.scale, quat)
+            instance.location = self.blender.moved(item.position, mesh.location, offset_scale(item), quat)
             instance.rotation_mode = "QUATERNION"
             instance.rotation_quaternion = quat
             instance.scale = item.scale

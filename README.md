@@ -460,7 +460,14 @@ An object whose position, scale or rotation is not a usable number (a NaN, an in
 or a floor's sizes) whose variant names none of them but names runtime geometry shows the model that is as big as that
 geometry, measured (the box around all of a model's meshes, each where it is in the model); Ekur takes the second
 model, which made small rocks medium ones and a court's floor a patch in its
-middle. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
+middle. Another is where a telescoping piece stands (the map's variant selector says which objects are: its first
+field 3, Ekur's `ForgeObjectMode.Telescoping`; Forge's blocks, posts and panels that its editor stretches): Ekur scales
+every object about the point the map places it by, its meshes' own offsets too, which stretches such a piece away from
+that point. The game's pictures of a court show them stretched about their own middle instead (measured: a scoreboard's
+backing, stretched five times sideways, is centred on the two banners in front of it within a tenth of a unit, where
+scaled from its point it stands 0.8 units to one side; a wall's base block, stretched three and a half times upward,
+tops out 0.7 units over the floor, not 1.5), so a telescoping piece keeps its mesh's offset as the model has it
+(`forge.offset_scale`). That is read from pictures, not from the game's code. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
 Forge's Blockers category) are left out; a mesh with a blocker material beside others is placed with that part
 unseen, like a decal. Once `done`, the counts say what became of the map's
 `objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model

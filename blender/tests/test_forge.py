@@ -300,6 +300,19 @@ def test_a_mesh_keeps_its_own_offset_in_the_model_scaled_with_the_object(tmp_pat
     assert court.blender.court.objects.items[0].location == (12.0, 0.0, 2.0)
 
 
+def test_a_telescoping_piece_grows_about_its_own_middle_its_offset_as_the_model_has_it(tmp_path):
+    court, _, _ = court_for(tmp_path, {"m": [Thing("a", location=(0.0, 0.0, 0.4))]}, {"1": {"representations": [rep("m")]}})
+    block, rock = item(1, (0.0, 15.0, 48.71), scale=(1.0, 28.125, 3.5)), item(1, (5.0, 0.0, 48.71), scale=(1.0, 28.125, 3.5))
+    block.mode, rock.mode = forge.TELESCOPING, 2
+
+    court.add([block, rock], 30)
+
+    placed = court.blender.court.objects.items
+    assert placed[0].location == pytest.approx((0.0, 15.0, 49.11)), "its middle is where the unstretched piece's is"
+    assert placed[1].location == pytest.approx((5.0, 0.0, 50.11)), "any other object is scaled about its point"
+    assert placed[0].scale == placed[1].scale == (1.0, 28.125, 3.5)
+
+
 def test_objects_beyond_the_radius_are_left_out_and_not_counted(tmp_path):
     court, _, _ = court_for(tmp_path, {"m": [Thing("a")]}, {"1": {"representations": [rep("m")]}})
 
