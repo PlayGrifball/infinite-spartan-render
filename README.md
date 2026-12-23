@@ -249,6 +249,12 @@ Ekur's Forge import makes the layer a material reads; its swatches name `UV0`. S
 `UV1` and the bake's layer, in that order: `swatchTexCoord` 0, `texCoord` 1, the bake 2. A court's masks are kept at
 1024 (one picture holds a whole block's trims); its phone copy leaves the coatings out with their pictures.
 
+A scaled block repeats its swatches by its size, not by its mesh's (`blender/retile.py`): measured in the game's own
+pictures of a court's floor (a block scaled 0.72 by 0.97), its panels are square, an engine unit a side, with their
+seams on whole units from the block's middle, where the mesh scaled as it is would show them 0.72 by 0.97 of a unit.
+So each scaled object that wears a coating gets a mesh of its own, each axis of a face's `UV0` stretched by as much as
+the object's scales stretch the direction it runs along (measured; the game's shader code for it was not read).
+
 ## Hard light
 
 A Forge light bridge (the court's see-through walls) is two layers the game draws with shaders Ekur has no reader
