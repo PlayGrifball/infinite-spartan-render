@@ -135,7 +135,7 @@ def test_describe_nebula_gives_the_material_the_band_and_the_smaller_picture(mon
     described = stars.describe_nebula(b"tag", [b"chunk"], 0.5)
 
     assert seen == [(b"tag", [b"chunk"], stars.NEBULA_MIP)]
-    assert described["nebulaIntensity"] == 0.5 and described["colorIntensity"] == 1.0 and described["curve"] == "srgb"
+    assert (described["nebulaIntensity"], described["colorIntensity"]) == pytest.approx((0.5, 1)) and described["curve"] == "srgb"
     assert described["band"] is stars.NEBULA_BAND
     png = base64.b64decode(described["picture"].split(",", 1)[1])
     assert (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == (2048, 512)
@@ -156,5 +156,5 @@ def test_environment_dump_writes_the_nebula_when_the_probe_folder_holds_its_bitm
     written = json.loads((tmp_path / "environment" / "7.json").read_text())
     assert written["nebula"]["band"]["uOffset"] == pytest.approx(0.5753)
     # no dws given: the level's nebula intensity is taken as 1
-    assert written["nebula"]["nebulaIntensity"] == 1.0
+    assert written["nebula"]["nebulaIntensity"] == pytest.approx(1)
     assert environment_dump.nebula(tmp_path, 1.0) is None

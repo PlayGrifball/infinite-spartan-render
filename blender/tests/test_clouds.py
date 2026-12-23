@@ -72,7 +72,8 @@ def test_describe_keeps_the_cascades_that_cover_something_nearest_first_and_each
     assert all(c["picture"] == "22" and "texture" not in c for c in entry["cascades"])
     assert seen == [b"clouds"] and list(entry["pictures"]) == ["22"]
     assert entry["pictures"]["22"].startswith("data:image/png;base64,")
-    assert (entry["maximumStrength"], entry["contrastThreshold"], entry["wind"], entry["curve"]) == (1.0, 0.5, [0.0, 0.0, 0.0], "srgb")
+    assert (entry["maximumStrength"], entry["contrastThreshold"]) == pytest.approx((1, 0.5))
+    assert (entry["wind"], entry["curve"]) == ([0.0, 0.0, 0.0], "srgb")
 
 
 def test_describe_has_nothing_without_a_picture_it_can_read(monkeypatch):

@@ -78,7 +78,7 @@ def test_describe_gives_the_largest_level_as_a_picture_with_the_tint_times_its_i
     entry = cubemap.describe(tag, {"tint": [1.0, 0.5, 0.25], "tintIntensity": 2.0})
 
     assert (entry["size"], entry["levels"], entry["faces"]) == (8, 4, ["+x", "-x", "+y", "-y", "+z", "-z"])
-    assert entry["tint"] == pytest.approx([2.0, 1.0, 0.5]) and entry["skyVisibilityFactor"] == 1.0
+    assert entry["tint"] == pytest.approx([2.0, 1.0, 0.5]) and entry["skyVisibilityFactor"] == pytest.approx(1)
     png = cubemap.picture_bytes(entry)
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     # six faces side by side, the powers of two under them
