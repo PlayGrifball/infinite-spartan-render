@@ -246,12 +246,12 @@ class Thing(dict):
     __hash__ = object.__hash__
 
 
-def item(global_id, position=(0.0, 0.0, 0.0), variant=0, scale=(1.0, 1.0, 1.0)):
-    return SimpleNamespace(global_id=global_id, position=position, variant=variant, scale=scale,
+def item(global_id, position=(0.0, 0.0, 0.0), variant=0, scale=(1.0, 1.0, 1.0), mode=2):
+    return SimpleNamespace(global_id=global_id, position=position, variant=variant, scale=scale, mode=mode,
                            rotation_forward=(1.0, 0.0, 0.0), rotation_up=(0.0, 0.0, 1.0))
 
 
-def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unseen=(), measures=None, marks=None):
+def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unseen=(), measures=None, marks=None, telescoping=None):
     """A court over a data folder holding `models` (name to the meshes its import gives), and what was imported."""
     (tmp_path / "models").mkdir(exist_ok=True, parents=True)
     for name in models:
@@ -270,10 +270,9 @@ def court_for(tmp_path, models, definitions, incorrect=(), materials=None, unsee
     blender = SimpleNamespace(
         import_model=import_model, new_object=lambda name, data: Thing(name, data), masters=Collection(), court=Collection(),
         blockers=["-878406789"], incorrect=list(incorrect), quaternion=lambda rows: ("quat", rows), measures=measures,
-        moved=lambda position, location, scale, quat: tuple(p + o * s for p, o, s in zip(position, location, scale)),
+        moved=lambda position, location, scale, quat, shift=(0.0, 0.0, 0.0): tuple(p + o * s + d for p, o, s, d in zip(position, location, scale, shift)),
         box=lambda mesh: (tuple(mesh.location), tuple(at + side for at, side in zip(mesh.location, mesh.get("size", (1.0, 1.0, 1.0))))))
-    return (forge.Court(tmp_path, definitions, blender, materials, unseen) if marks is None else
-            forge.Court(tmp_path, definitions, blender, materials, unseen, marks)), imports, scene
+    return forge.Court(tmp_path, definitions, blender, materials, unseen, marks or (), telescoping), imports, scene
 
 
 def test_a_model_is_imported_once_and_its_meshes_are_shared_by_every_object_that_shows_it(tmp_path):
@@ -298,6 +297,81 @@ def test_a_mesh_keeps_its_own_offset_in_the_model_scaled_with_the_object(tmp_pat
     court.add([item(1, (10.0, 0.0, 0.0), scale=(2.0, 1.0, 4.0))], 30)
 
     assert court.blender.court.objects.items[0].location == (12.0, 0.0, 2.0)
+
+
+# The sides of the block under a court's walls, as the game's telescoping tag has them: a box 0.2 x 0.8 x 0.8 whose
+# model stands on its pivot (z 0 to 0.8) and is 0.2 wide about it (x -0.1 to 0.1)
+BLOCK_SIDES = [[0.02336, -0.11675], [0.00004, -0.4], [0.36196, -0.36196]]
+BLOCK_LOW = (-0.1, -0.4, 0.0)
+
+
+def test_a_telescoping_objects_box_grows_about_its_own_point_and_not_about_the_pivot():
+    along = forge.telescoped(BLOCK_SIDES, (1.0, 28.125, 3.5248), BLOCK_LOW)
+
+    # Its low side is at 0.36196 - 0.36196 x 3.5248 = -0.914, where the model scaled about its pivot has it at 0
+    assert along == pytest.approx((0.00661, 0.00004, -0.91388), abs=1e-5)
+    assert forge.telescoped(BLOCK_SIDES, (1.0, 1.0, 1.0), BLOCK_LOW) == pytest.approx((0.00661, 0.00004, 0.0), abs=1e-5), "unscaled, it stands on its pivot"
+
+
+def test_an_axis_the_table_has_no_side_for_is_left_as_the_model_scaled_about_its_pivot():
+    assert forge.telescoped([None, [0.0, -0.2], None], (3.0, 2.0, 5.0), (-0.1, -0.2, 0.0)) == pytest.approx((0.0, 0.0, 0.0))
+    assert forge.telescoped([None, [0.0, -0.2], None], (3.0, 2.0, 5.0), (-0.1, -0.3, 0.0)) == pytest.approx((0.0, 0.2, 0.0))
+
+
+def test_a_telescoping_object_is_placed_where_the_game_builds_it(tmp_path):
+    court, _, _ = court_for(tmp_path, {"m": [Thing("block")]}, {"7": {"representations": [rep("m")]}}, telescoping={"7": BLOCK_SIDES},
+                            measures={"m": [forge.measure((BLOCK_LOW, (0.1, 0.4, 0.8)), 0, 0)]})
+
+    court.add([item(7, (0.0, 15.0, 48.71), scale=(1.0, 28.125, 3.5248), mode=forge.TELESCOPING)], 30)
+
+    placed = court.blender.court.objects.items[0]
+    assert placed.location == pytest.approx((0.00661, 15.00004, 47.79612), abs=1e-5), "its top is 0.8 x 3.5248 above: 50.616"
+    assert placed.scale == (1.0, 28.125, 3.5248), "as large as before"
+
+
+@pytest.mark.parametrize("mode, known", [(2, True), (1, True), (forge.TELESCOPING, False)])
+def test_an_object_the_map_does_not_store_as_telescoping_or_the_table_does_not_list_is_placed_about_its_pivot(tmp_path, mode, known):
+    court, _, _ = court_for(tmp_path, {"m": [Thing("block")]}, {"7": {"representations": [rep("m")]}},
+                            telescoping={"7" if known else "8": BLOCK_SIDES})
+
+    court.add([item(7, (0.0, 15.0, 48.71), scale=(1.0, 28.125, 3.5248), mode=mode)], 30)
+
+    assert court.blender.court.objects.items[0].location == (0.0, 15.0, 48.71)
+
+
+def test_a_map_object_without_a_mode_is_placed_about_its_pivot(tmp_path):
+    court, _, _ = court_for(tmp_path, {"m": [Thing("block")]}, {"7": {"representations": [rep("m")]}}, telescoping={"7": BLOCK_SIDES})
+    plain = item(7, (1.0, 2.0, 3.0), scale=(2.0, 2.0, 2.0))
+    del plain.mode
+
+    court.add([plain], 30)
+
+    assert court.blender.court.objects.items[0].location == (1.0, 2.0, 3.0)
+
+
+def test_a_telescoping_object_reaches_within_the_radius_by_where_the_game_builds_it(tmp_path):
+    # A beam 1 long on its pivot, scaled to 10: about its pivot it would reach from 35 to 45, but the game grows it
+    # about its far end (its low side at 1 - s), so it reaches from 26 to 36
+    sides = {"7": [[1.0, -1.0], None, None]}
+    court, _, _ = court_for(tmp_path, {"m": [Thing("beam")]}, {"7": {"representations": [rep("m")]}}, telescoping=sides)
+    about_pivot, _, _ = court_for(tmp_path, {"m": [Thing("beam")]}, {"7": {"representations": [rep("m")]}}, telescoping={})
+    beam = item(7, (35.0, 0.0, 0.0), scale=(10.0, 1.0, 1.0), mode=forge.TELESCOPING)
+
+    assert court.add([beam], 30).placed == 1 and court.blender.court.objects.items[0].location == (26.0, 0.0, 0.0)
+    assert about_pivot.add([beam], 30).placed == 0
+
+
+def test_the_table_of_telescoping_objects_has_three_axes_each_with_a_side_or_none():
+    table = forge.read_telescoping()
+
+    assert len(table) > 50
+    assert all(len(sides) == 3 and all(side is None or len(side) == 2 for side in sides) for sides in table.values())
+    assert all(any(side is not None for side in sides) for sides in table.values()), "an object without any side is not listed"
+    assert table["-720374419"] == BLOCK_SIDES
+
+
+def test_a_table_that_cannot_be_read_lists_nothing(tmp_path):
+    assert forge.read_telescoping(tmp_path / "none.json") == {}
 
 
 def test_objects_beyond_the_radius_are_left_out_and_not_counted(tmp_path):
