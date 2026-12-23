@@ -181,12 +181,12 @@ test('with --phone, the court keeps its coatings and hard lights with their pict
   assert.ok(!(await names(phone)).some((n) => ['mask0', 'tile', 'glyphs'].includes(n)), 'the phone copy has none of their pictures');
 });
 
-test('a phone copy leaves out the game sky, display transform, beacon effect and waterfall, and keeps the rest of the environment', () => {
+test('a phone copy leaves out the game sky, display transform, beacon effect, waterfall and stars, and keeps the rest of the environment', () => {
   const document = new Document();
   const scene = document.createScene('court');
   scene.setExtras({ environment: { sun: { direction: [0, 0, 1] }, dws: {}, display: {}, beam: {}, effects: {}, stars: {}, mapLighting: {} }, other: 1 });
 
-  assert.equal(withoutDesktopEnvironment(document), 4);
+  assert.equal(withoutDesktopEnvironment(document), 5);
 
   assert.deepEqual(scene.getExtras(), { environment: { sun: { direction: [0, 0, 1] }, mapLighting: {} }, other: 1 });
   assert.deepEqual(DESKTOP_ONLY_ENVIRONMENT, ['dws', 'display', 'beam', 'effects', 'stars']);
