@@ -20,24 +20,41 @@ from pathlib import Path
 
 import numpy
 
-import bc6h
 import beams
+import bitmap
+import cubemap
 import effects
 import display
 import dws
 import hdrsky
 import stars
 
-SIZE = 512  # the probe's faces; mip 0 of each, the six faces one after the other
+def read_cube(raw):
+    """The six faces (6, size, size, 3) of a cube bitmap tag, its largest level (cubemap.read_faces: the levels are the
+    tag's last bytes, one more of them than its mipmap count)."""
+    width, _, _, mipmaps = bitmap.describe(raw)
+    return cubemap.read_faces(raw, width, mipmaps)
 
 
-def read_cube(raw, size=SIZE):
-    """The six faces (6, size, size, 3) of a cube bitmap tag: its data is the last 8 * size * size bytes (six faces of
-    size * size one byte pixels and their mips, a third more)."""
-    start = len(raw) - 8 * size * size
-    face_bytes = size * size
-    faces = [bc6h.decode(raw[start + k * face_bytes:start + (k + 1) * face_bytes], size, size)[0] for k in range(6)]
-    return numpy.stack(faces)
+def global_cubemap(folder, settings):
+    """The environment's "globalCubemap" (cubemap.describe) when the level's dwsg names a global cubemap and the probe
+    folder holds that bitmap (it is one of the level's own dependencies); None otherwise."""
+    texture = settings.get("texture")
+    if texture is None:
+        return None
+    path = folder / f"bitm_{texture}.bin"
+    if not path.is_file():  # NOSONAR: the probe's own output folder, given by the build
+        return None
+    return cubemap.describe(path.read_bytes(), settings)  # NOSONAR
+
+
+def nebula(folder, intensity):
+    """The environment's "nebula" (stars.describe_nebula) when the probe folder holds the nebula's bitmap; None otherwise
+    (a data build from before it was probed)."""
+    if not (folder / f"bitm_{stars.NEBULA_BITMAP}.bin").is_file():  # NOSONAR: the probe's own output folder
+        return None
+    tag, chunks = bitmap_tags(folder, [stars.NEBULA_BITMAP])[stars.NEBULA_BITMAP]
+    return stars.describe_nebula(tag, chunks, intensity)
 
 
 def summary(environment):
@@ -85,6 +102,9 @@ def main(argv):
     if "--dwsg" in argv:
         # The build's own probe file (an operator tool run on paths it is given)
         environment["dws"] = dws.read_dwsg(Path(argv[argv.index("--dwsg") + 1]).read_bytes())  # NOSONAR
+        mirrored = global_cubemap(Path(argv[argv.index("--dwsg") + 1]).parent, environment["dws"].get("cubemap", {}))
+        if mirrored:
+            environment["globalCubemap"] = mirrored
     if "--display" in argv:
         at = argv.index("--display")
         # The build's own probe files, like --dwsg
@@ -101,6 +121,9 @@ def main(argv):
     if "--stars" in argv:
         # The build's own probe files, like --dwsg
         environment["stars"] = stars.describe(bitmap_tags(Path(argv[argv.index("--stars") + 1]), stars.BITMAPS.values()))
+        band = nebula(Path(argv[argv.index("--stars") + 1]), environment.get("dws", {}).get("vista", {}).get("nebulaIntensity", 1.0))
+        if band:
+            environment["nebula"] = band
     if png:
         (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR

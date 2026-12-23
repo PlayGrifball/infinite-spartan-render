@@ -257,8 +257,9 @@ export const EXTENSIONS = [EnergySwordExtension, InfiniteCoatingExtension, HardL
 
 /** What a phone does not draw of a court's environment (scenes[0].extras.environment): the game's sky (dws), its
  * display transform (display), the Forge beacons' effect (beam), the waterfall's (effects) and the sky dome's stars
- * (stars), megabytes of pictures between them. */
-export const DESKTOP_ONLY_ENVIRONMENT = ['dws', 'display', 'beam', 'effects', 'stars'];
+ * (stars) and its nebula, and the level's global reflection cubemap (globalCubemap), megabytes of pictures between
+ * them. */
+export const DESKTOP_ONLY_ENVIRONMENT = ['dws', 'display', 'beam', 'effects', 'stars', 'globalCubemap', 'nebula'];
 
 /** The court's environment without what a phone does not draw; how many entries were left out. */
 export function withoutDesktopEnvironment(document) {

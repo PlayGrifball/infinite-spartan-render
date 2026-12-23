@@ -156,3 +156,16 @@ def test_the_curve_is_the_bitmaps_curve_byte_srgb_linear_or_its_number():
     assert [bitmap.curve(with_curve(v)) for v in (5, 3, 1)] == ["srgb", "linear", 1]
     with pytest.raises(ValueError):
         bitmap.curve(bitmap_tag(4, 4, bitmap.BC1, 1, bytes(8))[:80] + bytes(400))
+
+
+def test_a_smaller_mip_is_read_from_the_resource_chunk_of_its_size():
+    big = bc3_block(255, 0, [0] * 16, 0xFFFF, 0, [0] * 16) * 4
+    small = bc3_block(255, 0, [0] * 16, 0x001F, 0, [0] * 16)
+    tag = bitmap_tag(8, 8, bitmap.BC3, 2, b"")
+
+    picture = bitmap.decode(tag, [small, big], mip=1)
+
+    assert picture.shape == (4, 4, 4)
+    assert picture[0, 0].tolist() == [0, 0, 255, 255]
+    with pytest.raises(ValueError):
+        bitmap.decode(tag, [big], mip=1)
