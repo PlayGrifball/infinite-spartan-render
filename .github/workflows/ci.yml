@@ -58,8 +58,8 @@ jobs:
           npm ci --ignore-scripts
           node --test
 
-  # Real Blender and Ekur renders on the in-cluster runner, which mounts the same trimmed game data the service
-  # uses at /data (homelab arc-infinite-spartan-render). Never for pull requests from forks: the data is private.
+  # Real Blender and Ekur renders on a large self-hosted runner, which mounts the same trimmed game data the service
+  # uses at /data. Never for pull requests from forks: the data is private.
   #
   # Only when asked, because the runner is heavy and competes with the running service for memory:
   # - a pull request with the integration label: adding the label starts it, and so does each push while the label is
