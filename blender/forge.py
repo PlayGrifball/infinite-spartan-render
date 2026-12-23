@@ -860,8 +860,8 @@ def picture_glow(layer, strength=None):
     amount = (layer or {}).get("emissive_amount") or 0.0
     if not layer or amount <= 0.0:
         return layer
-    scaled = amount / strength if strength and strength > 1.0 else amount
-    return layer if scaled == amount and amount <= 1.0 else dict(layer, emissive_amount=min(scaled, 1.0))
+    shown = min(amount / max(strength or 1.0, 1.0), 1.0)
+    return layer if shown >= amount else dict(layer, emissive_amount=shown)
 
 
 def restyle(style, custom, swatches):
@@ -1142,7 +1142,7 @@ class Tiles(NamedTuple):
 
 class Materials:
     """Decides how each material of a court looks. `blender` is what court.py gives it: image_mean(path) (the mean
-    red, green, blue and alpha of a picture as stored, or None), new_material(name, look, pictures) (pictures: what a
+    red, green, blue and alpha of a picture as stored, or None), new_material(name, look, pictures, glow) (pictures: what a
     bake gave, or None for a flat colour), paint(object, slot, material), areas(mesh, scale) (the surface in m2 of each
     material slot of a mesh at an object's scale), bake(mesh, graphs, size, glow, work) (the pictures of a mesh's slots, baked at `work` px and scaled to `size`
     {slot: Graph}) and any_region (Ekur's name for a style's common region). `custom` are the map's own materials
@@ -1405,7 +1405,7 @@ class Materials:
             if tiles is not None:
                 self.made[name] = self.blender.new_tiled(name, look, tiles, distance)
             else:
-                self.made[name] = self.blender.new_material(name, look, pictures, glow) if glow != 1.0 else self.blender.new_material(name, look, pictures)
+                self.made[name] = self.blender.new_material(name, look, pictures, glow)
         return self.made[name]
 
     def own_paint(self, own, style, material_id):

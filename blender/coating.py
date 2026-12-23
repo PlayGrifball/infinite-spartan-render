@@ -178,6 +178,15 @@ def read(material):
     }
 
 
+def brighter(coating, glow):
+    """A coating whose zones glow `glow` times what was read: a court's graph holds their emissive amounts over its
+    material's strength."""
+    for zone in coating["zones"]:
+        if zone is not None:
+            zone["emissive"] *= glow
+    return coating
+
+
 class Table:
     """The coatings of a model, each once (by the Ekur material it was read from), indexed."""
 
@@ -200,11 +209,7 @@ class Table:
                 self._index[key] = -1
             else:
                 self._index[key] = len(self.coatings)
-                if glow != 1.0:
-                    for zone in coating["zones"]:
-                        if zone is not None:
-                            zone["emissive"] *= glow
-                self.coatings.append(coating)
+                self.coatings.append(brighter(coating, glow))
         return self._index[key]
 
 
