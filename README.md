@@ -891,6 +891,16 @@ generator system (efge `1363059485`).
 Forge colour 10 (the map's secondary colour for it) is black: the table's entry has a name the strings lack and colour
 bytes all zero, so its second layer, tinted by it, adds nothing there.
 
+**Reflection volumes.** A map's Forge Reflection Volumes (object `43333489`) are in the court's extras as
+`environment.reflectionVolumes` (`reflections.py`): for each, `position` (where the game makes the volume's cubemap:
+the object's place) and `min`, `max` (the box round its boundary), in the file's axes and meters. The boundary is the
+shape every Forge zone has, at `#8/#0/#0/#0/#0` of the map file's object: `#0` the shape (3 a box), `#5`..`#8` the
+box's width, length, top and bottom from the object's place, each a struct of one 16.16 fixed-point integer in game
+units. Read: the numbers (Sigma Stadium's: 125, 125, 1, 1: a slab over the whole court whose top is 1.75 units over
+the floor). Inferred: which is which (their order, and Forge's names for a zone's box), and that the width lies
+across the object's forward. Measured in the game's pictures: the floor in that slab mirrors the sky as one soft
+patch where a mirror would show the middle of the slab's top, which is what a cubemap fitted to this box does.
+
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 
 ## Settings (`Render:` section / `Render__X` environment)

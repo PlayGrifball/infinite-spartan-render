@@ -29,6 +29,7 @@ import hardlight  # noqa: E402
 import lights  # noqa: E402
 import forge  # noqa: E402
 import post  # noqa: E402
+import reflections  # noqa: E402
 import retile  # noqa: E402
 import rig  # noqa: E402
 
@@ -775,6 +776,10 @@ if not ball_only:
             sky["placedEffects"] = effects.placed(level.objects, effects.settings_of(placed.get_elements() if placed else [], environment.plain),
                                                   forge.to_viewer, forge.usable)
             print(f"ISR_COURT_EFFECTS {len(sky['placedEffects'])}", flush=True)
+            # The map's Reflection Volumes: where each one's cubemap is made, and its box
+            sky["reflectionVolumes"] = reflections.reflection_volumes(
+                level.objects, reflections.boundaries(placed.get_elements() if placed else [], environment.plain), forge.to_viewer, forge.usable)
+            print(f"ISR_COURT_REFLECTION_VOLUMES {len(sky['reflectionVolumes'])}", flush=True)
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
