@@ -127,7 +127,8 @@ LIGHTING = Bond(39, "Struct", [
     Bond(0, "Float", 5.0), Bond(1, "Int32", 103), Bond(2, "Struct", [Bond(0, "Float", 210.0), Bond(1, "Float", 35.0)]),
     Bond(3, "Float", 0.5), Bond(5, "Float", 100.0), Bond(9, "Struct", [Bond(1, "Float", 90.0)]), Bond(10, "Float", 1.0),
     Bond(11, "Set", [Bond(0, "Int32", 0), Bond(0, "Int32", 1)]), Bond(16, "Float", 25.0), Bond(17, "Float", 100.0),
-    Bond(18, "Int32", 1), Bond(31, "Float", 5.0), Bond(32, "Float", 300.0), Bond(34, "Float", 1500.0), Bond(38, "Float", 0.5)])
+    Bond(18, "Int32", 1), Bond(23, "Float", 100.0), Bond(24, "Float", 15.0), Bond(27, "Float", 4.0), Bond(14, "Float", 0.1),
+    Bond(31, "Float", 5.0), Bond(32, "Float", 300.0), Bond(34, "Float", 1500.0), Bond(38, "Float", 0.5)])
 
 
 def test_the_maps_light_and_atmosphere_settings_are_named_and_kept_whole():
@@ -135,7 +136,9 @@ def test_the_maps_light_and_atmosphere_settings_are_named_and_kept_whole():
 
     assert (sky["sunIntensity"], sky["sunColorIndex"], sky["sunDirection"]) == (5.0, 103.0, {"yaw": 210.0, "pitch": 35.0})
     assert sky["windDirection"] == {"yaw": None, "pitch": 90.0}, "a field the map leaves out is None"
-    assert sky["skyRendering"] == {"rayleighIntensity": 25.0, "mieIntensity": 100.0, "tintIndex": 1.0}
+    assert sky["skyRendering"] == {"rayleighScale": 100.0, "mieScale": 15.0, "rayleighTintStrength": 4.0, "mieTintStrength": None}
+    assert sky["volumetricFog"] == {"density": pytest.approx(0.1), "nearRange": 25.0, "farRange": 100.0}, "#16 and #17 are the fog's, not the sky's"
+    assert sky["sunColorPalette"] == 1.0
     assert (sky["atmosphericFog"]["offset"], sky["atmosphericFog"]["depthScale"], sky["atmosphericFog"]["intensity"]) == (5.0, 1500.0, None)
     assert sky["fields"]["11"] == [0, 1], "every field as the file has it, those not named too"
 

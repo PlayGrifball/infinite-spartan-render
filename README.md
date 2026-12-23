@@ -543,10 +543,16 @@ offsets the fields it needs are (the fields of the shader's own `$Globals` buffe
 these looks is a number of ours; where the game's shader does more than a glTF material can, the list says what is
 left out:
 
-- **Forge water** (the Water Plane objects): the base colour is the shader's `fog_color_btm`, the colour of deep
-  water, which is what the game shows where nothing lies under the plane; `water_roughness`; and the first of its two
-  wave normal pictures (`waterLayer1_normal_texture`) at `water_normalIntensity`, repeated over the plane. The
-  shader's reflection of the sky, refraction, foam, caustics, second wave layer and the waves' motion are left out.
+- **Forge water** (the Water Plane objects): the base colour is the light deep water scatters, as the shader's own
+  code makes it of its fields (exact, read from its pixel shader): `0.5 x fog_color_btm x fog_cloudiness x
+  (1 - surface_energy_loss)` times the sun's and the sky's light on it, 0.15 of `fog_color_btm` for the Water Plane
+  (the shader mixes "lit fog colour" against "what lies under the water" by `fog_cloudiness`, where the water is deep
+  enough for its fog to be opaque, and takes `surface_energy_loss` off the result). Also exact: `water_roughness`, and
+  the first of its two wave normal pictures (`waterLayer1_normal_texture`) at `water_normalIntensity`, repeated over
+  the plane. Left out, so the plane is opaque here: what lies under the water, refracted (the other `1 -
+  fog_cloudiness` of the mix, darkened by `surface_porosity` and the fog colour), shallow water's lighter fog
+  (`fog_color_top`), the shader's own reflection of the sky, foam, caustics, the second wave layer and the waves'
+  motion.
   The shader reads the picture at the world position times its transform (0.15), so it repeats every 20 m.
 - **Rocks**: a rock's shader blends three layers by a mask picture and their heights; its mask shows the third all
   over, so that layer is the rock: its control picture's gradient channel run through the layer's bottom, middle and
@@ -697,22 +703,26 @@ the level's `dwsg` and what the map sets. The environment carries both, for a vi
   `intensity`) and atmosphere (`sunDiskSize`, `atmosphereDensity`, `aerosolDensity`, `ozoneContribution`,
   `rayleighScale`, `mieScale`, the Rayleigh and Mie tints and strengths, `autoExposureScalar`, the falloffs). Exact:
   read at TheHaloArchive/TagStructs' offsets, the tag's struct table checked.
-- `mapLighting` (`environment.map_lighting`): the map's Light & Atmosphere settings (`#1/#39`), named after the game's
-  own Forge menu (the Lua tag `forge_menu_mapproperties_dws`: its entries' names and ranges, in menu order). The map file
-  numbers its fields; each name is matched by order, type and range, so the matches are not all equally sure, and every
-  field is also kept as the file has it under `fields`:
+- `mapLighting` (`environment.map_lighting`): the map's Light & Atmosphere settings (`#1/#39`). The map file numbers its
+  fields. The sky's and the fogs' are named by what the game's own code does with each (exact: the field's place in the
+  settings object, the flag that says the map overrides it, and the level setting its value is copied into, unscaled);
+  the others after the game's Forge menu (the Lua tag `forge_menu_mapproperties_dws`), by order, type and range, so
+  those matches are not all equally sure. The game applies a setting only where the map's flag for it is set: the
+  flags are the sets `#11` and `#12`, and every field is also kept as the file has it under `fields`:
 
 | Name | Field | Test map | Evidence |
 |------|-------|----------|----------|
 | `sunIntensity` | #0 | 5 | the menu's first entry; equals the dwsg's sun intensity |
-| `sunColorIndex` | #1 | 103 | an index into a Forge colour palette, like the menu's colour entries; which palette is not confirmed |
+| `sunColorIndex` | #1 | 103 | an index into a Forge colour palette, like the menu's colour entries; the palette is `sunColorPalette` |
 | `sunDirection.yaw`, `.pitch` | #2 | 210, 35 | the menu's third entry, a pair; azimuth yaw + 180 matches the sun in the game's own picture of the map, which is not confirmed |
 | `lightBounceIntensity`, `skyLightIntensity` | #3, #5 | 0.5, 100 | menu order |
 | `windDirection`, `windSpeed` | #9, #10 | pitch 90, 1 | equal the dwsg's wind |
-| `skyRendering` (`rayleighIntensity`, `mieIntensity`, `tintIndex`) | #16, #17, #18 | 25, 100, 1 | the menu ("Sky Intensity uses Rayleigh, Sun Intensity uses Mie", 0..100); #13..#17 may instead be volumetric fog |
-| `atmosphericFog` | #31..#38 | 5, 300, 1, 1500, 5, 5, 120, 0.5 | the menu's order and ranges exactly; 1 and 0.5 equal the dwsg's |
+| `sunColorPalette` | #18 | 1 | which Forge palette `sunColorIndex` reads (1 the basic colours, 2 the lighting ones): the game's code |
+| `skyRendering` (`rayleighScale`, `mieScale`, `rayleighTintStrength`, `mieTintStrength`) | #23, #24, #27, #30 | 100, 15, 4, 0.06 | the game's code: the level's Sky Rendering Rayleigh Scale, Mie Scale, Rayleigh and Mie Multiplied Tint Strength (flag bits 25, 26, 28, 30 of #11) |
+| `volumetricFog` (`density`, `nearRange`, `farRange`) | #14, #16, #17 | 0.1, 25, 100 | the game's code: the level's VolFog Density, Near Range, Far Range (bits 21, 23, 24 of #11). Earlier files name #16 and #17 `skyRendering.rayleighIntensity` and `mieIntensity`, which they are not |
+| `atmosphericFog` (`offset`, `nearFalloff`, `intensity`, `depthScale`, `falloffUp`, `falloffDown`, `skyFogIntensity`, `inscattering`) | #31..#38 | 5, 300, 1, 1500, 5, 5, 120, 0.5 | the game's code: Fog Extinction Offset, Fog Extinction Fade Distance, Bruneton Fog Intensity, Fog Depth Scale, Bruneton Fog Falloff End Up and Down, Rayleigh Strength, Inscattering Strength (bit 31 of #11, bits 0..6 of #12) |
 
-Not named yet: #11, #12 (sets), #23, #24, #27, #30, and `#1/#28`, `#29`, `#46`. How the game turns these into its
+Not named yet: #13 (the volumetric fog's flags), the tints' colour indices (#25 / #26, #28 / #29, #39 / #40, #15 / #22), and `#1/#28`, `#29`, `#46`. How the game turns these into its
 shader's constants (the sun's colour and direction, the exposure, the lookup tables' parameters) is native code, being
 traced.
 

@@ -871,8 +871,11 @@ FOLIAGE_SHADER, TERRAIN_SHADER, ICICLE_SHADER = -584670765, -1575736814, -183779
 # nnrt_map_texture and grayscale_map_texture (their indices), top_color, mid_color, bottom_color,
 # roughness_remap_white and _black, ac_threshold, surface_color_tint
 FOLIAGE_AT = SimpleNamespace(normal=8, control=36, top=64, mid=80, bottom=96, white=108, black=112, cut=156, tint=196)
-# fog_color_btm, water_roughness, waterLayer1_normal_texture (its index and its transform), water_normalIntensity
-WATER_AT = SimpleNamespace(deep=560, roughness=332, normal=40, transform=48, strength=96)
+# fog_color_btm, water_roughness, waterLayer1_normal_texture (its index and its transform), water_normalIntensity,
+# fog_cloudiness, surface_energy_loss
+WATER_AT = SimpleNamespace(deep=560, roughness=332, normal=40, transform=48, strength=96, cloudiness=600, loss=336)
+# The water shader halves its fog colour before lighting it
+WATER_FOG_SHARE = 0.5
 # The third of a rock's three layers, which its mask shows all over: layer3_bottom_color, _mid_color, _top_color,
 # _control_map and _normal_map (their indices), the control map's transform, _uv_scale, _uv_offset, _use_uv2,
 # _roughness_black, _roughness_white, _normal_intensity
@@ -1244,14 +1247,19 @@ class Materials:
         return Paint(Look(color, emissive=tuple(c * _clamp(info.get("intensity", 1.0)) for c in color)), "its own light colour")
 
     def water_look(self, probed, at):
-        """Forge's water: the colour of its depths (what it shows where nothing lies under it), its roughness, and
-        its first layer of waves repeated over the plane."""
+        """Forge's water: the colour deep water scatters as its shader lights it, its roughness, and its first layer
+        of waves repeated over the plane. Where the water is deep the shader's own light is
+        0.5 x fog_color_btm x fog_cloudiness x (1 - surface_energy_loss) x the light on it (the rest of what it shows
+        is what lies under the water, refracted, and what it reflects)."""
         deep, roughness = probed.at(at.deep, 3), probed.one(at.roughness)
-        if deep is None or roughness is None:
+        cloudiness, loss = probed.one(at.cloudiness), probed.one(at.loss)
+        if deep is None or roughness is None or cloudiness is None or loss is None:
             return None
+        share = WATER_FOG_SHARE * _clamp(cloudiness) * _clamp(1.0 - loss)
+        deep = tuple(c * share for c in deep)
         waves, scale, strength = self.picture(probed.textures.get(at.normal)), probed.at(at.transform, 2), probed.one(at.strength)
         tiles = Tiles(normal=(str(waves), strength), source=FLAT, scale=scale) if waves and strength and scale and all(scale) else None
-        return Paint(Look(_colour(deep), round(_clamp(roughness), 2)), "its water shader's deep colour, roughness and waves", tiles=tiles)
+        return Paint(Look(_colour(deep), round(_clamp(roughness), 2)), "its water shader's deep colour as it lights it, roughness and waves", tiles=tiles)
 
     def layer_look(self, probed, at):
         """A rock, snow or ice: the one of its shader's layers that shows all over (`at`), as that layer's control
