@@ -3,6 +3,7 @@ the dumper's research mode writes for the level's light-probe cube map (see the 
 
     python environment_dump.py <cube bitmap tag .bin> <level tag id> <data folder> [--picture] [--dwsg <dwsg tag .bin>]
         [--display <rrt bitmap tag .bin> <output lut bitmap tag .bin>] [--beam <probe tags folder>] [--effects <probe tags folder>]
+        [--stars <probe tags folder>]
 
 writes <data folder>/environment/<level id>.json, and <level id>.png with --picture (the cube's sides do not join: see the README).
 With --dwsg, the level's Dynamic World State globals (dws.py: its sun, dynamic sky and atmosphere) are in it too, as "dws":
@@ -10,7 +11,9 @@ what the game's sky shader draws with. With --display, the game's SDR display gr
 shader bakes from the two lookup bitmaps) is in it too, as "display". With --beam, the Forge beacons' effect (beams.py: its
 loop, systems and pictures, read from bitm_<id>.bin and bitm_<id>_resource_<n>.bin in the folder) is in it too, as "beam". With --effects, the Forge waterfall's
 effects (effects.py: their systems and flipbooks, from bitm_<id>.bin in the folder; and, when the folder has them, the
-energy stream's model pmdf_<id>.bin, its layers' prt3_<id>.bin and its bitmaps) are in it too, as "effects". Needs numpy only."""
+energy stream's model pmdf_<id>.bin, its layers' prt3_<id>.bin and its bitmaps) are in it too, as "effects". With --stars, the sky dome's
+stars (stars.py: the star sphere's material, its UVs and its two pictures, read like the beam's) are in it too, as
+"stars". Needs numpy only."""
 import json
 import sys
 from pathlib import Path
@@ -23,6 +26,7 @@ import effects
 import display
 import dws
 import hdrsky
+import stars
 
 SIZE = 512  # the probe's faces; mip 0 of each, the six faces one after the other
 
@@ -94,6 +98,9 @@ def main(argv):
         # NOSONAR below: the probe's own output folder, given by the build
         environment["effects"] = effects.describe({tag_id: (folder / f"bitm_{tag_id}.bin").read_bytes()  # NOSONAR
                                                    for tag_id, _, _ in effects.BITMAPS.values()}, 3.048, stream_tags(folder))
+    if "--stars" in argv:
+        # The build's own probe files, like --dwsg
+        environment["stars"] = stars.describe(bitmap_tags(Path(argv[argv.index("--stars") + 1]), stars.BITMAPS.values()))
     if png:
         (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR

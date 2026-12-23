@@ -746,9 +746,33 @@ as the game plays it, read from its tags, its particle shaders' DXIL and the exe
 | `pictures` | their bitmaps as PNG: the streak `-62213848`, the distortion map `1743576194` (BC5 signed, 128 + 127·value), the spark `-217593546`, the ball's `182339382`, `1114614664`, `-72222524` and the haze's `10098` |
 
 Not described: the tracer `-1175966207` (its spawn, size scale and start velocity are set by CPU code not found) and the
-small glows. A phone copy leaves `dws`, `display` and `beam` out of its environment (a phone draws none of them).
+small glows. A phone copy leaves `dws`, `display`, `beam`, `effects` and `stars` out of its environment (a phone draws none of them).
 `bitmap.py` reads a bitmap tag's largest mip, from the tag or its resource chunks: BC1, BC3, BC5 signed, BC7 (`bc7.py`,
 checked against an independent decoder on every mode) and r16 grey.
+
+**Stars.** The level names one sky object ("default_sky": scenery `1498766675`, forge_wetlands_skydome), whose render
+model `2111888500` has three materials: a star sphere (`-1094149138`, island_stardome), a nebula (`-321442371`) and
+shooting stars (`-732691263`). With `environment_dump.py --stars <probe tags folder>`, `stars.py` gives the level's
+environment `stars`: the star sphere as its material and shader (shdv `1148988738`) draw it, additively over the sky
+pass, which is why the stars show by day:
+
+| Key | What |
+|---|---|
+| `tint`, `colorIntensity`, `tiling` | base = 5 x the star picture x tint, the picture tiled 8 x 8 over the dome's UVs |
+| `emissiveColor`, `emissiveIntensity`, `emissiveTiling` | the emissive map (a mask of the brighter stars), 0.86275, tiled 8 x 8 |
+| `skyColorPosZ`, `skyIntensity`, `primarySunColor`, `staticTint`, `staticTintIntensity` | the light the base is multiplied by: (sky colour + the view's sky tint) x sky intensity + sun colour x the view's sun intensity + static tint |
+| `blend` | additive: rgb = light x base + (emissive + base) x emissive intensity, times the view's exposure |
+| `dome` | the mesh's UVs, measured on it (fit rms 0.00005): two stereographic discs split at z = 0.0512 of the unit direction; above, q = (x, y) / (1 + z), below q = (x, y) / (1 - z), uv = center + matrix q (v down the picture) |
+| `curves`, `pictures` | the star picture `1258696670` (sRGB) and the emissive mask `-1491683396` (linear), 1024 x 1024 PNG, not made smaller (a star is a texel or two) |
+
+The material's UV offset map is one texel of zero, so the stars neither drift nor twinkle. The view's sky tint, sun
+intensity and exposure are set by the game's native code, so the viewer gives the light: the sky tint is the level's
+(`dws.sky.skyTint`) times the sky light intensity (the map's `mapLighting.skyLightIntensity` when it sets one), the sun
+intensity the sun's. Measured against in-game pictures of the test map, that exact light (about 90) draws the stars too
+many and too bright; about an eighth of it matches their count, which is what the level's fog lets through from far
+away (that the fog covers the sky is inferred from this, not traced).
+Inferred: the sky object stands unturned at the level's origin. Not described: the nebula and the shooting stars. A
+phone copy leaves `stars` out.
 
 **Map lights.** The lights a map places (Forge "Light", object `-722308271`, and "Forerunner Light C w/Light",
 `-2901354`) are in the court's extras as `environment.lights` (`lights.py`): each light's marker (`0x46e4ed91` on its
