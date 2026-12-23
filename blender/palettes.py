@@ -14,6 +14,7 @@ BASIC = {
     7: [0.071761, 0.071761, 0.071761],  # forge_color_black_70
     8: [0.028991, 0.028991, 0.028991],  # forge_color_black_80
     9: [0.006585, 0.006585, 0.006585],  # forge_color_black_90
+    10: [0, 0, 0],  # name 0xb200db63 (not in the strings): black, its colour bytes all zero
     11: [0.612066, 0.028991, 0.133209],  # forge_color_regalred
     12: [0.547993, 0.009021, 0.091518],  # forge_color_rose
     13: [0.722673, 0.017936, 0.051122],  # forge_color_scarlet
