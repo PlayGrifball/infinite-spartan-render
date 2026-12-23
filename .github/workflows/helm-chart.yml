@@ -8,7 +8,7 @@ name: Helm chart
 # that version, tagged infinite-spartan-render-<version> (the <chart>-<version> tag Renovate matches to show release
 # notes on chart bumps), listing the chart's and the service's commits since the previous one, the image and the chart
 # (.github/scripts/chart-release-notes.mjs), followed by one atomic deployment commit at the deploy/current tag: the
-# chart from this source commit plus a values file pinning that release's image digest. The homelab follows that ref.
+# chart from this source commit plus a values file pinning that release's image digest. The deployment follows that ref.
 
 on:
   pull_request:
@@ -322,7 +322,7 @@ jobs:
     secrets: inherit
 
   # One deployment lane. The synthetic commit keeps the chart source and this release's exact image digest together;
-  # the homelab's Argo CD Application follows deploy/current.
+  # the deployment (an Argo CD Application) follows deploy/current.
   deploy:
     needs: [publish, release]
     if: needs.publish.outputs.version != ''

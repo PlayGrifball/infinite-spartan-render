@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # isr-deploy.sh <source commit> <image:tag> <image digest> <chart version>
 #
-# Makes the one deployment ref. The homelab reads the chart from git at deploy/current, so that ref points
+# Makes the one deployment ref. The deployment reads the chart from git at deploy/current, so that ref points
 # at a synthetic commit whose parent is the released source commit and whose deployed-image.yaml pins the image by
 # digest. Moving one ref therefore changes the chart and image together.
 #
