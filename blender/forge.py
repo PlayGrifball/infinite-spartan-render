@@ -470,20 +470,24 @@ def export_options(path, draco):
 
 
 class Look(NamedTuple):
-    """A material as the GLB carries it: one colour (linear), no textures. `alpha` below 1 is see-through, and
-    `emissive` is the colour it glows with (black for none)."""
+    """A material as the GLB carries it: one colour (linear), no textures. `alpha` below 1 is see-through,
+    `emissive` is the colour it glows with (black for none), and `one_sided` shows only the faces toward the viewer
+    (a see-through closed box is then one layer, not its near and its far side)."""
     color: tuple
     roughness: float = 0.8
     metallic: float = 0.0
     emissive: tuple = (0.0, 0.0, 0.0)
     alpha: float = 1.0
+    one_sided: bool = False
 
     def name(self):
         """Named after what it looks like, so two materials that look the same are one in the file."""
         text = "court-" + _hex(self.color) + f"-r{round(self.roughness * 100):02d}-m{round(self.metallic * 100):02d}"
         if any(self.emissive):
             text += "-e" + _hex(self.emissive)
-        return text if self.alpha >= 1 else text + f"-a{round(self.alpha * 100):02d}"
+        if self.alpha < 1:
+            text += f"-a{round(self.alpha * 100):02d}"
+        return text + "-1s" if self.one_sided else text
 
 
 # A material nothing is known of (its shader is not one Ekur reads) is a plain grey, never a made-up colour; one that
@@ -1682,19 +1686,19 @@ class Materials:
 
     def glass_look(self, probed, at):
         """Forge's glass: one colour (its control picture's mean along its gradient), roughness and metal, as solid as
-        the number in the object's name leaves it: a judgment call. The nine panes' alpha pictures hold 0.13 for Glass
-        Transparent 10% up to 0.95 for 90% (0.83 for 80%), which the shader writes to alpha as it is; whether the game
-        shows that as opacity (an ordinary blend, the 80% pane 83% solid and near black, a wall that hides the court it
-        encloses) or as transparency is in no data (the material only says `AlphaBlend`, and the render-state tag holds
-        samplers only), so the pane is shown as the name says, as transparent as the picture says."""
+        its alpha picture says, one layer. The nine panes' alpha pictures hold 0.13 for Glass Transparent 10% up to 0.95
+        for 90% (0.83 for 80%), which the shader writes to alpha as it is, and the pane's material and model say an
+        ordinary alpha blend (`AlphaBlend`; the model's pipeline state: alpha_blend, no depth written): the number is
+        how solid the pane is, not how see-through. The game's own pictures of a court agree (see README): what stands
+        behind its 80% panes shows at about a fifth of its light."""
         colours = [probed.at(offset, 3) for offset in (at.bottom, at.mid, at.top)]
         mean, solid = self.mean(probed.textures.get(at.control)), self.mean(probed.textures.get(at.alpha))
         black, white, metallic = probed.one(at.black), probed.one(at.white), probed.one(at.metallic)
         if None in colours or None in (mean, solid, black, white, metallic):
             return None
         look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2),
-                    round(_clamp(metallic), 2), alpha=round(_clamp(1 - solid[0]), 2))
-        return Paint(look, "its glass shader's colour, roughness and metal; its alpha picture read as transparency (a judgment call, see README)")
+                    round(_clamp(metallic), 2), alpha=round(_clamp(solid[0]), 2), one_sided=True)
+        return Paint(look, "its glass shader's colour, roughness and metal, as solid as its alpha picture says")
 
     def bridge_look(self, probed, at):
         """A light bridge's panel: hard light of one colour, which is all it shows, as dense as its shader makes it

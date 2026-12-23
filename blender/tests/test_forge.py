@@ -1154,7 +1154,7 @@ def test_a_rock_reads_the_second_coordinates_when_its_layer_says_so_and_needs_it
     assert materials.paint_of("81", 0, 0) == forge.Paint(forge.NEUTRAL, "not in the data", False)
 
 
-def test_glass_is_one_colour_as_transparent_as_its_alpha_picture_says_and_says_that_is_a_judgment_call(tmp_path):
+def test_glass_is_one_colour_as_solid_as_its_alpha_picture_says_and_one_layer(tmp_path):
     fields = {forge.GLASS_AT.bottom: [0.0, 0.0, 0.0], forge.GLASS_AT.mid: [0.04, 0.06, 0.05, 0.0], forge.GLASS_AT.top: [1.0, 1.0, 1.0, 0.0],
               forge.GLASS_AT.black: [0.2], forge.GLASS_AT.white: [0.6], forge.GLASS_AT.metallic: [1.0]}
     data = probe(data_with(tmp_path), "90", forge.GLASS_SHADER, fields, {forge.GLASS_AT.control: 60, forge.GLASS_AT.alpha: 61})
@@ -1163,8 +1163,9 @@ def test_glass_is_one_colour_as_transparent_as_its_alpha_picture_says_and_says_t
 
     paint = materials.paint_of("90", 0, 0)
 
-    assert paint.look == forge.Look((0.04, 0.06, 0.05), 0.3, 1.0, alpha=0.2) and paint.real and paint.tiles is None
-    assert "judgment call" in paint.why
+    assert paint.look == forge.Look((0.04, 0.06, 0.05), 0.3, 1.0, alpha=0.8, one_sided=True) and paint.real and paint.tiles is None
+    assert paint.look.name() == "court-0a0f0d-r30-m100-a80-1s", "a one-sided look is a material of its own"
+    assert "as solid as its alpha picture says" in paint.why
     assert not materials.paint_of("91", 0, 0).real, "without its alpha picture it is not read"
 
 

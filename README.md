@@ -611,21 +611,19 @@ left out:
   `alphaCutoff`); roughness (blue) between `roughness_remap_black` and `_white` and the normal from the shader's
   second picture. Read through the mesh's own texture coordinates. The shader's translucency (light through the
   leaves), its `metallic` and its time-of-day fade are left out.
-- **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal, as
-  transparent as the number in the object's name says. That last part is a **judgment call**, and the data it rests on
-  is this. The nine Glass Transparent objects (10% to 90%) each use a material of their own whose alpha picture is
-  one nearly flat grey, 0.13 for 10%, 0.24, 0.33, 0.41, 0.51, 0.61, 0.74, 0.83 for 80% and 0.95 for 90%: the picture
-  holds the name's number, in order, for all nine. The shader's code settles this much: its lit pass reads only the
-  pane's own normal, control and alpha pictures and a reflection cube map (nothing of the scene behind it: no
-  refraction pass), its colour is not multiplied by the alpha (not premultiplied), and the alpha picture's red goes to
-  the alpha of both of its targets unchanged. All nine materials say `AlphaBlend` (of the blend modes the game's
-  materials name, the ordinary one) and the shader's render-state tag holds only its sampler states, so no data says
-  how the targets are blended beyond that name. Read as an ordinary blend, the number is opacity and the 80% pane, one
-  of the four walls of the court on both maps, is 83% solid and nearly black (its colour is dark, its metal reflects
-  the sky), which hides the court it encloses; the export reads the number as transparency instead (the 80% pane is
-  17% solid), which keeps the court
-  visible through its walls and agrees with the names, and the log says so. If the game's own look is found to be the
-  dark one, `glass_look` in `blender/forge.py` takes `solid[0]` instead of `1 - solid[0]`.
+- **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal, as solid as
+  its alpha picture says, shown from its near side only. The nine Glass Transparent objects (10% to 90%) each use a
+  material of their own whose alpha picture is one nearly flat grey, 0.13 for 10%, 0.24, 0.33, 0.41, 0.51, 0.61, 0.74,
+  0.83 for 80% and 0.95 for 90%. The shader's lit pass reads only the pane's own normal, control and alpha pictures and
+  a reflection cube map (nothing of the scene behind it: no refraction pass), its colour is not multiplied by the alpha
+  (not premultiplied), and the alpha picture's red goes to the alpha of both of its targets unchanged. The material says
+  `AlphaBlend` and the pane's model says the same of it in its pipeline state (alpha_blend, no depth written, fogged
+  like anything else): an ordinary blend, so the number is opacity. The game's own pictures agree: through a court's
+  80% panes the scene behind shows at about a fifth of its light (measured on a rock face and a tower that cross a
+  pane's top edge, the game's display transform undone), with the pane's own near-black colour over it; read as
+  transparency, as this export first did, it would be four fifths. So the 80% pane is 83% solid and nearly black, and a
+  court's walls are dark glass. A pane is a thin closed box: its material is one-sided (`doubleSided` false), so a
+  viewer draws the side toward the camera alone, one layer of that opacity as in the game's pictures, not two.
 - **Light bridges**: the game adds a bridge's light to what is behind it and hides nothing (its shaders write no
   alpha), which glTF cannot do, so both of its meshes are a see-through glow. The panel is its `Color_Emissive`, as
   its colour and its glow, as solid as the least density its shader gives the light (`Density_Add`); the patterns
