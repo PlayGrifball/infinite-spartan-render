@@ -361,13 +361,29 @@ def test_a_telescoping_object_reaches_within_the_radius_by_where_the_game_builds
     assert about_pivot.add([beam], 30).placed == 0
 
 
+def test_a_placed_telescoping_object_with_a_band_carries_how_it_is_built_and_others_do_not(tmp_path):
+    banded = {"7": [[0.02336, -0.11675, 0.06106, 0.0198], [0.00004, -0.4, 0.00004, 0.0399], [0.36196, -0.36196, 0.27632, 0.0399]], "8": BLOCK_SIDES}
+    measures = {"m": [forge.measure((BLOCK_LOW, (0.1, 0.4, 0.8)), 0, 0)]}
+    definitions = {"7": {"representations": [rep("m")]}, "8": {"representations": [rep("m")]}}
+    court, _, _ = court_for(tmp_path, {"m": [Thing("block")]}, definitions, telescoping=banded, measures=measures)
+
+    court.add([item(7, scale=(1.0, 28.125, 3.5248), mode=forge.TELESCOPING), item(8, scale=(1.0, 28.125, 3.5248), mode=forge.TELESCOPING),
+               item(7, scale=(1.0, 28.125, 3.5248))], 30)
+
+    built, sided, plain = court.blender.court.objects.items
+    assert built[forge.PIECES] == pytest.approx([v for axis in forge.pieces(banded["7"], (1.0, 28.125, 3.5248), BLOCK_LOW, (0.1, 0.4, 0.8)) for v in axis])
+    assert len(built[forge.PIECES]) == 12 and built.scale == (1.0, 28.125, 3.5248), "court.py builds it, after the bakes"
+    assert forge.PIECES not in sided and forge.PIECES not in plain
+
+
 def test_the_table_of_telescoping_objects_has_three_axes_each_with_a_side_or_none():
     table = forge.read_telescoping()
 
     assert len(table) > 50
-    assert all(len(sides) == 3 and all(side is None or len(side) == 2 for side in sides) for sides in table.values())
+    assert all(len(sides) == 3 and all(side is None or len(side) in (2, 4) for side in sides) for sides in table.values())
+    assert all(side[3] > 0 for sides in table.values() for side in sides if side is not None and len(side) == 4), "a band has a width"
     assert all(any(side is not None for side in sides) for sides in table.values()), "an object without any side is not listed"
-    assert table["-720374419"] == BLOCK_SIDES
+    assert [side[:2] for side in table["-720374419"]] == BLOCK_SIDES
 
 
 def test_a_table_that_cannot_be_read_lists_nothing(tmp_path):

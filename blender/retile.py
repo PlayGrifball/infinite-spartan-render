@@ -87,6 +87,25 @@ def retiled(positions, uvs, starts, totals, scale):
     return about + (uvs - about) * factor
 
 
+def followed(positions, moved, uvs, starts, totals):
+    """A mesh's UV0 (`uvs`, a row for each corner) for a mesh whose corners went from `positions` to `moved` other
+    than by one scale (a telescoping object's, built piece by piece): each corner's goes as far as its own move is
+    along its face's u and v, so the swatches repeat as often over a length as before. For a mesh scaled about its
+    origin that is retiled's."""
+    positions, uvs, starts = _read(positions, uvs, starts)
+    totals = numpy.asarray(totals, dtype=numpy.int64)
+    along_u, along_v, flat = _axes(positions, uvs, starts)
+    uu, uv, vv = _dot(along_u, along_u), _dot(along_u, along_v), _dot(along_v, along_v)
+    det = uu * vv - uv * uv
+    known = ~flat & (numpy.abs(det) > 1e-18)
+    det = numpy.where(known, det, 1.0)
+    along_u, along_v, uu, uv, vv, det, known = (numpy.repeat(each, totals, axis=0) for each in (along_u, along_v, uu, uv, vv, det, known))
+    by = numpy.asarray(moved, dtype=numpy.float64) - positions
+    tu, tv = _dot(by, along_u), _dot(by, along_v)
+    steps = numpy.column_stack([(tu * vv - tv * uv) / det, (tv * uu - tu * uv) / det])
+    return uvs + numpy.where(known[:, None], steps, 0.0)
+
+
 def _numbers(items, name, width, kind):
     """A Blender collection's property `name` as rows of `width` numbers."""
     flat = numpy.empty(len(items) * width, dtype=kind)

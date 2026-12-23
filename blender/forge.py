@@ -1933,7 +1933,8 @@ TELESCOPING = 3
 # {object: for each of its axes [a, b], or None}: the low side of the object's box at a scale s is at a + b * s
 # (engine units, in the object's own frame). Read from the game's tags with the dumper's research mode, for the
 # axes that have a flat face to read it from; an axis without one (None), and an object not listed, is placed as
-# before.
+# before. Where the tag's faces give it, an axis also has [.., middle, width]: the band between the corner pieces at
+# the smallest scale (1), which is all of the object that stretches along that axis.
 TELESCOPING_FILE = Path(__file__).with_name("telescoping.json")
 
 
@@ -1947,6 +1948,36 @@ def telescoped(sides, scale, low):
     the object's own axes (engine units): `sides` are the object's of the table, `low` the low corner of the box
     around what its model shows. Nothing along an axis the table has no side for."""
     return tuple(0.0 if side is None else side[0] + side[1] * s - s * at for side, s, at in zip(sides, scale, low))
+
+
+# The custom property of a placed telescoping object that court.py builds piece by piece (pieces)
+PIECES = "telescoping"
+
+
+def _piece_axis(side, scale, low, high, location):
+    """One axis of pieces: (from, to, where from goes, where to goes)."""
+    shift = 0.0 if side is None else side[0] + side[1] * scale - scale * low
+    out = scale * location + shift
+    whole = (low - location, high - location, scale * low + shift - out, scale * high + shift - out)
+    if side is None or len(side) < 4:
+        return whole
+    apart = (side[0] + side[1]) - low  # the object's frame from the model's, at the smallest scale (1)
+    start, end = side[2] - side[3] / 2 - apart, side[2] + side[3] / 2 - apart
+    lower, upper = start + apart + (scale - 1) * side[1], end + apart + (scale - 1) * (side[1] + high - low)
+    # Scaled down until its corner pieces would pass each other, it is the scaled model
+    return whole if upper <= lower else (start - location, end - location, lower - out, upper - out)
+
+
+def pieces(sides, scale, low, high, location=(0.0, 0.0, 0.0)):
+    """How the game builds a telescoping object of these scales out of its model's mesh, for a mesh at `location` in
+    the model whose instance is placed and scaled as before (telescoped): for each axis (from, to, where from goes,
+    where to goes), in the mesh's own coordinates and then the instance's, were it not scaled. What lies below
+    `from` moves with it and what lies above `to` with that, both at the model's size (the corner pieces); what lies
+    between stretches (the faces and edges). An axis without a band is the model scaled, as before. None when no
+    axis has a band or a scale is not above zero: the object stays the scaled model."""
+    if not any(side is not None and len(side) >= 4 for side in sides) or any(s <= 0 for s in scale):
+        return None
+    return tuple(_piece_axis(side, s, at, to, where) for side, s, at, to, where in zip(sides, scale, low, high, location))
 
 
 class Court:
@@ -2032,6 +2063,12 @@ class Court:
         box = self.box(str(rep["model"]), item.variant) if sides else None
         return telescoped(sides, item.scale, box[0]) if box else (0.0, 0.0, 0.0)
 
+    def pieces(self, item, rep, mesh):
+        """How a telescoping map object's mesh is built piece by piece (pieces), or None for any other object."""
+        sides = self.telescoping.get(str(item.global_id)) if getattr(item, "mode", None) == TELESCOPING else None
+        box = self.box(str(rep["model"]), item.variant) if sides else None
+        return pieces(sides, item.scale, box[0], box[1], mesh.location) if box else None
+
     def shown(self, item):
         """The representation a map object shows: Ekur's choice, but among several models none of which the variant
         names, the one as big as the runtime geometry the variant does name (Ekur takes the second, so a small rock
@@ -2114,6 +2151,9 @@ class Court:
             # How far from the court it stands, for the size of its pictures (Materials.bake)
             instance["distance"] = ENGINE_UNIT_METERS * ground_distance(
                 (self.blender.moved(item.position, corner, item.scale, quat, shift) for corner in corners(self.blender.box(mesh))), self.centre)
+            built = self.pieces(item, rep, mesh)
+            if built:
+                instance[PIECES] = [value for axis in built for value in axis]
             if paints:
                 self.materials.dress(instance, mesh, paints, item.scale)
             self.blender.court.objects.link(instance)

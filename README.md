@@ -474,8 +474,12 @@ it places between where the object's telescoping tag has them at the smallest an
 box that makes is as large as the model's scaled, but grows about a point of the object's own (a block 0.8 high on its
 pivot grows 0.362 down and 0.438 up for each unit of scale), so the court moves the scaled model to where that box is
 (`forge.telescoped`, from `blender/telescoping.json`: the low side of each such object's box by its scale, for the axes
-whose tag has a flat face to read it from; other axes and objects stay about the pivot). The model's own corners are
-scaled with it, where the game keeps them their size. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
+whose tag has a flat face to read it from; other axes and objects stay about the pivot). Where the tag's faces also
+give the band between the corner pieces, the object gets a mesh of its own, built as the game builds it
+(`forge.pieces`, `blender/telescope.py`): along each axis, what lies below the band moves with the low corners and
+what lies above it with the high ones, both at the model's size, and only the band stretches, so a trim along an edge
+keeps its width; a coated one's UV0 is carried along (`retile.followed`), repeating its swatches as a scaled
+object's are. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
 Forge's Blockers category) are left out; a mesh with a blocker material beside others is placed with that part
 unseen, like a decal. Once `done`, the counts say what became of the map's
 `objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model
