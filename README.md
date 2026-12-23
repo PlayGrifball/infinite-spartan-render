@@ -809,7 +809,7 @@ as the game plays it, read from its tags, its particle shaders' DXIL and the exe
 | `lodDrop` | the camera distance, in units, from which the effect's last level of detail draws nothing: 160 |
 
 Not described: the tracer `-1175966207` (its spawn, size scale and start velocity are set by CPU code not found) and the
-small glows. A phone copy leaves `dws`, `display`, `beam`, `effects`, `stars`, `nebula` and `globalCubemap` out of its environment (a phone draws none of them).
+small glows. A phone copy leaves `dws`, `display`, `beam`, `effects`, `stars`, `nebula`, `globalCubemap` and `cloudShadows` out of its environment (a phone draws none of them).
 `bitmap.py` reads a bitmap tag's largest mip, from the tag or its resource chunks: BC1, BC3, BC5 signed, BC7 (`bc7.py`,
 checked against an independent decoder on every mode) and r16 grey.
 
@@ -853,6 +853,24 @@ sRGB), the environment has `nebula`:
 Inferred: the vertex alpha is 1 (the dump tool does not read it; the picture goes to black toward the band's edges), and
 the band is fogged as the stars are (the same shader branch). Seen from the court the band is low in the sky on one side
 (5 to 25 degrees up toward the game's -y) and 30 to 50 degrees up on the other.
+
+**Cloud shadows.** Exact, from the game's code and its fullscreen pixel shader: after the sun's shadows are resolved into
+one screen mask, a pass multiplies the mask by a cloud picture laid over the world (the level's dwsg "Panning Cloud
+Settings" and "Cloud Shadows"), so the sun's direct light is dimmed by it and the sky's light and the reflections are not.
+With `--dwsg`, when the probe folder holds a cascade's bitmap (the level's own dependencies), `clouds.py` gives the
+environment `cloudShadows`:
+
+| Key | What |
+|---|---|
+| `cascades` | those that cover something, nearest first: `rangeStart`, `rangeEnd` (the horizontal distance from the camera a cascade is used between, in units; two that overlap are blended across the overlap), `scale` (units a tile), `offsetX`, `offsetY` (tiles), `windInfluence`, `picture` (a key of `pictures`) |
+| `pictures`, `curve` | each cascade picture once, a grey PNG, sRGB (read linear) |
+| `minimumStrength`, `gradient`, `maximumStrength`, `contrastFactor`, `contrastThreshold`, `opacity`, `scalar` | the remap of the picture's value c: under the minimum, c / gradient + (1 - 1 / gradient) x minimum (0 with no gradient), else min(c, maximum); then saturate((c - threshold) x factor + threshold); the sun is multiplied by saturate((1 + scalar x (c - 1)) x opacity). On the Forge canvas that is c itself |
+| `tilt`, `wind` | the picture lies at right angles to the way to the sun s, leaned to the zenith by the tilt: uv = (p . right, p . up) / scale + offset + time x wind, right = normalize(s x (0, 1, 0)), up = right x s (`clouds.basis`, `clouds.uv`; p in the engine's axes and units). The canvas's wind is (0, 0, 0): its clouds stand still |
+
+On the Forge canvas the picture (bitm `-1543280230`, 512 x 512, linear mean 0.55) has its corner on the level's origin, a
+tile 1200 units wide near the camera: under the test map's sun its court's floor takes 0.75 to 0.93 of the sun (mean 0.86),
+the land within 150 units 0.60 on average. Inferred: the order the cascades are tried in (by range start; the game sorts
+them, its comparison was not read).
 
 **Reflections.** Exact, from the game's deferred reflection pass (compute shaders with `cbCubemapConstants`) and the
 code that fills its constants: a surface mirrors the reflection cubemaps placed in the level where one reaches it, and

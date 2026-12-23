@@ -22,6 +22,11 @@ DYNAMIC_CUBEMAP_TINTING, DYNAMIC_CUBEMAP_TRANSITION, GLOBAL_CUBEMAP = 0x19C, 0x1
 TAG_REFERENCE_ID, GLOBAL_CUBEMAP_TEXTURE = 8, 4
 # The sky dome's own strengths (pvDwsVista): what its star sphere and its nebula are multiplied by
 DYNAMIC_VISTA = 0x17C4
+# The panning cloud shadows on the sun (README, "Cloud shadows"): the clouds' wind and shadow settings, and the cascades
+# (a block of the Dynamic Sun Shadow struct)
+DYNAMIC_CLOUDS, CLOUD_WIND_DIRECTION, CLOUD_SHADOWS = 0x9B4, 0x38, 0x19C
+PANNING_CLOUDS = 0xB74 + 0xBC0
+PANNING_CLOUD_SIZE, PANNING_CLOUD_TEXTURE = 0x40, 0x24
 SUN_SIZE = 52
 # (name, offset, kind): f a float, c an RGB colour (3 floats), v a vector (3 floats)
 SUN_FIELDS = (("color", 4, "c"), ("intensity", 20, "f"), ("intensityEvScalar", 24, "f"), ("distance", 28, "f"),
@@ -41,6 +46,10 @@ ATMOSPHERE_FIELDS = (
 CUBEMAP_TINTING_FIELDS = (("tint", 4, "c"), ("tintIntensity", 16, "f"))
 CUBEMAP_TRANSITION_FIELDS = (("transitionFar", 4, "f"), ("transitionNear", 8, "f"))
 VISTA_FIELDS = (("starIntensity", 0x28, "f"), ("nebulaIntensity", 0x2C, "f"))
+CLOUD_SHADOW_FIELDS = (("minimumStrength", 4, "f"), ("gradient", 8, "f"), ("maximumStrength", 12, "f"), ("contrastFactor", 16, "f"),
+                       ("contrastThreshold", 20, "f"), ("opacity", 24, "f"), ("scalar", 28, "f"), ("tilt", 32, "f"))
+PANNING_CLOUD_FIELDS = (("scale", 0, "f"), ("rangeStart", 4, "f"), ("rangeEnd", 8, "f"), ("windInfluence", 12, "f"),
+                        ("offsetX", 16, "f"), ("offsetY", 20, "f"))
 
 
 class TagFile:
@@ -100,9 +109,21 @@ def _fields(data, at, fields):
     return out
 
 
+def _cascades(data, tag, index):
+    """The panning cloud shadow cascades, in the tag's order: each one's scale, range, wind influence, offsets and its
+    bitmap's tag id ("texture", None when it names none)."""
+    at, count = tag.elements(index, GLOBAL_STATE + PANNING_CLOUDS)
+    cascades = []
+    for i in range(count if at is not None else 0):
+        start = at + i * PANNING_CLOUD_SIZE
+        texture = struct.unpack_from("<i", data, start + PANNING_CLOUD_TEXTURE + TAG_REFERENCE_ID)[0]
+        cascades.append({**_fields(data, start, PANNING_CLOUD_FIELDS), "texture": texture if texture != -1 else None})
+    return cascades
+
+
 def read_dwsg(data):
     """A dwsg tag's sun (its primary dynamic sun, or None), dynamic sky, atmosphere, cubemap settings and sky dome
-    strengths: {"sun", "sky", "atmosphere", "cubemap", "vista"}. "cubemap" is the reflections' tint and its intensity,
+    strengths and panning cloud shadows: {"sun", "sky", "atmosphere", "cubemap", "vista", "cloudShadows"}. "cubemap" is the reflections' tint and its intensity,
     the distances between which a placed cubemap gives way to the global one, and the global cubemap's bitmap tag id
     ("texture", None when the level names none). ValueError for a file that is not a tag, or whose main struct is not
     DynamicWorldStateGlobals' size."""
@@ -121,4 +142,7 @@ def read_dwsg(data):
                     **_fields(data, state + DYNAMIC_CUBEMAP_TRANSITION, CUBEMAP_TRANSITION_FIELDS),
                     "texture": texture if texture != -1 else None},
         "vista": _fields(data, state + DYNAMIC_VISTA, VISTA_FIELDS),
+        "cloudShadows": {**_fields(data, state + DYNAMIC_CLOUDS + CLOUD_SHADOWS, CLOUD_SHADOW_FIELDS),
+                         **_fields(data, state + DYNAMIC_CLOUDS, (("windDirection", CLOUD_WIND_DIRECTION, "v"),)),
+                         "cascades": _cascades(data, tag, index)},
     }

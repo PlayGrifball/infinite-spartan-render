@@ -22,6 +22,7 @@ import numpy
 
 import beams
 import bitmap
+import clouds
 import cubemap
 import effects
 import display
@@ -46,6 +47,16 @@ def global_cubemap(folder, settings):
     if not path.is_file():  # NOSONAR: the probe's own output folder, given by the build
         return None
     return cubemap.describe(path.read_bytes(), settings)  # NOSONAR
+
+
+def cloud_shadows(folder, settings):
+    """The environment's "cloudShadows" (clouds.describe) from the dwsg's settings and those of its cascades' bitmaps the
+    probe folder holds (they are the level's own dependencies); None without settings or a cascade that covers something."""
+    if not settings:
+        return None
+    ids = {c["texture"] for c in settings.get("cascades", []) if c.get("texture") is not None}
+    held = [i for i in ids if (folder / f"bitm_{i}.bin").is_file()]  # NOSONAR: the probe's own output folder
+    return clouds.describe(settings, bitmap_tags(folder, held))
 
 
 def nebula(folder, intensity):
@@ -105,6 +116,9 @@ def main(argv):
         mirrored = global_cubemap(Path(argv[argv.index("--dwsg") + 1]).parent, environment["dws"].get("cubemap", {}))
         if mirrored:
             environment["globalCubemap"] = mirrored
+        shadows = cloud_shadows(Path(argv[argv.index("--dwsg") + 1]).parent, environment["dws"].get("cloudShadows"))
+        if shadows:
+            environment["cloudShadows"] = shadows
     if "--display" in argv:
         at = argv.index("--display")
         # The build's own probe files, like --dwsg

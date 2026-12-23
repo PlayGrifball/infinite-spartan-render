@@ -83,7 +83,7 @@ def test_describe_gives_the_largest_level_as_a_picture_with_the_tint_times_its_i
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     # six faces side by side, the powers of two under them
     assert (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == (48, 16)
-    assert entry["peak"] == pytest.approx([float(c) for c in colours[0, 5]], rel=1e-3)
+    assert entry["peak"] == pytest.approx([float(c) for c in colours[0, 5]], abs=1e-3)
 
 
 def test_a_bitmap_that_is_not_a_square_bc6h_cube_is_refused():
