@@ -48,11 +48,19 @@ def _number(fields, key):
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-# The map's "Light & Atmosphere" settings (#1/#39 of a Forge map file), named after the game's own Forge menu (the Lua tag
-# ui\olympus\hud\player_huds\forge\nodegraphs\forge_menu_mapproperties_dws: its entries' names and ranges in menu
-# order). The file has field numbers, not names: each is matched to the menu by order, type and range (README, "Sky").
-LIGHTING = {"sunIntensity": 0, "sunColorIndex": 1, "lightBounceIntensity": 3, "skyLightIntensity": 5, "windSpeed": 10}
-SKY_RENDERING = {"rayleighIntensity": 16, "mieIntensity": 17, "tintIndex": 18}
+# The map's "Light & Atmosphere" settings (#1/#39 of a Forge map file). The file has field numbers, not names. The sky's
+# and the fogs' are named by what the game's own code does with each (README, "Sky": the field's place in the settings
+# object, its override flag, and the level setting its value is copied into); the others after the game's Forge menu
+# (the Lua tag ui\olympus\hud\player_huds\forge\nodegraphs\forge_menu_mapproperties_dws), by order, type and range.
+# The game applies a setting only where the map's flag for it is set (the sets #11 and #12, kept under "fields").
+LIGHTING = {"sunIntensity": 0, "sunColorIndex": 1, "lightBounceIntensity": 3, "skyLightIntensity": 5, "windSpeed": 10,
+            "sunColorPalette": 18}
+# Sky Rendering: Rayleigh Scale, Mie Scale, Rayleigh / Mie Multiplied Tint Strength (flag bits 25, 26, 28, 30 of #11)
+SKY_RENDERING = {"rayleighScale": 23, "mieScale": 24, "rayleighTintStrength": 27, "mieTintStrength": 30}
+# Volumetric Fog: VolFog Density, Near Range, Far Range (flag bits 21, 23, 24 of #11)
+VOLUMETRIC_FOG = {"density": 14, "nearRange": 16, "farRange": 17}
+# Atmospheric Scattering Fog: Fog Extinction Offset, Fog Extinction Fade Distance, Bruneton Fog Intensity, Fog Depth
+# Scale, Bruneton Fog Falloff End Up / Down, Rayleigh Strength, Inscattering Strength (bit 31 of #11, bits 0..6 of #12)
 ATMOSPHERIC_FOG = {"offset": 31, "nearFalloff": 32, "intensity": 33, "depthScale": 34, "falloffUp": 35, "falloffDown": 36,
                    "skyFogIntensity": 37, "inscattering": 38}
 
@@ -70,6 +78,7 @@ def map_lighting(fields):
     if isinstance(wind, dict):
         named["windDirection"] = {"yaw": _number(wind, 0), "pitch": _number(wind, 1)}
     named["skyRendering"] = {name: _number(fields, key) for name, key in SKY_RENDERING.items()}
+    named["volumetricFog"] = {name: _number(fields, key) for name, key in VOLUMETRIC_FOG.items()}
     named["atmosphericFog"] = {name: _number(fields, key) for name, key in ATMOSPHERIC_FOG.items()}
     named["fields"] = {str(key): value for key, value in sorted(fields.items())}
     return named
