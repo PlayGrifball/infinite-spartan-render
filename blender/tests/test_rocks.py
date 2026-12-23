@@ -103,3 +103,74 @@ def test_the_surface_feeds_the_principled_shader_and_its_emission_carries_what_o
     assert tree.into(packed.inputs[1])[0] is fed["Roughness"][0], "roughness in green"
     assert tree.into(packed.inputs[2])[0].default_value == pytest.approx(0.0), "no metal in blue"
     assert shader.inputs[rocks.STRENGTH].default_value == pytest.approx(1.0)
+
+
+def test_what_lies_under_the_layers_is_the_rocks_own_normal_and_how_much_of_each_layer_shows(tmp_path):
+    _, paint = rock(tmp_path)
+    tree, shader = Tree(), SimpleNamespace(inputs=Sockets(None))
+
+    rocks.Graph(tree, paint.rock, lambda path, side: SimpleNamespace(path=path, side=side, size=(2048, 2048)), 2048).build(shader, layered=False)
+
+    assert not tree.into(shader.inputs[rocks.COLOUR]) and not tree.into(shader.inputs["Roughness"])
+    own = tree.into(shader.inputs["Normal"])[0].node
+    assert own.operation == "NORMALIZE"
+    assert tree.into(own.inputs[0])[0].node.kind == "ShaderNodeCombineXYZ"
+    weights = tree.into(shader.inputs[rocks.EMISSION])[0].node
+    assert [tree.into(weights.inputs[k])[0].node.kind for k in range(3)] == ["ShaderNodeMath", "ShaderNodeMath", "ShaderNodeValue"]
+
+
+class Embedder:
+    """rig._Embedder's part in add_rocks: a texture for each picture that can be read, None for one that cannot."""
+
+    def __init__(self, doc, binary, image_bytes):
+        self.doc, self.binary, self.image_bytes, self.made = doc, binary, image_bytes, {}
+
+    def texture(self, key, wrap):
+        found = self.image_bytes(key)
+        if found is None:
+            return None
+        if key not in self.made:
+            self.made[key] = len(self.made)
+            self.binary += found
+        return self.made[key]
+
+
+def with_rocks(tmp_path, names, missing=(), sets=(0, 1), count=1):
+    _, paint = rock(tmp_path)
+    doc = {"materials": [{"name": name} for name in names]}
+    read = lambda what, kind: None if kind in missing else b"jpg"
+    said = {}
+    data = rocks.add_rocks(b"glb", [(paint.rock, "weights picture")] * count, list(sets), read, Embedder, lambda data: (doc, b""),
+                           lambda doc, binary: said.update(doc=doc, binary=binary) or b"new")
+    return data, doc, said, paint.rock
+
+
+def test_a_baked_rocks_material_carries_its_layers_for_a_viewer_that_lays_them_itself(tmp_path):
+    data, doc, said, whole = with_rocks(tmp_path, ["court-2a2a2a-r66-m00-tr0", "court-ffffff-r50-m00-t3", "court-2a2a2a-r66-m00-tr7"])
+
+    carried = doc["materials"][0]["extensions"][rocks.EXTENSION]
+    assert data == b"new" and doc["extensionsUsed"] == [rocks.EXTENSION]
+    assert carried["textures"] == {"weights": 0, "control0": 1, "bumps0": 2, "control1": 3, "bumps1": 4, "control2": 5, "bumps2": 6}
+    assert (carried["texCoord"], carried["ownTexCoord"], carried["strength"]) == (0, 1, 1.0)
+    assert [layer["second"] for layer in carried["layers"]] == [False, True, False]
+    assert carried["layers"][2] == {"second": False, "scale": [4.0, 4.0], "offset": [0.0, 1.0], "bumpsScale": [4.0, 4.0], "bumpsOffset": [0.0, 1.0],
+                                    "colors": [[0.0, 0.0, 0.0], [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]], "rough": [0.0, 1.0], "strength": 1.0}
+    assert "extensions" not in doc["materials"][1] and "extensions" not in doc["materials"][2], "no rock, and a rock that was not baked"
+    assert said["binary"] == b"jpg" * 7 + b"\0" * 3 and doc["buffers"][0]["byteLength"] == 24, "padded to four bytes"
+
+
+@pytest.mark.parametrize("names, missing, sets, count", [
+    (["court-ffffff-r50-m00-t3", None], (), (0, 1), 1),
+    (["court-2a2a2a-r66-m00-tr0"], ("bumps",), (0, 1), 1),
+    (["court-2a2a2a-r66-m00-tr0"], (), (None, 0), 1),
+    (["court-2a2a2a-r66-m00-tr0"], (), (0, 1), 0),
+])
+def test_a_file_without_a_baked_rock_or_whose_pictures_cannot_be_read_stays_as_it_is(tmp_path, names, missing, sets, count):
+    data, doc, _, _ = with_rocks(tmp_path, names, missing, sets, count)
+
+    assert data == b"glb" and all("extensions" not in material for material in doc["materials"])
+
+
+def test_a_rock_is_known_by_the_number_its_material_ends_with():
+    assert rocks.stone_of("court-2a2a2a-r66-m00-tr12") == 12
+    assert rocks.stone_of("court-2a2a2a-r66-m00-t12") is None and rocks.stone_of("court-tr") is None and rocks.stone_of(None) is None

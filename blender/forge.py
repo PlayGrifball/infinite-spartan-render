@@ -1348,7 +1348,9 @@ def _rock_layer_steps(sums, number, layer):
 
 def rock_surface(rock):
     """A rock's surface as its shader works it out (a Sums), and the steps that are its colour (linear red, green and
-    blue), its normal in the world (not yet a unit long), its roughness and its occlusion. The second layer lies over
+    blue), its normal in the world (not yet a unit long), its roughness and its occlusion; and, for a viewer that
+    lays the layers itself, how much of the second and of the third layer shows (`weights`) and the rock's own normal
+    (`own`). The second layer lies over
     the first where the mask's red says, their colours, roughness, occlusion, heights and normals mixed; the third
     lies over both where its green says: its colour is laid over theirs as a hard light (not mixed), their normal is
     turned onto its own. The whole is then turned from the surface's normal onto the rock's own normal picture's.
@@ -1370,14 +1372,15 @@ def rock_surface(rock):
     normal = tuple(sums.mix(n, t, top) for n, t in zip(normal, sums.turned(surface, third[4], normal)))
     own = sums.each(sums.mul, sums.parts(sums.step(MACRO)), rock.strength)
     return sums, SimpleNamespace(colour=tuple(sums.of(c) for c in colour), normal=tuple(sums.of(n) for n in sums.turned(surface, own, normal)),
-                                 rough=sums.of(rough), shade=sums.of(shade))
+                                 rough=sums.of(rough), shade=sums.of(shade), weights=(sums.of(over), sums.of(top)), own=tuple(sums.of(n) for n in own))
 
 
 # A rock's pictures (its colours, its normals, and its occlusion, roughness and metal together) are baked through the
 # coordinates its own normal picture is read through, one set for a material: within NEAR_METERS at ROCK_PICTURE a side,
 # further out with the texels it takes to fill a view at its distance (as picture_budget), never under ROCK_SMALLEST.
 ROCK_PICTURE, ROCK_SMALLEST = 1024, 512
-ROCK_PICTURES = 3
+# Four pictures a rock: its colours, its own normals, its occlusion and roughness, and how much of each layer shows
+ROCK_PICTURES = 4
 
 
 def rock_side(area, distance):

@@ -260,7 +260,7 @@ def test_a_rocks_sizes_share_one_set_of_pictures_baked_on_the_one_that_shows_mos
     materials, paint, instances = dressed(tmp_path, blender, [(small, 20.0), (large, 300.0), (large, 500.0)])
 
     assert blender.painted == [] and blender.tiled == [], "nothing is repeated: the rock waits for its pictures"
-    assert forge.rock_plan(materials.stones.values()) == (3, 3 * 1024 * 1024)
+    assert forge.rock_plan(materials.stones.values()) == (4, 4 * 1024 * 1024)
     assert materials.bake() == 0, "a rock is not one of the baked skins"
     assert blender.rocks == [("large", 0, paint.rock, 1024)], "as large as the nearest of them needs"
     assert blender.placed == instances
@@ -276,7 +276,7 @@ def test_a_rock_far_off_has_smaller_pictures(tmp_path):
     materials, _, _ = dressed(tmp_path, blender, [(Thing("large", materials=["80"]), 300.0)])
     materials.bake()
 
-    assert blender.rocks[0][3] == 512 and forge.rock_plan(materials.stones.values()) == (3, 3 * 512 * 512)
+    assert blender.rocks[0][3] == 512 and forge.rock_plan(materials.stones.values()) == (4, 4 * 512 * 512)
 
 
 def test_a_rock_whose_mesh_lacks_the_coordinates_or_a_blender_without_rocks_repeats_its_layer(tmp_path):

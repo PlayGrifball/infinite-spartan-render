@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Document, Logger } from '@gltf-transform/core';
 import { PNG } from 'pngjs';
-import { DESKTOP_ONLY_ENVIRONMENT, HARD_LIGHT, HardLight, HardLightExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension, withoutDesktopEnvironment } from './extensions.mjs';
+import { DESKTOP_ONLY_ENVIRONMENT, HARD_LIGHT, HardLight, HardLightExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension, ROCK, Rock, RockExtension, withoutDesktopEnvironment } from './extensions.mjs';
 import { decompose, drawCalls, farGroups, groundDistance, instanceFar, io, optimize, PHONE_SIDE, pictureSize } from './optimize.mjs';
 
 const SCRIPT = new URL('./optimize.mjs', import.meta.url).pathname;
@@ -163,12 +163,22 @@ test('with --phone, the court keeps its coatings and hard lights with their pict
   const light = new HardLight(document.getGraph()).setDef({ texCoord: 0, texCoord1: 1, scaleTexCoord: 2, values: { Global_Opacity: [0.5] } });
   light.setTexture('textures.pattern', document.createTexture('glyphs').setMimeType('image/png').setImage(noise(64)));
   document.getRoot().listMaterials().find((m) => m.getName() === 'wall-material').setExtension(HARD_LIGHT, light);
+  document.createExtension(RockExtension);
+  const stone = document.getRoot().listMaterials().find((m) => m.getName() === 'rock-material');
+  const rock = new Rock(document.getGraph()).setDef({ texCoord: 0, ownTexCoord: 1, strength: 1, layers: [{ second: false }] });
+  rock.setTexture('textures.weights', document.createTexture('weights').setMimeType('image/png').setImage(noise(64)));
+  rock.setTexture('textures.control0', document.createTexture('control').setMimeType('image/png').setImage(noise(64)));
+  stone.setExtension(ROCK, rock);
   const source = join(dir, 'in.glb'), target = join(dir, 'out.glb'), phone = join(dir, 'phone.glb');
   writeFileSync(source, await io().writeBinary(document));
 
   const said = execFileSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--phone', phone], { encoding: 'utf8' });
 
-  assert.match(said, /coatings_left_out 2 environment_left_out 0$/m);
+  assert.match(said, /coatings_left_out 3 environment_left_out 0$/m);
+  const stoneOf = async (file) => (await io().read(file)).getRoot().listMaterials().find((m) => m.getName() === 'rock-material');
+  const laid = (await stoneOf(target)).getExtension(ROCK);
+  assert.deepEqual([laid.getDef().ownTexCoord, laid.getDef().layers, laid.listPlaces().sort()], [1, [{ second: false }], ['textures.control0', 'textures.weights']]);
+  assert.equal((await stoneOf(phone)).getExtension(ROCK), null, 'a phone draws the baked rock');
   const floorOf = async (file) => (await io().read(file)).getRoot().listMaterials().find((m) => m.getName() === 'floor-material');
   const kept = (await floorOf(target)).getExtension(INFINITE_COATING);
   assert.deepEqual([kept.getDef().texCoord, kept.getDef().swatchTexCoord, kept.listPlaces().sort()], [1, 0, ['textures.mask0', 'zones.0.gradient']]);
@@ -178,7 +188,7 @@ test('with --phone, the court keeps its coatings and hard lights with their pict
   assert.deepEqual([lit.getDef().values.Global_Opacity, lit.getDef().scaleTexCoord, lit.listPlaces()], [[0.5], 2, ['textures.pattern']]);
   assert.equal((await wallOf(phone)).getExtension(HARD_LIGHT), null);
   const names = async (file) => (await io().read(file)).getRoot().listTextures().map((t) => t.getName());
-  assert.ok(!(await names(phone)).some((n) => ['mask0', 'tile', 'glyphs'].includes(n)), 'the phone copy has none of their pictures');
+  assert.ok(!(await names(phone)).some((n) => ['mask0', 'tile', 'glyphs', 'weights', 'control'].includes(n)), 'the phone copy has none of their pictures');
 });
 
 test('a phone copy leaves out the game sky, display transform, beacon effect, waterfall and stars, and keeps the rest of the environment', () => {

@@ -121,15 +121,81 @@ class Graph:
             self.links.new(self.made[step], socket)
         return node.outputs["Value"]
 
-    def build(self, shader):
-        """Every step's node, and the surface into the Principled BSDF: its colour, its normal (a unit long) and its
-        roughness; its occlusion, roughness and (no) metal are its emission, for the one pass that bakes the three."""
+    def build(self, shader, layered=True):
+        """Every step's node, and the surface into the Principled BSDF. Layered (what any viewer shows): its colour
+        and its roughness, and as its emission, for the one pass that bakes the three, its occlusion, roughness and
+        (no) metal. Not layered (what a viewer that lays the layers itself starts from): the rock's own normal, a
+        unit long, and as its emission how much of the second and of the third layer shows."""
         sums, surface = forge.rock_surface(self.rock)
         for operation, *arguments in sums.steps:
             self.made.append(self.leaves[operation](*arguments) if operation in self.leaves else self.math(operation, *arguments))
         of = lambda steps: self.vector(*(self.made[i] for i in steps))
+        shader.inputs[STRENGTH].default_value = 1.0
+        if not layered:
+            self.links.new(self.unit(of(surface.own)), shader.inputs["Normal"])
+            self.links.new(self.vector(*(self.made[i] for i in surface.weights), self.value(0.0)), shader.inputs[EMISSION])
+            return
         self.links.new(of(surface.colour), shader.inputs[COLOUR])
         self.links.new(self.unit(of(surface.normal)), shader.inputs["Normal"])
         self.links.new(self.made[surface.rough], shader.inputs["Roughness"])
         self.links.new(self.vector(self.made[surface.shade], self.made[surface.rough], self.value(0.0)), shader.inputs[EMISSION])
-        shader.inputs[STRENGTH].default_value = 1.0
+
+
+# The glTF material extension a baked rock carries, for a viewer that lays the rock's layers itself, per pixel, as the
+# game does (a baked picture has a texel every meter or two of a cliff; the layers repeat many times over it). The
+# material's own pictures are the rock whole (colour, occlusion and roughness) and its own normals without the layers'.
+EXTENSION = "PLAYGRIFBALL_rock"
+_REPEAT = 10497
+MATERIAL = "-tr"
+
+
+def stone_of(name):
+    """Which baked rock a GLB material is (forge.Materials.bake_rocks names it), or None."""
+    _, found, number = str(name or "").rpartition(MATERIAL)
+    return int(number) if found and number.isdigit() else None
+
+
+def layer_def(layer):
+    """One layer as the extension has it: where its pictures repeat (the game's scale and offset, in glTF's
+    coordinates as they are), its three colours (linear), the roughness its control picture's black and white stand
+    for and its normal picture's strength."""
+    return {"second": layer.second, "scale": list(layer.frame[0]), "offset": list(layer.frame[1]),
+            "bumpsScale": list(layer.bumps_frame[0]), "bumpsOffset": list(layer.bumps_frame[1]),
+            "colors": [list(colour) for colour in layer.colours], "rough": list(layer.rough), "strength": layer.strength}
+
+
+def add_rocks(data, baked, sets, image_bytes, embedder, glb_chunks, glb):
+    """The GLB `data` with each baked rock's material carrying EXTENSION: `baked` is, by the rock's number, its
+    forge.Rock and what names its weights picture; `sets` the texture coordinate sets of the game's first coordinates
+    and of the bake's; image_bytes(what, kind) gives a picture's JPEG bytes (kind: "weights", "control" or "bumps"),
+    or None. Unchanged when no material is a baked rock; a rock one of whose pictures cannot be read keeps its baked
+    look alone."""
+    if not baked or None in sets:
+        return data
+    doc, binary = glb_chunks(data)
+    embed = embedder(doc, bytearray(binary), lambda key: image_bytes(*key))
+    used = False
+    for material in doc.get("materials", []):
+        number = stone_of(material.get("name"))
+        if number is None or number >= len(baked):
+            continue
+        rock, weights = baked[number]
+        textures = {"weights": embed.texture((weights, "weights"), _REPEAT)}
+        for k, layer in enumerate(rock.layers):
+            textures[f"control{k}"] = embed.texture((layer.control, "control"), _REPEAT)
+            textures[f"bumps{k}"] = embed.texture((layer.bumps, "bumps"), _REPEAT)
+        if None in textures.values():
+            print(f"ISR_ROCK_PICTURE_MISSING {material.get('name')}", flush=True)
+            continue
+        material.setdefault("extensions", {})[EXTENSION] = {
+            "texCoord": sets[0], "ownTexCoord": sets[1], "strength": rock.strength,
+            "layers": [layer_def(layer) for layer in rock.layers], "textures": textures}
+        used = True
+    if not used:
+        return data
+    out = embed.binary + b"\0" * (-len(embed.binary) % 4)
+    doc["buffers"] = doc.get("buffers") or [{}]
+    doc["buffers"][0]["byteLength"] = len(out)
+    if EXTENSION not in doc.setdefault("extensionsUsed", []):
+        doc["extensionsUsed"].append(EXTENSION)
+    return glb(doc, bytes(out))

@@ -559,16 +559,31 @@ left out:
   which stands for the surface's normal. The second layer's colour, roughness, occlusion, height and normal are mixed
   with the first's; the third's colour is laid over theirs as a hard light (under a half it multiplies, over it
   screens: not a mix), its normal turns theirs onto itself, and the whole is turned from the mesh's normal onto the
-  rock's own. The result is baked through the second coordinates (where the rock's own pictures have one place for
-  each place on the rock) into three pictures a rock material: `baseColorTexture`, `normalTexture` (in the tangent
-  frame of those coordinates) and one picture for `occlusionTexture` (red) and `metallicRoughnessTexture` (roughness in
-  green, no metal). They are 1024 px a side for a rock within 60 m of the court, and what fills a view at its distance
-  further out, never under 512; a rock's sizes (Small, Medium, Large) share them, as they share the game's pictures,
-  baked on the one that shows the largest surface. The layers repeat finer than such a picture holds, so the bake reads
-  them scaled down to its own texel size and is itself made at twice the side and scaled down: close up a rock shows
-  less grain than the game's, at a court's distance the same. Left out: the blend with the terrain a rock stands in
-  (`terrain_inheritance_*`, which reads the level's terrain: a court carries none). A rock whose mesh lacks either set of
-  coordinates, or whose material lacks a picture, repeats its third layer alone (colours, roughness, bumps), as before.
+  rock's own. A rock material carries that two ways:
+  - *Baked, for any viewer*: through the second coordinates (where the rock's own pictures have one place for each
+    place on the rock), `baseColorTexture` (the layers' colours laid as above) and one picture for `occlusionTexture`
+    (red) and `metallicRoughnessTexture` (roughness in green, no metal); and `normalTexture`, the rock's own normal
+    picture in the tangent frame of those coordinates, without the layers' normals. They are 1024 px a side for a rock
+    within 60 m of the court, and what fills a view at its distance further out, never under 512; a rock's sizes (Small,
+    Medium, Large) share them, as they share the game's pictures, baked on the one that shows the largest surface. The
+    layers repeat finer than such a picture holds (it has a texel every meter or two of a cliff), so the bake reads
+    them scaled down to its own texel size and is itself made at twice the side and scaled down.
+  - *`PLAYGRIFBALL_rock`, for a viewer that lays the layers itself, per pixel*: `textures.weights` (baked like the
+    rest: red is how much of the second layer shows over the first, green how much of the third over both, the mask and
+    the height blend worked out), and for each of the three `layers` its pictures `textures.control0..2` (JPEG:
+    roughness in red, occlusion in green, the place along its colours in blue) and `textures.bumps0..2` (the game's
+    normal picture's two channels as stored: y runs down the picture), at 1024 px at most, each once in the file however
+    many rocks repeat it; `scale` and `offset` (`bumpsScale`, `bumpsOffset` for the normal picture): how often they
+    repeat over the texture coordinates and from where; `second`: over `ownTexCoord` (the baked pictures' set) rather
+    than `texCoord` (the mesh's first); `colors` (bottom, middle, top, linear), `rough` (the roughness its black
+    and white stand for: red times white plus black) and `strength` (of its normals, and of its occlusion up to 1).
+    `strength` beside them is the rock's own normal picture's. A viewer mixes the first two layers by the weights' red,
+    lays the third over them by their green as above, and turns the result from the mesh's normal onto the
+    `normalTexture`'s. The phone copy leaves the extension out with its pictures.
+
+  Left out: the blend with the terrain a rock stands in (`terrain_inheritance_*`, which reads the level's terrain: a
+  court carries none). A rock whose mesh lacks either set of coordinates, or whose material lacks a picture, repeats
+  its third layer alone (colours, roughness, bumps), as before.
 - **Terrain** (a Forge terrain piece): its shader has the same three layers; the third lies over the others at
   full opacity and is made the same way as a rock's. The blend with what it stands on is left out.
 - **Icicles** (a glacier's hanging rocks): a rock's shader with a fourth layer. Its mask picture shows the third all
