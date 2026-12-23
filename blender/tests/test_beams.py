@@ -125,3 +125,20 @@ def test_each_picture_has_the_curve_its_tag_says():
     assert set(curves) == set(beams.BITMAPS)
     assert curves["distortion"] == "linear"
     assert all(curve == "srgb" for name, curve in curves.items() if name != "distortion")
+
+
+def test_the_fog_dims_the_systems_whose_particle_tags_do_not_refuse_it():
+    fogged = {s["name"] for s in beams.SYSTEMS if s["fog"]}
+    assert fogged == {"column", "sparks", "flash", "glow8a", "glow8b"}
+    # Every system says one or the other, and the two systems of prt3 123214818 with the flash agree
+    assert all(isinstance(s["fog"], bool) for s in beams.SYSTEMS)
+    by_prt3 = {s["prt3"]: set() for s in beams.SYSTEMS}
+    for s in beams.SYSTEMS:
+        by_prt3[s["prt3"]].add(s["fog"])
+    assert all(len(v) == 1 for v in by_prt3.values())
+
+
+def test_the_columns_emitters_start_with_one_streak_each_and_then_their_rate():
+    column = next(s for s in beams.SYSTEMS if s["name"] == "column")
+    assert [e["count"] for e in column["emitters"]] == [1, 1]
+    assert all("rate" in e for e in column["emitters"])

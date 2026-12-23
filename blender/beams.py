@@ -26,6 +26,19 @@ saturate((depth - near cutoff) / near range) x saturate((far cutoff - depth) / f
 numbers), and the effect's second level of detail, from 160 units, is non-rendering ("lodDrop"). Every picture but
 the distortion map is an sRGB bitmap (its curve byte), which the game's sampler turns to linear light ("curves").
 
+How the emitters play (exact, the executable's emitter update 0x14048de3c, its spawn 0x14063a428 and the constants it
+hands the GPU, 0x14057bfc0): an emitter's place on its path is worked out again every update from the system age; a
+world-space particle (the column's, the sparks') is born there and left, a local-space one (the ball's, the haze's,
+the glows') is drawn through the emitter's own transform, so it rides; a system sends particles only while its event
+plays: its "particle starting count" at the first update ("count"), its rate by the second ("rate"), its count a unit
+by the distance the emitter moved ("perUnit"). The column's two emitters have a starting count of 1 and a rate.
+
+Fog ("fog", a system): the particle vertex shader multiplies the tint by the atmospheric fog's transmittance at the
+particle when cbParticleRenderConstants[15].z is set. The particle tags of the ball, its layer, the haze and the glows
+PS9-PS14 carry the render flag "no atmosphere fog"; those of the column, the sparks and prt3 123214818 (the flash and
+the bright glow PS8) do not: fogged. INFERRED: that the tag's flag is what sets that constant (its CPU writer was not
+read).
+
 Not described: the tracer -1175966207 (its spawn rate, size scale and start velocity are set by CPU code not found)
 and the small glows PS0/1, PS8-PS14. G (the particles' size and step scale, set by CPU code) is taken as 1."""
 import base64
@@ -82,8 +95,8 @@ def ranged(lo, hi):
 SYSTEMS = [
     {
         "name": "column", "prt3": 2021781256, "space": "world", "emitters": [
-            {"color": "override1", "rate": function(6, 4, [cubic(0.388333, 1.656371, -7.917627, 5.4, 0), cubic(1.0, 0, 0, 0, 1)], of="system")},
-            {"color": "override2", "rate": function(4, 3, [cubic(0.255, 19.189102, -25.165142, 9.090909, 0), cubic(1.0, 0, 0, 0, 1)], of="system")},
+            {"color": "override1", "count": 1, "rate": function(6, 4, [cubic(0.388333, 1.656371, -7.917627, 5.4, 0), cubic(1.0, 0, 0, 0, 1)], of="system")},
+            {"color": "override2", "count": 1, "rate": function(4, 3, [cubic(0.255, 19.189102, -25.165142, 9.090909, 0), cubic(1.0, 0, 0, 0, 1)], of="system")},
         ],
         "path": [2.5, 82.5], "speed": ranged(-4, -2), "drag": 0.2, "lifespan": ranged(1, 2),
         "size": constant(1.0), "sprite": [-8, -1, 16, 2], "billboard": "velocity",
@@ -160,6 +173,10 @@ GLOWS = [
     _glow("glow14", 566392183, "glow14", 4.0),
 ]
 SYSTEMS += GLOWS
+# The systems the game's atmospheric fog dims: every one whose particle tag lacks "no atmosphere fog"
+FOGGED = {"column", "sparks", "flash", "glow8a", "glow8b"}
+for _system in SYSTEMS:
+    _system["fog"] = _system["name"] in FOGGED
 
 
 def beacons(objects, to_viewer, usable):
