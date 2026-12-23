@@ -16,6 +16,17 @@ RESOURCE_SECTION = 2
 GLOBAL_STATE = 0x48
 # Within the global state (StateDefinition)
 DYNAMIC_SUNS, DYNAMIC_SKY, DYNAMIC_ATMOSPHERE = 12, 32, 260
+# The level's reflections (README, "Reflections"): the tint and the reach of its cubemaps, and the one global cubemap
+DYNAMIC_CUBEMAP_TINTING, DYNAMIC_CUBEMAP_TRANSITION, GLOBAL_CUBEMAP = 0x19C, 0x1B0, 0x1748
+# A tag reference field's global tag id (-1: none), and the Global Cubemap Texture reference in its struct
+TAG_REFERENCE_ID, GLOBAL_CUBEMAP_TEXTURE = 8, 4
+# The sky dome's own strengths (pvDwsVista): what its star sphere and its nebula are multiplied by
+DYNAMIC_VISTA = 0x17C4
+# The panning cloud shadows on the sun (README, "Cloud shadows"): the clouds' wind and shadow settings, and the cascades
+# (a block of the Dynamic Sun Shadow struct)
+DYNAMIC_CLOUDS, CLOUD_WIND_DIRECTION, CLOUD_SHADOWS = 0x9B4, 0x38, 0x19C
+PANNING_CLOUDS = 0xB74 + 0xBC0
+PANNING_CLOUD_SIZE, PANNING_CLOUD_TEXTURE = 0x40, 0x24
 SUN_SIZE = 52
 # (name, offset, kind): f a float, c an RGB colour (3 floats), v a vector (3 floats)
 SUN_FIELDS = (("color", 4, "c"), ("intensity", 20, "f"), ("intensityEvScalar", 24, "f"), ("distance", 28, "f"),
@@ -32,6 +43,13 @@ ATMOSPHERE_FIELDS = (
     ("mieMultipliedTint", 92, "c"), ("mieAdditiveTintStrength", 104, "f"), ("mieAdditiveTint", 108, "c"),
     ("atmosphericScatteringAlpha", 120, "f"), ("falloffMinAlpha", 124, "f"), ("falloffStart", 128, "f"),
     ("falloffEnd", 132, "f"), ("autoExposureScalar", 136, "f"), ("falloffDirection", 140, "v"))
+CUBEMAP_TINTING_FIELDS = (("tint", 4, "c"), ("tintIntensity", 16, "f"))
+CUBEMAP_TRANSITION_FIELDS = (("transitionFar", 4, "f"), ("transitionNear", 8, "f"))
+VISTA_FIELDS = (("starIntensity", 0x28, "f"), ("nebulaIntensity", 0x2C, "f"))
+CLOUD_SHADOW_FIELDS = (("minimumStrength", 4, "f"), ("gradient", 8, "f"), ("maximumStrength", 12, "f"), ("contrastFactor", 16, "f"),
+                       ("contrastThreshold", 20, "f"), ("opacity", 24, "f"), ("scalar", 28, "f"), ("tilt", 32, "f"))
+PANNING_CLOUD_FIELDS = (("scale", 0, "f"), ("rangeStart", 4, "f"), ("rangeEnd", 8, "f"), ("windInfluence", 12, "f"),
+                        ("offsetX", 16, "f"), ("offsetY", 20, "f"))
 
 
 class TagFile:
@@ -91,17 +109,40 @@ def _fields(data, at, fields):
     return out
 
 
+def _cascades(data, tag, index):
+    """The panning cloud shadow cascades, in the tag's order: each one's scale, range, wind influence, offsets and its
+    bitmap's tag id ("texture", None when it names none)."""
+    at, count = tag.elements(index, GLOBAL_STATE + PANNING_CLOUDS)
+    cascades = []
+    for i in range(count if at is not None else 0):
+        start = at + i * PANNING_CLOUD_SIZE
+        texture = struct.unpack_from("<i", data, start + PANNING_CLOUD_TEXTURE + TAG_REFERENCE_ID)[0]
+        cascades.append({**_fields(data, start, PANNING_CLOUD_FIELDS), "texture": texture if texture != -1 else None})
+    return cascades
+
+
 def read_dwsg(data):
-    """A dwsg tag's sun (its primary dynamic sun, or None), dynamic sky and atmosphere: {"sun", "sky", "atmosphere"}.
-    ValueError for a file that is not a tag, or whose main struct is not DynamicWorldStateGlobals' size."""
+    """A dwsg tag's sun (its primary dynamic sun, or None), dynamic sky, atmosphere, cubemap settings and sky dome
+    strengths and panning cloud shadows: {"sun", "sky", "atmosphere", "cubemap", "vista", "cloudShadows"}. "cubemap" is the reflections' tint and its intensity,
+    the distances between which a placed cubemap gives way to the global one, and the global cubemap's bitmap tag id
+    ("texture", None when the level names none). ValueError for a file that is not a tag, or whose main struct is not
+    DynamicWorldStateGlobals' size."""
     tag = TagFile(data)
     index, start, size = tag.main()
     if size != MAIN_SIZE:
         raise ValueError(f"the main struct is {size} bytes, not DynamicWorldStateGlobals' {MAIN_SIZE}")
     state = start + GLOBAL_STATE
     suns, count = tag.elements(index, GLOBAL_STATE + DYNAMIC_SUNS)
+    texture = struct.unpack_from("<i", data, state + GLOBAL_CUBEMAP + GLOBAL_CUBEMAP_TEXTURE + TAG_REFERENCE_ID)[0]
     return {
         "sun": _fields(data, suns, SUN_FIELDS) if suns is not None and count else None,
         "sky": _fields(data, state + DYNAMIC_SKY, SKY_FIELDS),
         "atmosphere": _fields(data, state + DYNAMIC_ATMOSPHERE, ATMOSPHERE_FIELDS),
+        "cubemap": {**_fields(data, state + DYNAMIC_CUBEMAP_TINTING, CUBEMAP_TINTING_FIELDS),
+                    **_fields(data, state + DYNAMIC_CUBEMAP_TRANSITION, CUBEMAP_TRANSITION_FIELDS),
+                    "texture": texture if texture != -1 else None},
+        "vista": _fields(data, state + DYNAMIC_VISTA, VISTA_FIELDS),
+        "cloudShadows": {**_fields(data, state + DYNAMIC_CLOUDS + CLOUD_SHADOWS, CLOUD_SHADOW_FIELDS),
+                         **_fields(data, state + DYNAMIC_CLOUDS, (("windDirection", CLOUD_WIND_DIRECTION, "v"),)),
+                         "cascades": _cascades(data, tag, index)},
     }

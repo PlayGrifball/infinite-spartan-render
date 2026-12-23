@@ -73,3 +73,22 @@ def test_a_resource_block_lies_after_all_the_tag_data_and_a_main_field_finds_its
     assert read.child(80) == (header_size + 112, 8)
     # A field without a block (target -1), or one the table does not have
     assert read.child(60) is None and read.child(4) is None
+
+
+def test_the_cubemap_settings_and_the_sky_domes_strengths_are_read_at_their_offsets():
+    data = bytearray(tag())
+    state = dws.TagFile(bytes(data)).main()[1] + dws.GLOBAL_STATE
+    struct.pack_into("<4f", data, state + dws.DYNAMIC_CUBEMAP_TINTING + 4, 1.0, 0.9, 0.8, 2.0)
+    struct.pack_into("<2f", data, state + dws.DYNAMIC_CUBEMAP_TRANSITION + 4, 180.0, 150.0)
+    struct.pack_into("<i", data, state + dws.GLOBAL_CUBEMAP + dws.GLOBAL_CUBEMAP_TEXTURE + dws.TAG_REFERENCE_ID, 874868237)
+    struct.pack_into("<2f", data, state + dws.DYNAMIC_VISTA + 0x28, 1.0, 0.5)
+
+    read = dws.read_dwsg(bytes(data))
+
+    assert read["cubemap"]["tint"] == pytest.approx([1.0, 0.9, 0.8]) and read["cubemap"]["tintIntensity"] == pytest.approx(2)
+    assert (read["cubemap"]["transitionFar"], read["cubemap"]["transitionNear"]) == pytest.approx((180, 150))
+    assert read["cubemap"]["texture"] == 874868237
+    assert read["vista"] == pytest.approx({"starIntensity": 1.0, "nebulaIntensity": 0.5})
+    # a level that names no global cubemap
+    struct.pack_into("<i", data, state + dws.GLOBAL_CUBEMAP + dws.GLOBAL_CUBEMAP_TEXTURE + dws.TAG_REFERENCE_ID, -1)
+    assert dws.read_dwsg(bytes(data))["cubemap"]["texture"] is None

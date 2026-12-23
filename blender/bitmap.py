@@ -198,13 +198,21 @@ def largest_mip(data, fmt, width, height, mips, resources=()):
     return data[len(data) - total:][:size]
 
 
-def decode(data, resources=()):
+def decode(data, resources=(), mip=0):
     """The tag's first bitmap's largest mip as uint8 RGBA (height, width, 4), its pixels from the tag or from its
-    resource chunks (bytes each). ValueError for a format not read here."""
+    resource chunks (bytes each). With `mip`, that smaller mip instead (each a half of the one before), which must be a
+    resource chunk of its own. ValueError for a format not read here, or a mip the chunks do not hold."""
     width, height, fmt, mips = describe(data)
     if fmt not in BYTES_PER_BLOCK and fmt not in BYTES_PER_PIXEL:
         raise ValueError(f"bitmap format {fmt} is not read here")
-    first = largest_mip(data, fmt, width, height, mips, resources)
+    if mip:
+        width, height = max(1, width >> mip), max(1, height >> mip)
+        size = mip_bytes(fmt, width, height)
+        first = next((chunk for chunk in resources if len(chunk) == size), None)
+        if first is None:
+            raise ValueError(f"no resource chunk holds mip {mip}")
+    else:
+        first = largest_mip(data, fmt, width, height, mips, resources)
     if fmt == BC3:
         rgba = decode_bc3(first, width, height)
     elif fmt == BC1:

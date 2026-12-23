@@ -809,7 +809,7 @@ as the game plays it, read from its tags, its particle shaders' DXIL and the exe
 | `lodDrop` | the camera distance, in units, from which the effect's last level of detail draws nothing: 160 |
 
 Not described: the tracer `-1175966207` (its spawn, size scale and start velocity are set by CPU code not found) and the
-small glows. A phone copy leaves `dws`, `display`, `beam`, `effects` and `stars` out of its environment (a phone draws none of them).
+small glows. A phone copy leaves `dws`, `display`, `beam`, `effects`, `stars`, `nebula`, `globalCubemap` and `cloudShadows` out of its environment (a phone draws none of them).
 `bitmap.py` reads a bitmap tag's largest mip, from the tag or its resource chunks: BC1, BC3, BC5 signed, BC7 (`bc7.py`,
 checked against an independent decoder on every mode) and r16 grey.
 
@@ -834,8 +834,68 @@ intensity and exposure are set by the game's native code, so the viewer gives th
 intensity the sun's. Measured against in-game pictures of the test map, that exact light (about 90) draws the stars too
 many and too bright; about an eighth of it matches their count, which is what the level's fog lets through from far
 away (that the fog covers the sky is inferred from this, not traced).
-Inferred: the sky object stands unturned at the level's origin. Not described: the nebula and the shooting stars. A
-phone copy leaves `stars` out.
+Inferred: the sky object stands unturned at the level's origin. Not described: the shooting stars (six thin streaks, 0.11
+steradians in all). A phone copy leaves `stars` out.
+
+**Nebula.** The dome's second material (`-321442371`, shdv `-184509665`) is one band of the Milky Way's kind, added to
+the sky pass as the stars are. When the `--stars` folder also holds its bitmap (`-286329574`, nebula_1: 4096 x 1024 BC7,
+sRGB), the environment has `nebula`:
+
+| Key | What |
+|---|---|
+| `tint`, `colorIntensity`, `emissiveColor`, `emissiveIntensity` | base = picture x tint (untiled); rgb = light x base + (emissive x emissive colour + base) x emissive intensity x `nebulaIntensity`; the emissive colour is 0 |
+| `skyColorPosZ`, `skyIntensity`, `primarySunColor`, `staticTint`, `staticTintIntensity` | the same light as the stars' |
+| `nebulaIntensity` | the level's (`dws.vista.nebulaIntensity`, 1 on the Forge canvas): it scales the emissive share and the alpha |
+| `blend` | destination + rgb x alpha, alpha = nebula intensity x vertex alpha x the picture's alpha (1 everywhere) |
+| `band` | where the band is, measured on the mesh (13 rings of 80 segments, a surface of revolution): its `center` (off the level's origin), `axis` (tilted 20 degrees from the zenith), the directions `zero` and `side` the angle u is measured between (u = `uOffset` + atan2(e . side, e . zero) / 2 pi, e the direction from the centre), and `rings`: each ring's latitude about the axis (degrees) and radius, from v = 1 to v = 0, evenly; lengths in units of the mean radius, the game's axes. `stars.nebula_uv` is the mapping for a ray from the level's origin (against the mesh: u within 0.0003, v within 0.001) |
+| `curve`, `picture` | sRGB; the bitmap's second mip, 2048 x 512 PNG |
+
+Inferred: the vertex alpha is 1 (the dump tool does not read it; the picture goes to black toward the band's edges), and
+the band is fogged as the stars are (the same shader branch). Seen from the court the band is low in the sky on one side
+(5 to 25 degrees up toward the game's -y) and 30 to 50 degrees up on the other.
+
+**Cloud shadows.** Exact, from the game's code and its fullscreen pixel shader: after the sun's shadows are resolved into
+one screen mask, a pass multiplies the mask by a cloud picture laid over the world (the level's dwsg "Panning Cloud
+Settings" and "Cloud Shadows"), so the sun's direct light is dimmed by it and the sky's light and the reflections are not.
+With `--dwsg`, when the probe folder holds a cascade's bitmap (the level's own dependencies), `clouds.py` gives the
+environment `cloudShadows`:
+
+| Key | What |
+|---|---|
+| `cascades` | those that cover something, nearest first: `rangeStart`, `rangeEnd` (the horizontal distance from the camera a cascade is used between, in units; two that overlap are blended across the overlap), `scale` (units a tile), `offsetX`, `offsetY` (tiles), `windInfluence`, `picture` (a key of `pictures`) |
+| `pictures`, `curve` | each cascade picture once, a grey PNG, sRGB (read linear) |
+| `minimumStrength`, `gradient`, `maximumStrength`, `contrastFactor`, `contrastThreshold`, `opacity`, `scalar` | the remap of the picture's value c: under the minimum, c / gradient + (1 - 1 / gradient) x minimum (0 with no gradient), else min(c, maximum); then saturate((c - threshold) x factor + threshold); the sun is multiplied by saturate((1 + scalar x (c - 1)) x opacity). On the Forge canvas that is c itself |
+| `tilt`, `wind` | the picture lies at right angles to the way to the sun s, leaned to the zenith by the tilt: uv = (p . right, p . up) / scale + offset + time x wind, right = normalize(s x (0, 1, 0)), up = right x s (`clouds.basis`, `clouds.uv`; p in the engine's axes and units). The canvas's wind is (0, 0, 0): its clouds stand still |
+
+On the Forge canvas the picture (bitm `-1543280230`, 512 x 512, linear mean 0.55) has its corner on the level's origin, a
+tile 1200 units wide near the camera: under the test map's sun its court's floor takes 0.75 to 0.93 of the sun (mean 0.86),
+the land within 150 units 0.60 on average. Inferred: the order the cascades are tried in (by range start; the game sorts
+them, its comparison was not read).
+
+**Reflections.** Exact, from the game's deferred reflection pass (compute shaders with `cbCubemapConstants`) and the
+code that fills its constants: a surface mirrors the reflection cubemaps placed in the level where one reaches it, and
+elsewhere one global cubemap, the level's dwsg "Global Cubemap Texture":
+
+    reflection = cube(reflect(view, normal), 10 x roughness) x tint x (sky visibility^2 x factor) x Fresnel x exposure
+
+`tint` is the dwsg's Cubemap Tint x Cubemap Tint Intensity (1 on the Forge canvas), the sky visibility the light
+probes' at the pixel, the factor a render setting (RenderCubemapSkyvisFactor, default 1). The reflected ray is sampled
+unturned, in the level's axes. With `--dwsg`, when the probe folder beside the dwsg holds the bitmap it names (it is one
+of the level's dependencies), `cubemap.py` gives the environment `globalCubemap`:
+
+| Key | What |
+|---|---|
+| `size`, `levels`, `faces`, `axes` | 128 pixels a face, 8 levels in the tag (128 to 1), the faces +x -x +y -y +z -z of the engine's axes (x forward, y left, z up), Direct3D's face orientation |
+| `picture`, `encoding` | the largest level as an RGB PNG (no alpha): the six faces side by side in its top half, each pixel scaled by a power of two, and that power as a grey in its bottom half: colour = top / 255 x 2^(bottom - 128), linear |
+| `tint`, `skyVisibilityFactor` | what the game multiplies the cube by (the tint times its intensity), and the factor on the squared sky visibility |
+| `mean`, `peak` | the faces' mean colour and brightest pixel, for a reader's check |
+
+The Forge canvas's (bitm `874868237`) is an authored dusk landscape, not the sky the game draws: a low orange sun (18
+degrees up, peak 80.6, 29.6, 2.7), mountains, ground and stars, its sky 0.03 to 0.11. The tag's smaller levels are each
+blurred further (level 1 keeps a fifth of level 0's contrast): the game reads a rougher surface from a smaller level.
+They are not in the file; a viewer blurs the largest its own way. The level's light probe (the cube under "Where it comes
+from") is read the same way now: it was read 160 bytes late (the tag's last 1 x 1 level was not counted), every face 40
+pixels out of place, which is part of why its side faces did not join.
 
 **Map lights.** The lights a map places (Forge "Light", object `-722308271`, and "Forerunner Light C w/Light",
 `-2901354`) are in the court's extras as `environment.lights` (`lights.py`): each light's marker (`0x46e4ed91` on its

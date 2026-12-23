@@ -87,3 +87,74 @@ def test_environment_dump_writes_the_stars_from_the_probe_folder(tmp_path, monke
     assert written["stars"]["dome"]["split"] == pytest.approx(0.0512)
     assert set(written["stars"]["pictures"]) == {"color", "twinkle"}
     assert "stars" in capsys.readouterr().out
+
+
+def engine(azimuth, elevation):
+    a, e = numpy.radians(azimuth), numpy.radians(elevation)
+    return (numpy.cos(e) * numpy.cos(a), numpy.cos(e) * numpy.sin(a), numpy.sin(e))
+
+
+def test_the_nebulas_band_puts_a_direction_where_the_domes_mesh_does():
+    # Measured on the mesh (a ray from the level's origin, the mesh's own UVs with v down the rows)
+    for direction, uv in (((-90, 10), (0.686595, 0.507413)), ((180, 40), (0.418320, 0.485451)), ((120, 50), (0.283114, 0.397690))):
+        assert stars.nebula_uv(engine(*direction)) == pytest.approx(uv, abs=5e-4)
+    # any length of the direction
+    assert stars.nebula_uv([3 * c for c in engine(-90, 10)]) == pytest.approx(stars.nebula_uv(engine(-90, 10)))
+
+
+def test_the_band_does_not_reach_the_zenith_or_far_under_the_horizon():
+    assert stars.nebula_uv((0.0, 0.0, 1.0)) is None
+    assert stars.nebula_uv((0.0, 0.0, -1.0)) is None
+    # toward the side its axis leans to it still shows under the horizon
+    assert stars.nebula_uv(engine(-43, -5)) is not None
+    with pytest.raises(ValueError):
+        stars.nebula_uv((0.0, 0.0, 0.0))
+
+
+def test_the_bands_rows_run_from_its_lowest_ring_to_its_highest():
+    axis = numpy.array(stars.NEBULA_BAND["axis"])
+    assert numpy.linalg.norm(axis) == pytest.approx(1, abs=1e-5)
+    rings = stars.NEBULA_BAND["rings"]
+    assert len(rings) == 13 and all(a[0] < b[0] for a, b in zip(rings, rings[1:]))
+    # up a meridian of the band the picture's rows go from its bottom (v 1) toward its top (v 0), u unchanged
+    side = numpy.array(stars.NEBULA_BAND["zero"])
+    places = [stars.nebula_uv(numpy.cos(numpy.radians(t)) * side + numpy.sin(numpy.radians(t)) * axis) for t in (0, 20, 40)]
+    assert places[0][1] > places[1][1] > places[2][1] and 0 < places[2][1] and places[0][1] < 1
+    assert places[0][0] == pytest.approx(stars.NEBULA_BAND["uOffset"], abs=0.02)
+
+
+def test_describe_nebula_gives_the_material_the_band_and_the_smaller_picture(monkeypatch):
+    seen = []
+
+    def decode(tag, resources, mip=0):
+        seen.append((tag, list(resources), mip))
+        return numpy.zeros((512, 2048, 4), numpy.uint8)
+
+    monkeypatch.setattr(bitmap, "decode", decode)
+
+    described = stars.describe_nebula(b"tag", [b"chunk"], 0.5)
+
+    assert seen == [(b"tag", [b"chunk"], stars.NEBULA_MIP)]
+    assert (described["nebulaIntensity"], described["colorIntensity"]) == pytest.approx((0.5, 1)) and described["curve"] == "srgb"
+    assert described["band"] is stars.NEBULA_BAND
+    png = base64.b64decode(described["picture"].split(",", 1)[1])
+    assert (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == (2048, 512)
+
+
+def test_environment_dump_writes_the_nebula_when_the_probe_folder_holds_its_bitmap(tmp_path, monkeypatch):
+    monkeypatch.setattr(environment_dump.hdrsky, "describe", lambda cube, picture=False: (None, {"sky": 1}))
+    monkeypatch.setattr(environment_dump, "read_cube", lambda raw: numpy.zeros((6, 2, 2, 3)))
+    monkeypatch.setattr(bitmap, "decode", lambda tag, resources, mip=0: numpy.full((4, 4, 4), mip, numpy.uint8))
+    cube, folder = tmp_path / "cube.bin", tmp_path / "probe"
+    cube.write_bytes(b"x")
+    folder.mkdir()
+    for tag_id in list(stars.BITMAPS.values()) + [stars.NEBULA_BITMAP]:
+        (folder / f"bitm_{tag_id}.bin").write_bytes(b"tag")
+
+    environment_dump.main(["environment_dump.py", str(cube), "7", str(tmp_path), "--stars", str(folder)])
+
+    written = json.loads((tmp_path / "environment" / "7.json").read_text())
+    assert written["nebula"]["band"]["uOffset"] == pytest.approx(0.5753)
+    # no dws given: the level's nebula intensity is taken as 1
+    assert written["nebula"]["nebulaIntensity"] == pytest.approx(1)
+    assert environment_dump.nebula(tmp_path, 1.0) is None
