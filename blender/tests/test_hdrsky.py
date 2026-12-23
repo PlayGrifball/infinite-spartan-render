@@ -103,15 +103,18 @@ def test_the_environment_kept_for_a_level_is_read_with_its_picture_and_none_is_n
     assert environment.read_environment(tmp_path, 10) is None
 
 
-def test_the_maps_time_of_day_is_added_only_when_it_is_an_hour():
+def test_the_maps_light_probe_spacing_is_added_under_its_own_name_and_never_as_a_time_of_day():
     base = {"sun": {}}
 
-    assert environment.with_map(base, 13.5)["timeOfDay"] == pytest.approx(13.5)
-    assert "timeOfDay" not in environment.with_map(base, None)
-    assert "timeOfDay" not in environment.with_map(base, 99)
-    assert "timeOfDay" not in environment.with_map(base, True)
+    # the map's field 46 is m_automaticLightProbesSpacing (the game's own name for it): 13.5 is a distance, not an hour
+    assert environment.with_map(base, 13.5)["automaticLightProbesSpacing"] == pytest.approx(13.5)
+    assert environment.with_map(base, 99)["automaticLightProbesSpacing"] == pytest.approx(99), "a spacing has no 24 hour limit"
+    for spacing in (None, True, -1, 0, float("nan"), float("inf"), "13.5"):
+        assert "automaticLightProbesSpacing" not in environment.with_map(base, spacing)
+    for spacing in (13.5, 99, None):
+        assert "timeOfDay" not in environment.with_map(base, spacing), "no map setting is a time of day"
     assert environment.with_map(None, 13.5) is None
-    assert "timeOfDay" not in base, "the kept environment is not changed"
+    assert "automaticLightProbesSpacing" not in base, "the kept environment is not changed"
 
 
 class Bond:

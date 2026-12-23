@@ -5,6 +5,7 @@ The environment of a level is made once from the game's files (environment_dump.
 environment/<level tag id>.json and .png; here it is read, completed with what the map itself chooses and written into
 the GLB's JSON chunk, so any glTF viewer still loads the file."""
 import json
+import math
 import struct
 from pathlib import Path
 
@@ -84,14 +85,16 @@ def map_lighting(fields):
     return named
 
 
-def with_map(environment, time_of_day=None, lighting=None):
-    """The environment with what the map itself sets: the time of day in hours (a guess, see the README) and its Light &
-    Atmosphere settings (plain #1/#39, as "mapLighting": map_lighting)."""
+def with_map(environment, light_probe_spacing=None, lighting=None):
+    """The environment with what the map itself sets: its automatic light probes' spacing (#1/#46, the game's
+    m_automaticLightProbesSpacing: a distance, which an earlier guess took for a time of day; a map has no time of day
+    setting) and its Light & Atmosphere settings (plain #1/#39, as "mapLighting": map_lighting)."""
     if environment is None:
         return None
     result = dict(environment)
-    if isinstance(time_of_day, (int, float)) and not isinstance(time_of_day, bool) and 0 <= time_of_day <= 24:
-        result["timeOfDay"] = float(time_of_day)
+    if (isinstance(light_probe_spacing, (int, float)) and not isinstance(light_probe_spacing, bool)
+            and math.isfinite(light_probe_spacing) and light_probe_spacing > 0):
+        result["automaticLightProbesSpacing"] = float(light_probe_spacing)
     named = map_lighting(lighting)
     if named is not None:
         result["mapLighting"] = named

@@ -711,7 +711,7 @@ metres, see "The GLB's space"), and what is not known is left out:
                "equirect": { "uri": "data:image/png;base64,...", "scale": 4, "width": 1024, "height": 512 } },  // equirect only when the data folder has the picture (not by default)
   "sun":     { "direction": [x, y, z], "color": [r, g, b], "intensity": n },
   "ambient": [r, g, b],
-  "timeOfDay": 13.5,
+  "automaticLightProbesSpacing": 13.5,
   "source": "level-template-probe"
 }
 ```
@@ -736,7 +736,7 @@ after the export (`environment.py`); a level without them in the data folder has
 | cube faces: +x -x +y -y +z -z of the engine's axes (x forward, y left, z up), Direct3D face orientation, mip-major | `bitm` | confirmed for up, down and the sky's look (face 4 is the zenith, 5 the ground); the seams between side faces do not meet exactly (see below) |
 | `sky.zenith`, `sky.horizon`, `ambient` | means of the picture at 75 to 90 degrees, 2 to 12 degrees, above 5 degrees | measured, but of the baked dusk probe |
 | `sun.direction`, `.color`, `.intensity` | brightest place above the ground (colour weighted within 3 degrees; intensity is the probe's luminance there) | measured on the probe; the sun there is low and orange |
-| `timeOfDay` | map file `#1/#46`, 13.5 in both maps read | guess: it looks like an hour, nothing confirms it |
+| `automaticLightProbesSpacing` | map file `#1/#46`, 13.5 in both maps read | confirmed: the game's map settings name field 46 `m_automaticLightProbesSpacing` (a distance; field 47 beside it is `m_bakedContentStatus`). Files made before this named it `timeOfDay`, a guess: a map has no time of day setting, and the sun's time of day stays the level's (`dws.sun.timeOfDayAngle`) |
 | weather (`#1/#34`, string id of `Snow Heavy`), lighting name (`#1/#28`, `Default`), ambience (`#1/#41`) | map file | the ids are confirmed to be those strings; the file does not carry them yet |
 | `fogg` (656 bytes): floats at 256 to 272 (30, then 1.109, 1.297, 1.222, 1), 304 to 320 (40, 0.1, 100), 320 to 332 (0.601, 0.903, 1.508, 1), 608 to 620 (0.1176, 0.1406, 0.15, 1) | raw | guess: they look like distances and colours, no field is named and none was exported |
 | `LigS` (3624 bytes) | raw | no values of use: floats of 1, 4 and 0 and padding, both settings of the canvas equal but for their id |
