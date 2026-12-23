@@ -22,6 +22,8 @@ BITMAPS = 0xD4
 BC1, BC3, R16_UNORM_RRR0, BC5_SNORM, BC7 = 14, 16, 32, 39, 49  # BitmapFormat: bc1_unorm (dxt1), bc3_unorm (dxt5), r16_unorm_rrr0 (L16), bc5_snorm (dxn), bc7_unorm
 BYTES_PER_BLOCK = {BC1: 8, BC3: 16, BC5_SNORM: 16, BC7: 16}
 BYTES_PER_PIXEL = {R16_UNORM_RRR0: 2}
+LINEAR_CURVE, SRGB_CURVE = 3, 5  # BitmapCurve: linear, sRGB
+NO_BITMAP = "the tag has no bitmap"
 
 
 def mip_bytes(fmt, width, height):
@@ -37,11 +39,22 @@ def describe(data):
     index, _, _ = tag.main()
     at, count = tag.elements(index, BITMAPS)
     if at is None or not count:
-        raise ValueError("the tag has no bitmap")
+        raise ValueError(NO_BITMAP)
     width, height = struct.unpack_from("<HH", data, at)
     fmt = struct.unpack_from("<H", data, at + 8)[0]
     mips = data[at + 0xC]
     return width, height, fmt, max(1, mips)
+
+
+def curve(data):
+    """The first bitmap's curve (BitmapData's curve byte @0xD): "srgb" (5: the sampler turns its colours linear), "linear"
+    (3: its values are numbers, a distortion map's) or the number itself for another."""
+    tag = TagFile(data)
+    index, _, _ = tag.main()
+    at, count = tag.elements(index, BITMAPS)
+    if at is None or not count:
+        raise ValueError(NO_BITMAP)
+    return {SRGB_CURVE: "srgb", LINEAR_CURVE: "linear"}.get(data[at + 0xD], data[at + 0xD])
 
 
 def _rgb565(v):
@@ -130,7 +143,7 @@ def layers(data):
     index, _, _ = tag.main()
     at, count = tag.elements(index, BITMAPS)
     if at is None or not count:
-        raise ValueError("the tag has no bitmap")
+        raise ValueError(NO_BITMAP)
     return max(1, data[at + 4]) if data[at + 6] == 3 else 1
 
 

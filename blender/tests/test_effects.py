@@ -7,6 +7,7 @@ import pytest
 
 import bitmap
 import effects
+import environment
 import environment_dump
 import forge
 
@@ -73,17 +74,30 @@ def test_the_energy_stream_is_a_model_of_two_layers_with_the_numbers_of_its_tags
     assert all(part["picture"] in range(6) for layer in stream["layers"] for part in layer["scroll"])
 
 
-class Bond:
-    def __init__(self, fields=None):
-        self.fields = fields or {}
-
-    def get_by_id(self, key):
-        return self.fields.get(key)
+def bond(kind, value, field=0):
+    """A value as Ekur's reader gives it: its field id, its type's name and its value (a struct's or a list's elements)."""
+    return SimpleNamespace(id=field, type=SimpleNamespace(name=kind), value=value,
+                           get_by_id=lambda key: next((e for e in value if e.id == key), None) if kind == "Struct" else None)
 
 
-def test_the_fx_settings_are_read_from_the_objects_that_carry_them():
-    fx = Bond({8: Bond({25: "fx"})})
-    assert effects.settings_of([fx, Bond(), Bond({8: Bond()}), fx], lambda b: [b]) == {0: ["fx"], 3: ["fx"]}
+def fx_object(fields):
+    """A map object whose #8/#25 is, as in the file, a list of one struct of FX properties."""
+    properties = bond("Struct", [bond("Int32", v, k) if not isinstance(v, float) else bond("Float", v, k) for k, v in fields.items()])
+    return bond("Struct", [bond("Struct", [bond("List", [properties], 25)], 8)])
+
+
+def test_the_fx_settings_are_the_fields_of_the_one_struct_in_the_objects_list():
+    stream = fx_object({0: 2, 3: 1, 4: 7, 6: 10, 7: 5.0})
+    bare = bond("Struct", [bond("Struct", [], 8)])
+    odd = bond("Struct", [bond("Struct", [bond("List", [], 25)], 8)])
+
+    found = effects.settings_of([stream, bond("Struct", []), bare, odd, stream], environment.plain)
+
+    assert found == {0: {0: 2, 3: 1, 4: 7, 6: 10, 7: 5.0}, 4: {0: 2, 3: 1, 4: 7, 6: 10, 7: 5.0}}
+    # And placed takes them: the map's scale and colours, not the defaults
+    item = placed(0, global_id=-735518571)
+    [made] = effects.placed([item], found, forge.to_viewer, forge.usable)
+    assert (made["fxScale"], made["primary"], made["secondary"]) == (5.0, effects.FORGE_COLORS[7], [0, 0, 0])
 
 
 def test_frames_are_laid_out_as_one_picture_left_to_right_then_down():
@@ -204,6 +218,7 @@ def stream_tags():
 def test_the_stream_is_described_with_its_model_materials_and_pictures_and_none_twice(monkeypatch):
     monkeypatch.setattr(bitmap, "decode_layers", lambda data: [numpy.zeros((512, 512, 4), numpy.uint8)])
     monkeypatch.setattr(bitmap, "decode", lambda data, resources: numpy.zeros((1024, 2048, 4) if data == b"big" else (256, 256, 4), numpy.uint8))
+    monkeypatch.setattr(bitmap, "curve", lambda data: "srgb")
 
     described = effects.describe({631483598: b"steam", 414382808: b"splash"}, 3.048, stream_tags())
 
@@ -213,6 +228,9 @@ def test_the_stream_is_described_with_its_model_materials_and_pictures_and_none_
     # The distortion map and the ball's layer are the beam's pictures already: named there, not written again
     assert stream["beamPictures"] == {"1743576194": "distortion", "-72222524": "ballLayer"}
     assert set(described["modelPictures"]) == {"2085518271", "-1466678930", "226144825", "-1239267157", "-525236736"}
+    # Every picture's curve: its tag's, and the beam's two as their tags say
+    assert stream["pictureCurves"] == {"1743576194": "linear", "-72222524": "srgb", "2085518271": "srgb", "-1466678930": "srgb",
+                                       "226144825": "srgb", "-1239267157": "srgb", "-525236736": "srgb"}
     # A big picture is kept at the beam's side: 2048 x 1024 -> 512 x 256
     png = base64.b64decode(described["modelPictures"]["-1239267157"].split(",", 1)[1])
     assert struct.unpack(">II", png[16:24]) == (512, 256)
