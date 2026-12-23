@@ -756,12 +756,12 @@ if rocks_baked:
 sky = None
 if not ball_only:
     try:
-        # the level the map is made on and the hour it sets: a map without an environment in the data folder has none in its file
+        # the level the map is made on and its light probes' spacing: a map without an environment in the data folder has none in its file
         base = map_base
         settings = base.get_by_id(1)
         kept = settings.get_by_id(0).get_by_id(0)
-        hour = settings.get_by_id(46)
-        sky = environment.with_map(environment.read_environment(DATA, kept.value), hour.value if hour else None,
+        spacing = settings.get_by_id(46)
+        sky = environment.with_map(environment.read_environment(DATA, kept.value), spacing.value if spacing else None,
                                    environment.plain(settings.get_by_id(39)))
         if sky:
             # Where the map's Forge beacons shoot their beams from (the level's environment says how they look)
