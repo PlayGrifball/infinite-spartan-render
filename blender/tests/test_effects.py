@@ -36,6 +36,37 @@ def test_an_effect_without_settings_takes_its_defaults_and_one_with_numbers_no_m
     assert (found[0]["fxScale"], found[0]["primary"], found[0]["secondary"]) == (1.0, effects.FORGE_COLORS[55], effects.FORGE_COLORS[55])
 
 
+def test_the_energy_stream_is_placed_with_its_scale_and_a_colour_the_table_lacks_is_none_not_another():
+    # As the map places it: on its side (its up level), FX scale 5, colour indexes 7 and 10 (10 is not in the table)
+    stream = placed(0, global_id=-735518571, position=(-32.2, -35.4, 49.8), up=(0.5, -0.866027, 0.0))
+
+    [found] = effects.placed([stream], {0: {4: 7, 6: 10, 7: 5.0}}, forge.to_viewer, forge.usable)
+
+    assert (found["effect"], found["fxScale"]) == ("energyStream", 5.0)
+    assert (found["primary"], found["secondary"]) == (effects.FORGE_COLORS[7], None)
+    # The marker 0.2 units along the object's up
+    assert found["position"] == pytest.approx(list(forge.to_viewer((-32.2 + 0.1, -35.4 - 0.2 * 0.866027, 49.8))), abs=1e-3)
+    # Without settings: no colour of its own the table names
+    [bare] = effects.placed([stream], {}, forge.to_viewer, forge.usable)
+    assert (bare["fxScale"], bare["primary"], bare["secondary"]) == (1.0, None, None)
+
+
+def test_the_energy_stream_is_a_model_of_two_layers_with_the_numbers_of_its_tags():
+    stream = effects.MODELS["energyStream"]
+
+    # 7.5 units long (its y), 3 wide, shown to 200 units: the steam is dropped at 20
+    size = [hi - lo for lo, hi in zip(stream["bounds"]["min"], stream["bounds"]["max"])]
+    assert size == pytest.approx([0.7185, 7.5055, 2.9797], abs=1e-3)
+    assert stream["lodDropDistance"] == 200.0 > effects.SYSTEMS["steamFalling"]["lodDropDistance"]
+    assert [(layer["color"], layer["offset"][2], len(layer["pictures"])) for layer in stream["layers"]] == [("primary", -7.0, 6), ("secondary", -7.2, 6)]
+    # The first layer's light: 250 until 0.796667 of the camera's range, down to 1 at its end (the segments meet)
+    intensity = stream["layers"][0]["intensity"]
+    hold, fall = intensity["segments"]
+    assert (intensity["min"], intensity["max"], intensity["of"]) == (1.0, 250.0, "camera")
+    assert fall[3] * hold[0] + fall[4] == pytest.approx(1.0, abs=1e-4) and fall[3] + fall[4] == pytest.approx(0.0, abs=1e-6)
+    assert all(part["picture"] in range(6) for layer in stream["layers"] for part in layer["scroll"])
+
+
 class Bond:
     def __init__(self, fields=None):
         self.fields = fields or {}

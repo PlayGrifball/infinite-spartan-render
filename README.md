@@ -787,6 +787,17 @@ Not read yet: how the FX scale reaches the effect (the particle shaders scale in
 instance scale, not speeds, gravity or lifetimes: taken as that), the gravity constant the multiplier scales (taken as
 real gravity, 3.2174 units/s²), and the optical-flow maps the flipbook's frames blend by.
 
+The long streaks of such a waterfall are neither of those: they are a third object, "Forerunner Energy Stream Long 02"
+(`-735518571`, bloc `-788514390`, effect `-1153166606`), recoloured. Its two particle systems each hold one particle that
+never dies, and the particle is a model (pmdf `279794466`, 7.5 units long, 3 wide) drawn through shdv `106108867`: six
+pictures sliding along it, added to the scene, shown to 200 units (the steam is dropped at 20, the splashes at 57, in
+the game's units whatever the FX scale). `placedEffects` gives it as `energyStream`, and `effects.models` its numbers
+(`effects.MODELS`: bounds, layers, offsets, light and alpha by camera distance, slide rates). The model and its pictures
+are not exported, so a viewer cannot draw it from the file yet. Measured against the game's pictures, not read: the
+model's length stands up the world from the object at 7.5 units x the FX scale, its width along the object's up. Not
+read: its generator system (efge `1363059485`), the shader's mix of the six pictures, and forge colour index 10 (the
+map's secondary colour for it; `secondary` is null).
+
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 
 ## Settings (`Render:` section / `Render__X` environment)

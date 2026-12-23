@@ -16,12 +16,14 @@ from beams import constant, cubic, function, ranged
 
 # The Forge objects that are these effects (forge_objects.json: global id -> its name in the Forge menu), and the
 # effect each plays (its bloc's effect, marker 0x991df5a2: 0.2 units up the object's up, its x along that up)
-PLACED = {1694480405: "steamFalling", -106979345: "splashes"}
+PLACED = {1694480405: "steamFalling", -106979345: "splashes", -735518571: "energyStream"}
 MARKER_UP = 0.2
 
-# The colours the map's effects pick (property block #25 keys 4 and 6): indexes into forg 81 "forge colors"
+# The colours the map's effects pick (property block #25 keys 4 and 6): indexes into forg 81 "forge colors". The energy
+# stream's own defaults (its bloc's 0x5f61bb75) are not an index this table names: none (a colour it has no entry for is
+# given as None, not as another colour)
 FORGE_COLORS = palettes.BASIC
-DEFAULT_COLORS = {"steamFalling": (55, 55), "splashes": (0, 0)}
+DEFAULT_COLORS = {"steamFalling": (55, 55), "splashes": (0, 0), "energyStream": (None, None)}
 
 # The gravity the particle simulation's multiplier scales (units/s^2; the sim adds -0.5 x multiplier x this x dt each
 # step). INFERRED: the constant buffer's writer was not found and no other value is in the executable; 9.80665 m/s^2
@@ -62,6 +64,45 @@ SYSTEMS = {
     },
 }
 
+# Effects that are a model, not sprites: "Forerunner Energy Stream Long 02" (Forge object -735518571, bloc -788514390,
+# effe -1153166606), the long streaks of a map's waterfall. Its two particle systems are local, hold one particle each
+# that never dies and does not move (starting and max count 1, "particles live forever", "disable velocity"), billboard
+# style 10 ("local"), and the particle is the model pmdf 279794466 drawn through shdv 106108867: six pictures, four of
+# them (system 1: with two more functions) sliding by "offset v"/"offset u" material functions of period 1 s, added to
+# the scene (blend 9, source x its alpha). Numbers only: the model and its pictures are not exported.
+# EXACT (tags): everything below but `axes`. `intensity` and `alpha2` are functions of the camera's distance over the
+# effect's range [0, 200] units. `scroll`: cycles a second of each picture's slide, by its index in the material
+# (INFERRED: the function's wave type 6 read as a sawtooth, 0 to -1 or, system 1's second u, 0 to 1).
+# MEASURED (the game's pictures, at the map's FX scale of 5): the model's length (its y) stands up the world from the
+# object, whichever way the object is turned there (it lies on its side), 7.5 units x the FX scale; its width (its z)
+# runs along the object's up. How the game makes that frame from the marker is not read.
+MODELS = {
+    "energyStream": {
+        "effect": -1153166606, "loop": 10.0, "model": 279794466, "vertices": 3456, "space": "local", "blend": "additive",
+        "bounds": {"min": [-0.359251, -0.579164, -1.489831], "max": [0.359251, 6.926309, 1.489831]},
+        "axes": {"length": "worldUp", "width": "objectUp", "source": "measured"},
+        "fades": {"nearCutoff": 0.0, "nearRange": 0.0001, "farRange": 160.0, "farCutoff": 200.0}, "lodDropDistance": 200.0,
+        "cameraRange": [0.0, 200.0],
+        "layers": [
+            {"prt3": 255473252, "color": "primary", "offset": [0.0, 0.0, -7.0], "size": 1.0, "scaleX": 0.75, "scaleY": 1.0,
+             "intensity": function(1.0, 250.0, [cubic(0.796667, 0, 0, 0, 1.0), cubic(1e30, 0, 0, -4.91803, 4.91803)], of="camera"),
+             "alpha": 1.0, "alpha2": constant(1.0), "frameIndex": 1.0,
+             "pictures": [2085518271, -1466678930, 226144825, 1743576194, -1239267157, 909747215],
+             "scroll": [{"picture": 0, "v": -1.0}, {"picture": 1, "v": -1.4}, {"picture": 2, "v": -2.0}, {"picture": 3, "v": -0.15}]},
+            {"prt3": -1819255022, "color": "secondary", "offset": [0.0, 0.0, -7.2], "size": 1.0, "scaleX": 1.0, "scaleY": 1.05,
+             "intensity": constant(30.0), "alpha": 1.0,
+             "alpha2": function(0.0, 1.0, [cubic(0.805, 0, 0, 0, 1.0), cubic(1e30, 0, 0, -5.12821, 5.12821)], of="camera"),
+             "frameIndex": 1.0,
+             "pictures": [2085518271, -72222524, -1466678930, 1743576194, -525236736, -1473517142],
+             "scroll": [{"picture": 0, "v": -1.0}, {"picture": 1, "v": -0.4, "u": -0.05}, {"picture": 2, "v": -0.8, "u": 0.2},
+                        {"picture": 3, "v": -0.15}]},
+        ],
+        # Its third part, not read: a generator system (efge 1363059485: at most 58 quads, added, shown from 18 to 60
+        # units of the camera) one unit under the marker
+        "generator": {"tag": 1363059485, "offset": [-1.0, 0.0, 0.0], "instances": 58, "cameraRange": [18.0, 60.0], "decoded": False},
+    },
+}
+
 # The flipbooks: bitm id, and the atlas they are laid out in (cell side in pixels, columns)
 BITMAPS = {"steam": (631483598, 256, 4), "splash": (414382808, 256, 2)}
 
@@ -74,7 +115,8 @@ def _direction(vector, to_viewer):
 
 
 def _color(index, fallback):
-    return FORGE_COLORS.get(index if isinstance(index, int) and not isinstance(index, bool) else fallback, FORGE_COLORS[fallback])
+    """The forge colour of a map's index, else the effect's default; None when neither is one the table has."""
+    return FORGE_COLORS.get(index if isinstance(index, int) and not isinstance(index, bool) else fallback, FORGE_COLORS.get(fallback))
 
 
 def placed(objects, settings, to_viewer, usable):
@@ -128,5 +170,5 @@ def describe(tags, meters):
         png = bitmap.encode_png(bitmap.atlas(frames, cell, columns))
         pictures[name] = {"uri": "data:image/png;base64," + base64.b64encode(png).decode(), "columns": columns,
                           "rows": -(-len(frames) // columns)}
-    return {"unitMeters": meters, "gravity": GRAVITY, "systems": SYSTEMS, "pictures": pictures,
+    return {"unitMeters": meters, "gravity": GRAVITY, "systems": SYSTEMS, "models": MODELS, "pictures": pictures,
             "source": "effe -590121296 and 807061757 (Forge objects 1694480405, -106979345); see the render README, \"Waterfall\""}
