@@ -751,21 +751,26 @@ small glows. A phone copy leaves `dws`, `display` and `beam` out of its environm
 checked against an independent decoder on every mode) and r16 grey.
 
 **Map lights.** The lights a map places (Forge "Light", object `-722308271`, and "Forerunner Light C w/Light",
-`-2901354`) are in the court's extras as `environment.lights` (`lights.py`): each light's object, position, forward
-and up (the file's axes and meters) and its settings, which Ekur's reader leaves out, read from the map file's own Bond
-(the object's `#8/#18/#0`). They are named after the game's Forge menu (the Lua tag
-`forge_menu_objectproperties_light`, luas `1894347551`: its entries' names and ranges, in menu order), matched by
-range; every field is also kept as the file has it under `fields`:
+`-2901354`) are in the court's extras as `environment.lights` (`lights.py`): each light's marker (`0x46e4ed91` on its
+model) and the way it shines (the marker's x), in the file's axes and meters, its colour (linear, from the Forge palettes
+in `palettes.py`: forg 81 "forge colors" and "Forge Colors Lighting") and its settings, which Ekur's reader leaves out,
+read from the map file's own Bond (the object's `#8/#18/#0`). The fields are the game's `m_lightProperties` as its Bond
+reader reads them (exe `0x14330d058`, with its reflection names and defaults); every field is also kept as the file has
+it under `fields`:
 
-| Name | Field | Test map (Light, Forerunner Light C) | Evidence |
-|------|-------|----------|----------|
-| `type` | #0 | 0, - | the menu's first entry (a dropdown) |
-| `colorIndex` | #1 | 61, 74 | the menu's colour entry: an index into its colours (ForgeAvailableColors "BasicAndLighting") |
-| `brightness` | #2 | 25, 3.5 | Brightness, 0.5..1000 |
-| `outerCone`, `innerCone` | #18, #19 | 110 / 20, 170 / 0.2 | Outer Cone Angle (5..170), then Inner |
-| `range` | #20 | 100, 4.8 | Light Range (..1500) |
+| Name | Field | Default | Test map (Light, Forerunner Light C) |
+|------|-------|---------|----------|
+| `type` | #0 | 1 | 0 (point), - (spot); 0 point, 1 spot (inferred: the light tag's enum) |
+| `colorIndex`, `palette` | #1, #28 | | 61 Lighting, 74 BasicAndLighting (taken as Lighting: its resolver was not found) |
+| `brightness` | #2 | | 25, 3.5 |
+| `innerCone`, `outerCone` | #17, #18 | 0, 60 | -, 110 / -, 170 (degrees) |
+| `nearAttenuation`, `range` | #19, #20 | 0.1, 10 | 20 / 100, 0.2 / 4.8 (units) |
+| `staticShadows`, `dynamicShadows` | #21, #22 | true, false | false / -, - / true |
+| `fogIntensity`, `minimumRoughness` | #41, #38 | 1, - | |
 
-How the game turns these into light (units, falloff, the colours' values) is not read yet.
+The game's lighting shader (`pbr_lighting_deferred`) shades a light by a distance window over the distance clamped to
+near..range, a cubed near fade and, for a spot, a cone linear in the cosine; how Brightness becomes its energy (the CPU
+code that fills the light's row) is not read yet.
 
 **Waterfall.** A map's waterfall is Forge effect objects: "Steam Falling Large Unlit" (`1694480405`, effect
 `-590121296`, prt3 `208083685`) stacked down a cliff, and "Water Tubulent Splashes 4x16" (`-106979345`, effect
