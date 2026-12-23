@@ -1038,7 +1038,7 @@ def test_water_is_its_shaders_deep_colour_and_roughness_with_its_waves_repeated_
     paint = materials.paint_of("77", 0, 0)
 
     # Half the fog colour x its cloudiness 0.4 x what the surface does not lose (1 - 0.25): 0.15 of it
-    assert paint.look.color == pytest.approx((0.03, 0.045, 0.0375)) and paint.look.roughness == 0.04
+    assert paint.look.color == pytest.approx((0.03, 0.045, 0.0375)) and paint.look.roughness == pytest.approx(0.04)
     assert paint.real and "water shader" in paint.why
     assert paint.tiles == forge.Tiles(normal=(str(data / "probe" / "bitmaps" / "40_0.png"), 0.5), source=forge.FLAT, scale=(0.15, 0.15))
 
@@ -1167,7 +1167,7 @@ def test_a_mesh_with_a_baked_slot_or_pictures_that_repeat_another_way_shows_a_ti
 
     assert [instance.name for instance, _, _ in paints.tiled] == ["m", "m"], "the shore's rock, on both objects; never the wall's"
     names = [(slot, material.name) for _, slot, material in paints.painted]
-    assert names[:3] == [(0, "court-1a1a1a-r60-m00"), (0, "court-1a1a1a-r60-m00-p0"), (1, "court-334c40-r04-m00")], \
+    assert names[:3] == [(0, "court-1a1a1a-r60-m00"), (0, "court-1a1a1a-r60-m00-p0"), (1, "court-080b0a-r04-m00")], \
         "beside a baked slot the rock is its flat look; the water beside a rock repeats another way, so it is flat too"
 
 

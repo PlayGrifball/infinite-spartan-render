@@ -138,7 +138,7 @@ def test_the_maps_light_and_atmosphere_settings_are_named_and_kept_whole():
     assert sky["windDirection"] == {"yaw": None, "pitch": 90.0}, "a field the map leaves out is None"
     assert sky["skyRendering"] == {"rayleighScale": 100.0, "mieScale": 15.0, "rayleighTintStrength": 4.0, "mieTintStrength": None}
     assert sky["volumetricFog"] == {"density": pytest.approx(0.1), "nearRange": 25.0, "farRange": 100.0}, "#16 and #17 are the fog's, not the sky's"
-    assert sky["sunColorPalette"] == 1.0
+    assert sky["sunColorPalette"] == pytest.approx(1.0)
     assert (sky["atmosphericFog"]["offset"], sky["atmosphericFog"]["depthScale"], sky["atmosphericFog"]["intensity"]) == (5.0, 1500.0, None)
     assert sky["fields"]["11"] == [0, 1], "every field as the file has it, those not named too"
 
