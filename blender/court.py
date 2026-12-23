@@ -33,6 +33,7 @@ import reflections  # noqa: E402
 import retile  # noqa: E402
 import telescope  # noqa: E402
 import rig  # noqa: E402
+import scoreboard  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
 MOD = "bl_ext.user_default.ekur"
@@ -818,6 +819,12 @@ if not ball_only:
             sky["reflectionVolumes"] = reflections.reflection_volumes(
                 level.objects, reflections.boundaries(placed.get_elements() if placed else [], environment.plain), forge.to_viewer, forge.usable)
             print(f"ISR_COURT_REFLECTION_VOLUMES {len(sky['reflectionVolumes'])}", flush=True)
+            # The map's scoreboard: which of its objects (the nodes named "... @<place in the map's list>") its own script
+            # shows for each team's score; a map whose scripts show no score has none
+            board = scoreboard.read(scoreboard.graph_texts(environment.plain(base.get_by_id(7))))
+            if board:
+                sky["scoreboard"] = board
+            print(f"ISR_COURT_SCOREBOARD {len(board['teams']) if board else 0}", flush=True)
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
