@@ -218,6 +218,7 @@ def stream_tags():
 def test_the_stream_is_described_with_its_model_materials_and_pictures_and_none_twice(monkeypatch):
     monkeypatch.setattr(bitmap, "decode_layers", lambda data: [numpy.zeros((512, 512, 4), numpy.uint8)])
     monkeypatch.setattr(bitmap, "decode", lambda data, resources: numpy.zeros((1024, 2048, 4) if data == b"big" else (256, 256, 4), numpy.uint8))
+    monkeypatch.setattr(bitmap, "curve", lambda data: "srgb")
 
     described = effects.describe({631483598: b"steam", 414382808: b"splash"}, 3.048, stream_tags())
 
@@ -227,6 +228,9 @@ def test_the_stream_is_described_with_its_model_materials_and_pictures_and_none_
     # The distortion map and the ball's layer are the beam's pictures already: named there, not written again
     assert stream["beamPictures"] == {"1743576194": "distortion", "-72222524": "ballLayer"}
     assert set(described["modelPictures"]) == {"2085518271", "-1466678930", "226144825", "-1239267157", "-525236736"}
+    # Every picture's curve: its tag's, and the beam's two as their tags say
+    assert stream["pictureCurves"] == {"1743576194": "linear", "-72222524": "srgb", "2085518271": "srgb", "-1466678930": "srgb",
+                                       "226144825": "srgb", "-1239267157": "srgb", "-525236736": "srgb"}
     # A big picture is kept at the beam's side: 2048 x 1024 -> 512 x 256
     png = base64.b64decode(described["modelPictures"]["-1239267157"].split(",", 1)[1])
     assert struct.unpack(">II", png[16:24]) == (512, 256)

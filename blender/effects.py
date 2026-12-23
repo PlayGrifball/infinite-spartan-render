@@ -136,6 +136,8 @@ STREAM_MATERIAL = {
 # Texture_02, Tex_Distort, Tex_Alpha_02 (the sixth, Palette, is bound but the shader never samples it)
 STREAM_TRANSFORMS = (3, 5, 8, 12, 15)
 STREAM_ROWS = 28
+# The curves of the two pictures the beam's entry carries (their tags' curve bytes: 3 and 5)
+BEAM_CURVES = {1743576194: "linear", -72222524: "srgb"}
 # pmdf: the model's compression bounds (a block on the main struct's field 80: flags, then the position's x, y and z
 # ranges and the texcoord's u and v ranges as min, max pairs)
 PMDF_COMPRESSION = 80
@@ -190,16 +192,21 @@ def describe_stream(stream):
     bytes}, "bitmaps": {id: (tag bytes, [resource chunk bytes])}}. -> (the entry, {str(bitmap id): PNG data URI}): the
     mesh as "mesh", each layer's "material", and the pictures no bigger than the beam's (beams.PICTURE_SIDE). A picture
     the beam's entry already carries (beams.BITMAPS: the distortion map, the ball's layer) is not written twice: the
-    entry's "beamPictures" names it there ({str(bitmap id): the beam picture's name})."""
+    entry's "beamPictures" names it there ({str(bitmap id): the beam picture's name}). "pictureCurves" says how each is
+    to be sampled ({str(bitmap id): "srgb" or "linear"}): the shader's mix is of linear light, and all but the distortion
+    map are sRGB bitmaps."""
     entry = dict(MODELS["energyStream"], mesh=model(stream["model"]))
     entry["layers"] = [dict(layer, material=material(stream["layers"][layer["prt3"]])) for layer in entry["layers"]]
     shared = {tag_id: name for name, tag_id in BEAM_BITMAPS.items()}
     entry["beamPictures"] = {str(tag_id): shared[tag_id] for tag_id in stream_bitmaps() if tag_id in shared}
+    # Each picture's curve as its tag says (the beam's two as theirs say: the distortion map linear, the ball's layer sRGB)
+    entry["pictureCurves"] = {str(tag_id): curve for tag_id, curve in BEAM_CURVES.items() if tag_id in shared}
     pictures = {}
     for tag_id in stream_bitmaps():
         if tag_id in shared:
             continue
         tag, resources = stream["bitmaps"][tag_id]
+        entry["pictureCurves"][str(tag_id)] = bitmap.curve(tag)
         picture = bitmap.decode(tag, resources)
         if max(picture.shape[:2]) > PICTURE_SIDE:
             picture = bitmap.shrink(picture, max(picture.shape[:2]) // PICTURE_SIDE)

@@ -145,3 +145,14 @@ def test_an_array_is_read_mip_by_mip_each_mip_every_layer(monkeypatch):
         bitmap.decode_layers(bitmap_tag(64, 64, bitmap.BC7, 2, bytes(10), depth=3, kind=3))
     with pytest.raises(ValueError):
         bitmap.decode_layers(bitmap_tag(8, 8, bitmap.BC1, 1, bytes(32), depth=2, kind=3))
+
+
+def test_the_curve_is_the_bitmaps_curve_byte_srgb_linear_or_its_number():
+    def with_curve(value):
+        tag = bytearray(bitmap_tag(4, 4, bitmap.BC1, 1, bytes(8)))
+        tag[len(tag) - 8 - 0x28 + 0xD] = value
+        return bytes(tag)
+
+    assert [bitmap.curve(with_curve(v)) for v in (5, 3, 1)] == ["srgb", "linear", 1]
+    with pytest.raises(ValueError):
+        bitmap.curve(bitmap_tag(4, 4, bitmap.BC1, 1, bytes(8))[:80] + bytes(400))

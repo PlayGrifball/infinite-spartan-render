@@ -798,7 +798,9 @@ compressed, unindexed vertices joined and indexed: positions, texcoords and indi
 they span; a funnel, 3 units wide at its y -0.58 end and 1.5 at its y 6.93 end), each layer's `material` (shdv
 `106108867`'s `$Globals` as the prt3 holds it: the five sampled pictures' transforms and every switch and strength of
 the pixel shader's mix, shbc `1529962723`) and, in `effects.modelPictures` by bitmap id, the pictures the shader samples
-(512 pixels at most; the two the beam already carries are named in `beamPictures` instead). The constants are the
+(512 pixels at most; the two the beam already carries are named in `beamPictures` instead), with each one's curve in
+`pictureCurves` (its bitmap's curve byte: all sRGB but the linear distortion map; the mix is of linear light, so a
+viewer must sample the sRGB ones as such: read raw, the fall is a solid white sheet instead of faint streaks). The constants are the
 prt3's resource block: a tag's section-2 blocks start after all of its tag data (header size + data size), which
 `dws.TagFile.block` now does. The first layer's mix, from those constants: distortion `((d.r x 2 - 1) x 0.025, d.g x
 0.08)` from the distortion map at 4 x 2; colour `saturate(0.4 x Tex_01 ^ 0.15 + Texture_02)` with both layers read at
