@@ -1924,18 +1924,45 @@ NO_MATERIAL = Paint(NEUTRAL, "the mesh has no material", False)
 WATER = Paint(NEUTRAL, "Forge water: no material in the data", False)
 
 
+# How a map stores a primitive the game builds to size (its variant selector's type; Ekur's ForgeObjectMode.Telescoping):
+# a "telescoping asset" of corner, edge and face pieces. The game does not scale such an object's mesh about its
+# pivot: each piece is placed between where the object's telescoping tag has it at the smallest and at the largest
+# scale, per axis (the corners keep their size, the edges and faces stretch between them). The box that makes is as
+# large as the model's scaled, but it grows about a point of the object's own, and not always in the model's frame.
+TELESCOPING = 3
+# {object: for each of its axes [a, b], or None}: the low side of the object's box at a scale s is at a + b * s
+# (engine units, in the object's own frame). Read from the game's tags with the dumper's research mode, for the
+# axes that have a flat face to read it from; an axis without one (None), and an object not listed, is placed as
+# before.
+TELESCOPING_FILE = Path(__file__).with_name("telescoping.json")
+
+
+def read_telescoping(path=TELESCOPING_FILE):
+    """The telescoping objects' sides, by the id a map names an object by; none when the file cannot be read."""
+    return read_json(path) or {}
+
+
+def telescoped(sides, scale, low):
+    """How far a telescoping object's box is from where its model's would be, scaled about the pivot, along each of
+    the object's own axes (engine units): `sides` are the object's of the table, `low` the low corner of the box
+    around what its model shows. Nothing along an axis the table has no side for."""
+    return tuple(0.0 if side is None else side[0] + side[1] * s - s * at for side, s, at in zip(sides, scale, low))
+
+
 class Court:
     """Puts a map's objects into Blender. `blender` is what court.py gives it of Blender and Ekur:
     import_model(path) (a model's mesh objects), new_object(name, mesh), the masters and court collections, the
     blockers (material names) and incorrect (object ids) lists of Ekur's constants, quaternion(rows), and
-    moved(position, location, scale, quaternion): a position plus a mesh's own offset, scaled and turned, and
+    moved(position, location, scale, quaternion, shift): a position plus a mesh's own offset, scaled, and a shift
+    along the object's axes, both turned, and
     box(mesh): its lowest and its highest corner in its model, at the mesh's own offset; and optionally measures:
     the models an earlier export measured (read_measures), which are then not read again just to be measured. `materials` (a Materials) paints what is placed; without it the court is
     bare geometry. `unseen` are the models of objects the game never draws (Forge's blockers): they are not placed.
     `marks` are sets of models that say where the court is, the first that the map has any of counting (the ball of a
-    ball game, then the spawn points): pictures are sharpest around the middle of them (centre)."""
+    ball game, then the spawn points): pictures are sharpest around the middle of them (centre). `telescoping` are
+    the sides of the objects the game builds to size (read_telescoping; the file's own when not given)."""
 
-    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=()):
+    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=(), telescoping=None):
         self.data = data
         self.marks = [set(models) for models in marks]
         self.centre = (0.0, 0.0)
@@ -1943,6 +1970,7 @@ class Court:
         self.blender = blender
         self.materials = materials
         self.unseen = set(unseen)
+        self.telescoping = read_telescoping() if telescoping is None else telescoping
         self.imported = {}
         self.measured = dict(getattr(blender, "measures", None) or {})
         self.chosen = {}
@@ -1993,7 +2021,16 @@ class Court:
         if box is None:
             return False
         quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
-        return ground_distance(self.blender.moved(item.position, corner, item.scale, quat) for corner in corners(box)) <= radius
+        shift = self.shift(item, rep)
+        return ground_distance(self.blender.moved(item.position, corner, item.scale, quat, shift) for corner in corners(box)) <= radius
+
+    def shift(self, item, rep):
+        """How far a map object stands from where its model, scaled about its pivot, would put it, along the
+        object's own axes: nothing, but for one the map stores as a telescoping asset, which the game builds to size
+        about a point of its own (telescoped)."""
+        sides = self.telescoping.get(str(item.global_id)) if getattr(item, "mode", None) == TELESCOPING else None
+        box = self.box(str(rep["model"]), item.variant) if sides else None
+        return telescoped(sides, item.scale, box[0]) if box else (0.0, 0.0, 0.0)
 
     def shown(self, item):
         """The representation a map object shows: Ekur's choice, but among several models none of which the variant
@@ -2057,6 +2094,7 @@ class Court:
     def place(self, item, rep, meshes):
         """One object of the map: an instance of each of its meshes, where the map puts it. How many were placed."""
         quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
+        shift = self.shift(item, rep)
         count = 0
         for mesh in parts(meshes, item.variant):
             if mesh.data is None or self.blocker(mesh):
@@ -2069,13 +2107,13 @@ class Court:
             if unseen and paints and not any(paints):
                 continue
             instance = self.blender.new_object(str(rep["name"]), mesh.data)  # the mesh is shared: one copy a model in the file
-            instance.location = self.blender.moved(item.position, mesh.location, item.scale, quat)
+            instance.location = self.blender.moved(item.position, mesh.location, item.scale, quat, shift)
             instance.rotation_mode = "QUATERNION"
             instance.rotation_quaternion = quat
             instance.scale = item.scale
             # How far from the court it stands, for the size of its pictures (Materials.bake)
             instance["distance"] = ENGINE_UNIT_METERS * ground_distance(
-                (self.blender.moved(item.position, corner, item.scale, quat) for corner in corners(self.blender.box(mesh))), self.centre)
+                (self.blender.moved(item.position, corner, item.scale, quat, shift) for corner in corners(self.blender.box(mesh))), self.centre)
             if paints:
                 self.materials.dress(instance, mesh, paints, item.scale)
             self.blender.court.objects.link(instance)

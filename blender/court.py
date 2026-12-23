@@ -82,8 +82,10 @@ def box(mesh):
     return tuple(tuple(pick(corner[i] for corner in mesh.bound_box) + mesh.location[i] for i in range(3)) for pick in (min, max))
 
 
-def moved(position, location, scale, quat):
-    offset = Vector((location[0] * scale[0], location[1] * scale[1], location[2] * scale[2]))
+def moved(position, location, scale, quat, shift=(0.0, 0.0, 0.0)):
+    """Where a mesh of a map object is: the object's position plus the mesh's own offset in the model, scaled as the
+    object is, plus a shift along the object's axes (forge.telescoped), both turned as the object is."""
+    offset = Vector((location[0] * scale[0] + shift[0], location[1] * scale[1] + shift[1], location[2] * scale[2] + shift[2]))
     offset.rotate(quat)
     return Vector(position) + offset
 

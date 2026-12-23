@@ -468,7 +468,14 @@ An object whose position, scale or rotation is not a usable number (a NaN, an in
 or a floor's sizes) whose variant names none of them but names runtime geometry shows the model that is as big as that
 geometry, measured (the box around all of a model's meshes, each where it is in the model); Ekur takes the second
 model, which made small rocks medium ones and a court's floor a patch in its
-middle. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
+middle. Another is where a scaled primitive stands: a block, a post or a wedge that the map stores as a telescoping
+asset (its variant selector's type 3) is not a mesh the game scales about its pivot but corner, edge and face pieces
+it places between where the object's telescoping tag has them at the smallest and at the largest scale, per axis. The
+box that makes is as large as the model's scaled, but grows about a point of the object's own (a block 0.8 high on its
+pivot grows 0.362 down and 0.438 up for each unit of scale), so the court moves the scaled model to where that box is
+(`forge.telescoped`, from `blender/telescoping.json`: the low side of each such object's box by its scale, for the axes
+whose tag has a flat face to read it from; other axes and objects stay about the pivot). The model's own corners are
+scaled with it, where the game keeps them their size. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
 Forge's Blockers category) are left out; a mesh with a blocker material beside others is placed with that part
 unseen, like a decal. Once `done`, the counts say what became of the map's
 `objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model
