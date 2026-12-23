@@ -744,6 +744,9 @@ as the game plays it, read from its tags, its particle shaders' DXIL and the exe
 | `colors` | override 1 and 2: the Forge object's default lightblue and azul (forg 81) |
 | `systems` | the column (PS7), sparks (PS6), base flash (PS5), ball (PS2, PS3) and haze (PS4): emission, motion, sprite or sphere, each property as the game's function (cubic segments and a range, of particle age, system age or a random number), and each pixel shader's texture use |
 | `pictures` | their bitmaps as PNG: the streak `-62213848`, the distortion map `1743576194` (BC5 signed, 128 + 127·value), the spark `-217593546`, the ball's `182339382`, `1114614664`, `-72222524` and the haze's `10098` |
+| `curves` | how each picture is sampled, from its bitmap's curve byte: `srgb` (the game's sampler turns it to linear light: every one but the distortion map) or `linear` |
+| `fades` (a system) | its camera fade, in units: alpha × saturate((depth − `nearCutoff`) / `nearRange`) × saturate((`farCutoff` − depth) / `farRange`), depth along the camera's view (the particle vertex shader); the flash is gone from 100 units, the ball, haze and glows from 160, the column and sparks never |
+| `lodDrop` | the camera distance, in units, from which the effect's last level of detail draws nothing: 160 |
 
 Not described: the tracer `-1175966207` (its spawn, size scale and start velocity are set by CPU code not found) and the
 small glows. A phone copy leaves `dws`, `display` and `beam` out of its environment (a phone draws none of them).

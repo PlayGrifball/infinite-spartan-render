@@ -21,6 +21,11 @@ number. The systems drawn here, with their pictures and pixel shaders:
 Colours: the Forge object's default colours (forg 81 "forge colors"): override 1 forge_color_lightblue, override 2
 forge_color_azul; which override is which is INFERRED (the object names primary and secondary, the effect 1 and 2).
 
+Every system fades with its particle's depth from the camera (the particle vertex shader -1218669534: alpha x
+saturate((depth - near cutoff) / near range) x saturate((far cutoff - depth) / far range), "fades", the prt3's own
+numbers), and the effect's second level of detail, from 160 units, is non-rendering ("lodDrop"). Every picture but
+the distortion map is an sRGB bitmap (its curve byte), which the game's sampler turns to linear light ("curves").
+
 Not described: the tracer -1175966207 (its spawn rate, size scale and start velocity are set by CPU code not found)
 and the small glows PS0/1, PS8-PS14. G (the particles' size and step scale, set by CPU code) is taken as 1."""
 import base64
@@ -43,6 +48,13 @@ BITMAPS = {"streak": -62213848, "distortion": 1743576194, "spark": -217593546, "
            "glow14": -506938818}
 # The largest side a picture is kept at in the file (a bigger one is shrunk: the 1024-pixel glow is seen small)
 PICTURE_SIDE = 512
+# The effect's last level of detail (non-rendering): the camera distance, in units, it starts at
+LOD_DROP = 160.0
+# The systems' camera fades (units), as the effect's particle systems set them: none (the game's own "none": a tiny
+# range and a far cutoff), the base's (the flash), the head's (the ball, the haze and the glows)
+NO_FADES = {"nearCutoff": 0.0, "nearRange": 0.0001, "farRange": 0.0001, "farCutoff": 10000.0}
+BASE_FADES = {"nearCutoff": 0.5, "nearRange": 1.0, "farRange": 80.0, "farCutoff": 100.0}
+HEAD_FADES = {"nearCutoff": 0.5, "nearRange": 1.0, "farRange": 140.0, "farCutoff": 160.0}
 
 
 def cubic(maximum, c3, c2, c1, c0):
@@ -83,7 +95,7 @@ SYSTEMS = [
         "alpha": function(0, 1, [cubic(0.205, -232.149902, 71.386108, 0, 0), cubic(1.0, 3.980418, -7.194605, 2.447957, 0.76623)]),
         "alpha2": function(0, 1, [cubic(0.185, -81.173256, 32.548126, 0, 0), cubic(0.65, 9.52471, -15.886428, 8.608357, -0.50914),
                                   cubic(1.0, 0, 0, 0.028571, 0.971429)], of="system"),
-        "rotation": 0.5,
+        "rotation": 0.5, "fades": NO_FADES,
         "pixel": {"base": "streak", "alpha": "streak", "red": True, "distortion": "distortion", "distortionStrength": 0.1,
                   "distortionScale": [0.5, 1.0], "distortionSlide": [-0.5, 0.5], "exposed": False},
     },
@@ -93,7 +105,7 @@ SYSTEMS = [
         "size": ranged(0.02, 0.05), "scale": function(0, 1, [cubic(1.0, 2, -3, 0, 1)]), "sprite": [-1, -1, 2, 2], "billboard": "camera",
         "intensity": function(1, 15, [cubic(1.0, -0.349207, 1.460318, -2.111112, 1)]),
         "alpha": function(0, 1, [cubic(1.0, 0.552631, -1.552631, 0, 1)]),
-        "rotation": ranged(0, 0.1),
+        "rotation": ranged(0, 0.1), "fades": NO_FADES,
         "pixel": {"base": "spark", "alpha": "spark", "red": True, "exposed": False},
     },
     {
@@ -101,13 +113,13 @@ SYSTEMS = [
         "path": [0, 0], "lifespan": constant(1.0),
         "size": function(0.55, 1.25, [cubic(1.0, 0.205128, -1.410257, 2.205128, 0)]), "sprite": [-1, -1, 2, 2], "billboard": "marker",
         "intensity": function(50, 1200, [cubic(1.0, -0.923078, 2.846156, -2.923078, 1)]),
-        "alpha": function(0, 1, [cubic(1.0, 0, 0, -1, 1)]),
+        "alpha": function(0, 1, [cubic(1.0, 0, 0, -1, 1)]), "fades": BASE_FADES,
         "pixel": {"base": "spark", "alpha": "spark", "red": True, "exposed": False},
     },
     {
         "name": "ball", "prt3": 1627651573, "space": "local", "emitters": [{"color": "override1", "count": 1}],
         "path": [0, RISE], "lifespan": constant(2.0), "size": constant(7.5), "model": "sphere",
-        "intensity": constant(150.0), "alpha": constant(1.0),
+        "intensity": constant(150.0), "alpha": constant(1.0), "fades": HEAD_FADES,
         "pixel": {"base": "ballBase", "baseTransform": [1, -0.8, 0, -0.4], "alpha": "ballAlpha", "alphaTransform": [2, 1, 0, 0],
                   "red": True, "scrollV": "alpha", "distortion": "distortion", "distortionScale": [2, 2], "distortionSlide": [-0.5, 0],
                   "baseDistortion": 0.05, "alphaDistortion": 0.02, "fresnel": [2, 3], "exposed": True},
@@ -115,14 +127,14 @@ SYSTEMS = [
     {
         "name": "ballLayer", "prt3": 80701847, "space": "local", "emitters": [{"color": "override1", "count": 1}],
         "path": [0, RISE], "lifespan": constant(2.0), "size": constant(7.5), "model": "sphere",
-        "intensity": constant(50.0), "alpha": constant(1.0),
+        "intensity": constant(50.0), "alpha": constant(1.0), "fades": HEAD_FADES,
         "pixel": {"base": "ballLayer", "baseTransform": [1.5, 1, 0, 0], "scrollV": "base", "distortion": "distortion",
                   "distortionScale": [2, 2], "distortionSlide": [-0.5, 0], "baseDistortion": 0.02, "fresnel": [2, 4], "exposed": True},
     },
     {
         "name": "haze", "prt3": 21216632, "space": "local", "emitters": [{"color": "override1", "count": 1}],
         "path": [0, RISE], "lifespan": constant(4.0), "size": constant(16.0), "scaleX": constant(2.0), "model": "sphere",
-        "intensity": constant(1.0), "alpha": constant(0.2),
+        "intensity": constant(1.0), "alpha": constant(0.2), "fades": HEAD_FADES,
         "pixel": {"base": "haze", "fresnel": [1, 8], "exposed": True},
     },
 ]
@@ -133,7 +145,7 @@ def _glow(name, prt3, picture, size, intensity=1.0, sprite=(-1, -1, 2, 2), scale
     return {"name": name, "prt3": prt3, "space": "local", "emitters": [{"color": "override1", "count": 1}],
             "path": [0, RISE], "lifespan": constant(4.0), "size": constant(size), "scaleX": constant(scale_x),
             "sprite": list(sprite), "billboard": "camera", "intensity": constant(intensity), "alpha": constant(1.0),
-            "rotation": rotation, "fades": {"nearCutoff": 0.5, "nearRange": 1.0, "farRange": 140.0, "farCutoff": 160.0},
+            "rotation": rotation, "fades": HEAD_FADES,
             "pixel": {"base": picture, "alpha": picture, "exposed": False}}
 
 
@@ -170,11 +182,13 @@ def beacons(objects, to_viewer, usable):
 
 def describe(tags, meters):
     """The environment's "beam" entry: the effect's loop, rise and colours, its systems (SYSTEMS) and their pictures
-    as PNG data URIs, from `tags`: {bitmap id: (tag bytes, [resource chunk bytes])}. Lengths stay in the game's units;
-    `meters` is one unit in the file's meters."""
-    pictures = {}
+    as PNG data URIs and how each is sampled ("curves": "srgb", "linear" or the tag's own number), from `tags`:
+    {bitmap id: (tag bytes, [resource chunk bytes])}. Lengths stay in the game's units; `meters` is one unit in the
+    file's meters."""
+    pictures, curves = {}, {}
     for name, tag_id in BITMAPS.items():
         tag, resources = tags[tag_id]
+        curves[name] = bitmap.curve(tag)
         picture = bitmap.decode(tag, resources)
         if max(picture.shape[:2]) > PICTURE_SIDE:
             step = max(picture.shape[:2]) // PICTURE_SIDE
@@ -182,5 +196,6 @@ def describe(tags, meters):
         pictures[name] = "data:image/png;base64," + base64.b64encode(bitmap.encode_png(picture)).decode()
     return {
         "unitMeters": meters, "loop": LOOP, "rise": RISE, "colors": COLORS, "systems": SYSTEMS, "pictures": pictures,
+        "curves": curves, "lodDrop": LOD_DROP,
         "source": "effe -465505411 (Forge object -374294945); see the render README, \"Tower beams\"",
     }

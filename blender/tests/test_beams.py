@@ -95,3 +95,33 @@ def test_a_big_picture_is_kept_shrunk_to_the_side_the_file_keeps():
     small = bitmap.shrink(picture, 1024 // beams.PICTURE_SIDE)
 
     assert small.shape == (512, 512, 4) and small[0, 0, 0] == 200 and small[1, 1, 0] == 0
+
+
+def test_each_system_has_its_camera_fades_and_the_effect_the_distance_it_is_dropped_at():
+    beam = beams.describe(white_tags(), 3.048)
+
+    far = {s["name"]: (s["fades"]["farRange"], s["fades"]["farCutoff"]) for s in beam["systems"]}
+    # The column and the sparks have the game's "none"; the flash is gone from 100 units; the head's from 160
+    assert far["column"] == far["sparks"] == (0.0001, 10000.0)
+    assert far["flash"] == (80.0, 100.0)
+    assert far["ball"] == far["ballLayer"] == far["haze"] == far["glow8a"] == far["glow14"] == (140.0, 160.0)
+    assert all((s["fades"]["nearCutoff"], s["fades"]["nearRange"]) in ((0.0, 0.0001), (0.5, 1.0)) for s in beam["systems"])
+    assert beam["lodDrop"] == 160.0
+
+
+def test_each_picture_has_the_curve_its_tag_says():
+    tags = white_tags()
+
+    def with_curve(tag_id, value):
+        tag = bytearray(tags[tag_id][0])
+        tag[len(tag) - 16 - 0x28 + 0xD] = value
+        tags[tag_id] = (bytes(tag), [])
+
+    for name, tag_id in beams.BITMAPS.items():
+        with_curve(tag_id, 3 if name == "distortion" else 5)
+
+    curves = beams.describe(tags, 3.048)["curves"]
+
+    assert set(curves) == set(beams.BITMAPS)
+    assert curves["distortion"] == "linear"
+    assert all(curve == "srgb" for name, curve in curves.items() if name != "distortion")
