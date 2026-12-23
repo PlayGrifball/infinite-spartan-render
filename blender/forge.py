@@ -2241,6 +2241,17 @@ class Court:
             count += 1
         return count
 
+    def left_out(self, item, rep):
+        """Whether an object with something to show is still not the court's: one the game never draws, or one a
+        mode's own script owns. The tally counts each."""
+        if str(rep["model"]) in self.unseen:
+            self.tally.unseen += 1
+            return True
+        if getattr(item, "index", None) in self.scripted:
+            self.tally.scripted += 1
+            return True
+        return False
+
     def add(self, objects, radius, most=0):
         """Every object of the map within the radius, by its origin or by what it shows reaching within it; the tally
         says what became of them. With `most` (a court's limit; 0 for none) it stops at the first object more than
@@ -2258,11 +2269,7 @@ class Court:
             rep = self.shown(item)
             if rep is None:
                 continue
-            if str(rep["model"]) in self.unseen:
-                self.tally.unseen += 1
-                continue
-            if getattr(item, "index", None) in self.scripted:
-                self.tally.scripted += 1
+            if self.left_out(item, rep):
                 continue
             model = str(rep["model"])
             meshes = self.sources(model)
