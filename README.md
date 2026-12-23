@@ -781,14 +781,6 @@ away (that the fog covers the sky is inferred from this, not traced).
 Inferred: the sky object stands unturned at the level's origin. Not described: the nebula and the shooting stars. A
 phone copy leaves `stars` out.
 
-**Reflection volumes.** Where a map places Forge's "Reflection Volume" (object `43333489`) is in the court's extras as
-`environment.reflections` (`lights.reflection_volumes`): each one's place, in the file's axes and meters. The game's
-metal has no colour but what it mirrors (its deferred reflection pass reads the level's reflection cubemaps, picked per
-screen cluster, then one global cubemap times the sky's visibility: compute shaders `shbc -1074107663` and its kin;
-the sky's ambient light gives a metal's specular nothing, the render tunable `IndirectLightingContributesToSpecular`
-being registered off). Inferred: the volume is where the game draws the map's own cubemap from; a viewer draws the
-court's surroundings from there for its metal to mirror.
-
 **Map lights.** The lights a map places (Forge "Light", object `-722308271`, and "Forerunner Light C w/Light",
 `-2901354`) are in the court's extras as `environment.lights` (`lights.py`): each light's marker (`0x46e4ed91` on its
 model) and the way it shines (the marker's x), in the file's axes and meters, its colour (linear, from the Forge palettes

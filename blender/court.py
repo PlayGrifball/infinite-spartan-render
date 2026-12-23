@@ -613,8 +613,6 @@ if not ball_only:
             sky["lights"] = lights.forge_lights(level.objects, lights.settings_of(placed.get_elements() if placed else [], environment.plain),
                                                 forge.to_viewer, forge.usable)
             print(f"ISR_COURT_LIGHTS {len(sky['lights'])}", flush=True)
-            # Where the map has the game make its own reflection cubemap: a viewer draws the court's surroundings from there
-            sky["reflections"] = lights.reflection_volumes(level.objects, forge.to_viewer, forge.usable)
             # The map's effect objects (its waterfall): where each plays, its scale and colours
             sky["placedEffects"] = effects.placed(level.objects, effects.settings_of(placed.get_elements() if placed else [], environment.plain),
                                                   forge.to_viewer, forge.usable)
