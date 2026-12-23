@@ -9,7 +9,8 @@ With --dwsg, the level's Dynamic World State globals (dws.py: its sun, dynamic s
 what the game's sky shader draws with. With --display, the game's SDR display grade (display.py: the table its compute
 shader bakes from the two lookup bitmaps) is in it too, as "display". With --beam, the Forge beacons' effect (beams.py: its
 loop, systems and pictures, read from bitm_<id>.bin and bitm_<id>_resource_<n>.bin in the folder) is in it too, as "beam". With --effects, the Forge waterfall's
-effects (effects.py: their systems and flipbooks, from bitm_<id>.bin in the folder) are in it too, as "effects". Needs numpy only."""
+effects (effects.py: their systems and flipbooks, from bitm_<id>.bin in the folder; and, when the folder has them, the
+energy stream's model pmdf_<id>.bin, its layers' prt3_<id>.bin and its bitmaps) are in it too, as "effects". Needs numpy only."""
 import json
 import sys
 from pathlib import Path
@@ -43,14 +44,32 @@ def summary(environment):
     return f"environment written: {sizes}"
 
 
-def beam_tags(folder):
-    """The beam's bitmaps from the dump tool's probe folder: {id: (tag bytes, [resource chunk bytes])}."""
+def bitmap_tags(folder, ids):
+    """Bitmaps from the dump tool's probe folder: {id: (tag bytes, [resource chunk bytes])}."""
     tags = {}
-    for tag_id in beams.BITMAPS.values():
+    for tag_id in ids:
         tag = (folder / f"bitm_{tag_id}.bin").read_bytes()  # NOSONAR
         chunks = [p.read_bytes() for p in sorted(folder.glob(f"bitm_{tag_id}_resource_*.bin"))]  # NOSONAR
         tags[tag_id] = (tag, chunks)
     return tags
+
+
+def beam_tags(folder):
+    """The beam's bitmaps from the dump tool's probe folder."""
+    return bitmap_tags(folder, beams.BITMAPS.values())
+
+
+def stream_tags(folder):
+    """The energy stream's tags from the probe folder (effects.describe_stream's `stream`): its model, its layers' prt3s
+    and the bitmaps its shader samples. None when the folder has no model (a data build from before the stream was
+    probed): the effects are then described without it."""
+    stream = effects.MODELS["energyStream"]
+    model = folder / f"pmdf_{stream['model']}.bin"
+    if not model.is_file():  # NOSONAR: the probe's own output folder, given by the build
+        return None
+    return {"model": model.read_bytes(),  # NOSONAR
+            "layers": {layer["prt3"]: (folder / f"prt3_{layer['prt3']}.bin").read_bytes() for layer in stream["layers"]},  # NOSONAR
+            "bitmaps": bitmap_tags(folder, [i for i in effects.stream_bitmaps() if i not in beams.BITMAPS.values()])}
 
 
 def main(argv):
@@ -74,7 +93,7 @@ def main(argv):
         folder = Path(argv[argv.index("--effects") + 1])
         # NOSONAR below: the probe's own output folder, given by the build
         environment["effects"] = effects.describe({tag_id: (folder / f"bitm_{tag_id}.bin").read_bytes()  # NOSONAR
-                                                   for tag_id, _, _ in effects.BITMAPS.values()}, 3.048)
+                                                   for tag_id, _, _ in effects.BITMAPS.values()}, 3.048, stream_tags(folder))
     if png:
         (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR

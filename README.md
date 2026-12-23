@@ -792,10 +792,20 @@ The long streaks of such a waterfall are neither of those: they are a third obje
 never dies, and the particle is a model (pmdf `279794466`, 7.5 units long, 3 wide) drawn through shdv `106108867`: six
 pictures sliding along it, added to the scene, shown to 200 units (the steam is dropped at 20, the splashes at 57, in
 the game's units whatever the FX scale). `placedEffects` gives it as `energyStream`, and `effects.models` its numbers
-(`effects.MODELS`: bounds, layers, offsets, light and alpha by camera distance, slide rates). The model and its pictures
-are not exported, so a viewer cannot draw it from the file yet. Measured against the game's pictures, not read: the
-model's length stands up the world from the object at 7.5 units x the FX scale, its width along the object's up. Not
-read: its generator system (efge `1363059485`) and the material's own values for the shader's mix of the pictures.
+(`effects.MODELS`: bounds, layers, offsets, light and alpha by camera distance, slide rates). When the `--effects`
+folder holds the model and the layers' prt3s, the entry carries what a viewer needs to draw it: `mesh` (the pmdf's
+compressed, unindexed vertices joined and indexed: positions, texcoords and indices as base64 uint16 with the bounds
+they span; a funnel, 3 units wide at its y -0.58 end and 1.5 at its y 6.93 end), each layer's `material` (shdv
+`106108867`'s `$Globals` as the prt3 holds it: the five sampled pictures' transforms and every switch and strength of
+the pixel shader's mix, shbc `1529962723`) and, in `effects.modelPictures` by bitmap id, the pictures the shader samples
+(512 pixels at most; the two the beam already carries are named in `beamPictures` instead). The constants are the
+prt3's resource block: a tag's section-2 blocks start after all of its tag data (header size + data size), which
+`dws.TagFile.block` now does. The first layer's mix, from those constants: distortion `((d.r x 2 - 1) x 0.025, d.g x
+0.08)` from the distortion map at 4 x 2; colour `saturate(0.4 x Tex_01 ^ 0.15 + Texture_02)` with both layers read at
+uv + 0.1 x distortion (Tex_01 at 1 x 1 offset u 0.5, Texture_02 at 2 x 1.5); alpha that sum's red x `Tex_Alpha` x
+`Tex_Alpha_02` (at 1 x -0.7), neither distorted. Measured against the game's pictures, not read: the model's length
+stands up the world from the object at 7.5 units x the FX scale, its width along the object's up. Not read: its
+generator system (efge `1363059485`).
 Forge colour 10 (the map's secondary colour for it) is black: the table's entry has a name the strings lack and colour
 bytes all zero, so its second layer, tinted by it, adds nothing there.
 

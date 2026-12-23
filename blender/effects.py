@@ -9,10 +9,15 @@ number of its own. Camera-distance properties are given at the distance the game
 clamps the input to 1 for the steam; the splashes' cut-off only applies within a unit of the camera)."""
 import base64
 import math
+import struct
+
+import numpy
 
 import bitmap
 import palettes
-from beams import constant, cubic, function, ranged
+from beams import BITMAPS as BEAM_BITMAPS
+from beams import PICTURE_SIDE, constant, cubic, function, ranged
+from dws import TagFile
 
 # The Forge objects that are these effects (forge_objects.json: global id -> its name in the Forge menu), and the
 # effect each plays (its bloc's effect, marker 0x991df5a2: 0.2 units up the object's up, its x along that up)
@@ -69,7 +74,8 @@ SYSTEMS = {
 # that never dies and does not move (starting and max count 1, "particles live forever", "disable velocity"), billboard
 # style 10 ("local"), and the particle is the model pmdf 279794466 drawn through shdv 106108867: six pictures, four of
 # them (system 1: with two more functions) sliding by "offset v"/"offset u" material functions of period 1 s, added to
-# the scene (blend 9, source x its alpha). Numbers only: the model and its pictures are not exported.
+# the scene (blend 9, source x its alpha). With the model's and the layers' tags (describe's `stream`) the model, the
+# pictures its shader samples and each layer's material constants are in the entry too (STREAM_MATERIAL below).
 # EXACT (tags): everything below but `axes`. `intensity` and `alpha2` are functions of the camera's distance over the
 # effect's range [0, 200] units. `scroll`: cycles a second of each picture's slide, by its index in the material
 # (INFERRED: the function's wave type 6 read as a sawtooth, 0 to -1 or, system 1's second u, 0 to 1).
@@ -105,6 +111,100 @@ MODELS = {
 
 # The flipbooks: bitm id, and the atlas they are laid out in (cell side in pixels, columns)
 BITMAPS = {"steam": (631483598, 256, 4), "splash": (414382808, 256, 2)}
+
+# The energy stream's material: shdv 106108867's `$Globals` as each layer's prt3 holds it ("material constants": 16-byte
+# rows in the tag's resource section, byte offset = row x 16; the names are the DXIL reflection's, pixel shader shbc
+# 1529962723). name: (row, component, kind): f a float, b a switch (an int, on when not 0).
+STREAM_MATERIAL = {
+    "premultipliedAlphaScale": (0, 2, "f"), "unpremultiplyAlpha": (0, 3, "b"),
+    "depthFadeAsVCoord": (1, 0, "b"), "exposureOverride": (1, 2, "b"), "exposureAmount": (1, 3, "f"),
+    "distortTex01": (6, 0, "b"), "distortTex02": (6, 1, "b"),
+    "tex01DistMultiplier": (9, 0, "f"), "tex02DistMultiplier": (9, 1, "f"), "tex01Pow": (9, 2, "f"), "tex01Mult": (9, 3, "f"),
+    "tex02Pow": (10, 0, "f"), "tex02Mult": (10, 1, "f"), "texAlphaPow": (10, 2, "f"), "texAlphaMult": (10, 3, "f"),
+    "distortionXStrength": (13, 0, "f"), "yDistortionPower": (13, 1, "f"),
+    "texAlpha02Pow": (16, 0, "f"), "texAlpha02Mult": (16, 1, "f"),
+    "uvCenterU": (19, 0, "f"), "uvCenterV": (19, 1, "f"), "texAlpha02Polar": (19, 2, "b"), "texAlpha01Polar": (19, 3, "b"),
+    "texDistortPolar": (20, 0, "b"), "tex01Polar": (20, 1, "b"), "tex02Polar": (20, 2, "b"), "tex01RandOffset": (20, 3, "b"),
+    "tex02RandOffset": (21, 0, "b"), "distRandOffset": (21, 1, "b"), "alpha01Rotate": (21, 2, "f"), "alpha01RandOffset": (21, 3, "b"),
+    "alpha01UseAlpha": (22, 0, "b"), "alpha02UseAlpha": (22, 1, "b"), "tex01UseAlpha": (22, 2, "b"), "tex02UseAlpha": (22, 3, "b"),
+    "distortAlpha01": (23, 2, "b"), "alpha01DistMultiplier": (23, 3, "f"),
+    "alpha02Rotate": (24, 0, "f"), "alpha02RandOffset": (24, 1, "b"), "texAlpha01Invert": (24, 2, "b"), "texAlpha02Invert": (24, 3, "b"),
+    "premultipliedAlpha": (25, 0, "b"), "tex02Invert": (25, 1, "b"), "tex01Invert": (25, 2, "b"), "multiplyTexs": (25, 3, "b"),
+    "depthFadeRange": (27, 0, "f"), "depthFadeInvert": (27, 1, "b"), "depthFadeExponent": (27, 2, "f"),
+}
+# Each sampled picture's transform row (uv x its xy + its zw), in the order of a layer's `pictures`: Tex_Alpha, Tex_01,
+# Texture_02, Tex_Distort, Tex_Alpha_02 (the sixth, Palette, is bound but the shader never samples it)
+STREAM_TRANSFORMS = (3, 5, 8, 12, 15)
+STREAM_ROWS = 28
+# pmdf: the model's compression bounds (a block on the main struct's field 80: flags, then the position's x, y and z
+# ranges and the texcoord's u and v ranges as min, max pairs)
+PMDF_COMPRESSION = 80
+
+
+def material(data):
+    """A stream layer's material from its prt3 tag: {"transforms": [[sx, sy, ox, oy] x 5], "constants": {name: value}}.
+    The constants are the tag's first resource block (28 rows of 16 bytes). ValueError for a tag without them."""
+    blocks = TagFile(data).resources()
+    if not blocks or blocks[0][1] < STREAM_ROWS * 16 or blocks[0][0] + blocks[0][1] > len(data):
+        raise ValueError("the tag has no material constants")
+    at = blocks[0][0]
+    constants = {}
+    for name, (row, component, kind) in STREAM_MATERIAL.items():
+        raw = data[at + row * 16 + component * 4:at + row * 16 + component * 4 + 4]
+        constants[name] = struct.unpack("<i", raw)[0] != 0 if kind == "b" else round(struct.unpack("<f", raw)[0], 6)
+    transforms = [[round(v, 6) for v in struct.unpack_from("<4f", data, at + row * 16)] for row in STREAM_TRANSFORMS]
+    return {"transforms": transforms, "constants": constants}
+
+
+def model(data):
+    """A particle model (pmdf) as the viewer's mesh: {"vertices", "positions" (x, y, z), "uvs" (u, v) and "indices", each
+    base64 of little-endian uint16, "bounds" and "uvBounds" ({"min", "max"}: a stored 0..65535 runs from min to max)}.
+    The tag's vertices are compressed to 16 bits and unindexed (a triangle list: positions 8 bytes a vertex in its first
+    resource block, texcoords 4 in its second); equal ones are joined here. ValueError for a tag that is not that."""
+    tag = TagFile(data)
+    compression, buffers = tag.child(PMDF_COMPRESSION), tag.resources()
+    if compression is None or compression[1] < 44 or len(buffers) < 2 or buffers[0][1] % 24 or buffers[1][1] * 2 != buffers[0][1]:
+        raise ValueError("not a compressed, unindexed particle model")
+    x0, x1, y0, y1, z0, z1, u0, u1, v0, v1 = struct.unpack_from("<10f", data, compression[0] + 4)
+    count = buffers[0][1] // 8
+    positions = numpy.frombuffer(data, "<u2", count * 4, buffers[0][0]).reshape(count, 4)[:, :3]
+    uvs = numpy.frombuffer(data, "<u2", count * 2, buffers[1][0]).reshape(count, 2)
+    unique, indices = numpy.unique(numpy.concatenate([positions, uvs], axis=1), axis=0, return_inverse=True)
+
+    def packed(values):
+        return base64.b64encode(numpy.ascontiguousarray(values, "<u2").tobytes()).decode()
+
+    return {"vertices": len(unique), "positions": packed(unique[:, :3]), "uvs": packed(unique[:, 3:]),
+            "indices": packed(indices.reshape(-1)),
+            "bounds": {"min": [round(v, 6) for v in (x0, y0, z0)], "max": [round(v, 6) for v in (x1, y1, z1)]},
+            "uvBounds": {"min": [round(v, 6) for v in (u0, v0)], "max": [round(v, 6) for v in (u1, v1)]}}
+
+
+def stream_bitmaps():
+    """The bitmaps the stream's shader samples (each layer's first five pictures), once each."""
+    return sorted({tag_id for layer in MODELS["energyStream"]["layers"] for tag_id in layer["pictures"][:len(STREAM_TRANSFORMS)]})
+
+
+def describe_stream(stream):
+    """The energy stream's model entry with what its tags give: `stream` {"model": pmdf bytes, "layers": {prt3 id: tag
+    bytes}, "bitmaps": {id: (tag bytes, [resource chunk bytes])}}. -> (the entry, {str(bitmap id): PNG data URI}): the
+    mesh as "mesh", each layer's "material", and the pictures no bigger than the beam's (beams.PICTURE_SIDE). A picture
+    the beam's entry already carries (beams.BITMAPS: the distortion map, the ball's layer) is not written twice: the
+    entry's "beamPictures" names it there ({str(bitmap id): the beam picture's name})."""
+    entry = dict(MODELS["energyStream"], mesh=model(stream["model"]))
+    entry["layers"] = [dict(layer, material=material(stream["layers"][layer["prt3"]])) for layer in entry["layers"]]
+    shared = {tag_id: name for name, tag_id in BEAM_BITMAPS.items()}
+    entry["beamPictures"] = {str(tag_id): shared[tag_id] for tag_id in stream_bitmaps() if tag_id in shared}
+    pictures = {}
+    for tag_id in stream_bitmaps():
+        if tag_id in shared:
+            continue
+        tag, resources = stream["bitmaps"][tag_id]
+        picture = bitmap.decode(tag, resources)
+        if max(picture.shape[:2]) > PICTURE_SIDE:
+            picture = bitmap.shrink(picture, max(picture.shape[:2]) // PICTURE_SIDE)
+        pictures[str(tag_id)] = "data:image/png;base64," + base64.b64encode(bitmap.encode_png(picture)).decode()
+    return entry, pictures
 
 
 def _direction(vector, to_viewer):
@@ -161,14 +261,21 @@ def settings_of(elements, plain):
     return found
 
 
-def describe(tags, meters):
+def describe(tags, meters, stream=None):
     """The environment's "effects" entry: the systems (SYSTEMS), the gravity they fall by, and each flipbook as a PNG data
-    URI (its frames in a grid: `columns` of `cell` pixels), from `tags`: {bitmap id: tag bytes}."""
+    URI (its frames in a grid: `columns` of `cell` pixels), from `tags`: {bitmap id: tag bytes}. With `stream` (see
+    describe_stream) the energy stream's model, materials and pictures ("modelPictures", by bitmap id) too; without, its
+    numbers only."""
     pictures = {}
     for name, (tag_id, cell, columns) in BITMAPS.items():
         frames = bitmap.decode_layers(tags[tag_id])
         png = bitmap.encode_png(bitmap.atlas(frames, cell, columns))
         pictures[name] = {"uri": "data:image/png;base64," + base64.b64encode(png).decode(), "columns": columns,
                           "rows": -(-len(frames) // columns)}
-    return {"unitMeters": meters, "gravity": GRAVITY, "systems": SYSTEMS, "models": MODELS, "pictures": pictures,
+    models, model_pictures = MODELS, {}
+    if stream is not None:
+        entry, model_pictures = describe_stream(stream)
+        models = dict(MODELS, energyStream=entry)
+    return {"unitMeters": meters, "gravity": GRAVITY, "systems": SYSTEMS, "models": models, "pictures": pictures,
+            "modelPictures": model_pictures,
             "source": "effe -590121296 and 807061757 (Forge objects 1694480405, -106979345); see the render README, \"Waterfall\""}
