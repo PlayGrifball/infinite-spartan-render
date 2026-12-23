@@ -2069,6 +2069,12 @@ class Court:
         box = self.box(str(rep["model"]), item.variant) if sides else None
         return pieces(sides, item.scale, box[0], box[1], mesh.location) if box else None
 
+    def mark(self, instance, item, rep, mesh):
+        """Says on a placed telescoping object how court.py is to build its mesh (PIECES), after the bakes."""
+        built = self.pieces(item, rep, mesh)
+        if built:
+            instance[PIECES] = [value for axis in built for value in axis]
+
     def shown(self, item):
         """The representation a map object shows: Ekur's choice, but among several models none of which the variant
         names, the one as big as the runtime geometry the variant does name (Ekur takes the second, so a small rock
@@ -2151,9 +2157,7 @@ class Court:
             # How far from the court it stands, for the size of its pictures (Materials.bake)
             instance["distance"] = ENGINE_UNIT_METERS * ground_distance(
                 (self.blender.moved(item.position, corner, item.scale, quat, shift) for corner in corners(self.blender.box(mesh))), self.centre)
-            built = self.pieces(item, rep, mesh)
-            if built:
-                instance[PIECES] = [value for axis in built for value in axis]
+            self.mark(instance, item, rep, mesh)
             if paints:
                 self.materials.dress(instance, mesh, paints, item.scale)
             self.blender.court.objects.link(instance)
