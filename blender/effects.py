@@ -249,15 +249,20 @@ def placed(objects, settings, to_viewer, usable):
 
 
 def settings_of(elements, plain):
-    """{index: plain #8/#25} for the map file's objects (its #3 elements) that carry FX properties."""
+    """{index: the FX properties} for the map file's objects (its #3 elements) that carry them: #8/#25 is a list of one
+    struct, and the properties are that struct's fields ({field id: value}). An object whose #25 is anything else has
+    none (read as the list itself, `placed` found no field in it and every effect took scale 1 and its default colours)."""
     found = {}
     for index, element in enumerate(elements):
         try:
             block = element.get_by_id(8).get_by_id(25)
         except AttributeError:
             continue
-        if block is not None:
-            found[index] = plain(block)
+        fields = plain(block) if block is not None else None
+        if isinstance(fields, list) and len(fields) == 1:
+            fields = fields[0]
+        if isinstance(fields, dict):
+            found[index] = fields
     return found
 
 
