@@ -28,6 +28,7 @@ import hardlight  # noqa: E402
 import lights  # noqa: E402
 import forge  # noqa: E402
 import post  # noqa: E402
+import retile  # noqa: E402
 import rig  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
@@ -526,6 +527,39 @@ def hard_light_meshes(objects, lights):
     return made
 
 
+def retile_scaled(objects):
+    """The scaled objects that wear a coating get a mesh of their own, its UV0 stretched as their scales stretch each
+    face (retile.retiled): the game repeats a scaled block's swatches by the block's size (the court's floor: square
+    panels an engine unit a side), where a mesh scaled as it is carries them along. Its other layers (UV1, the bake's)
+    stay as they are: the pictures they read unwrap the object whatever its size. How many got one."""
+    count = 0
+    for obj in objects:
+        if obj.type != "MESH" or not retile.scaled(obj.scale) or infinite_coating.UV not in obj.data.uv_layers:
+            continue
+        if not any(slot.material and infinite_coating.coating_of(slot.material.name) is not None for slot in obj.material_slots):
+            continue
+        shared = obj.data.name
+        obj.data = obj.data.copy()
+        mesh = obj.data
+        co = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float32)
+        mesh.vertices.foreach_get("co", co)
+        corners = numpy.empty(len(mesh.loops), dtype=numpy.int32)
+        mesh.loops.foreach_get("vertex_index", corners)
+        starts, totals = (numpy.empty(len(mesh.polygons), dtype=numpy.int32) for _ in range(2))
+        mesh.polygons.foreach_get("loop_start", starts)
+        mesh.polygons.foreach_get("loop_total", totals)
+        layer = mesh.uv_layers[infinite_coating.UV]
+        uv = numpy.empty(len(mesh.loops) * 2, dtype=numpy.float32)
+        layer.data.foreach_get("uv", uv)
+        layer.data.foreach_set("uv", numpy.asarray(
+            retile.retiled(co.reshape(-1, 3)[corners], uv.reshape(-1, 2), starts, totals, tuple(obj.scale)), dtype=numpy.float32).ravel())
+        if shared in coated_meshes:
+            coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
+        count += 1
+    return count
+
+
+print(f"ISR_COURT_RETILED {retile_scaled(list(collection.all_objects))}", flush=True)
 lit_meshes = hard_light_meshes(list(collection.all_objects), list(materials.hard_lights))
 hard_meshes = set().union(*lit_meshes.values()) if lit_meshes else set()
 for mesh in bpy.data.meshes:
