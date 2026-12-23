@@ -146,6 +146,8 @@ def new_material(name, look, pictures=None):
         shader.inputs["Emission Strength"].default_value = 1.0
     if look.alpha < 1:
         material.surface_render_method = "BLENDED"
+    # The file's doubleSided is the opposite of this: a one-sided look shows only its faces toward the viewer
+    material.use_backface_culling = look.one_sided
     for key, image in (pictures or {}).items():
         picture = tree.nodes.new("ShaderNodeTexImage")
         picture.image = image
