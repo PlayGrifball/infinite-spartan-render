@@ -548,12 +548,27 @@ left out:
   wave normal pictures (`waterLayer1_normal_texture`) at `water_normalIntensity`, repeated over the plane. The
   shader's reflection of the sky, refraction, foam, caustics, second wave layer and the waves' motion are left out.
   The shader reads the picture at the world position times its transform (0.15), so it repeats every 20 m.
-- **Rocks**: a rock's shader blends three layers by a mask picture and their heights; its mask shows the third all
-  over, so that layer is the rock: its control picture's gradient channel run through the layer's bottom, middle and
-  top colours (`baseColorTexture`), its roughness channel between `roughness_black` and `roughness_white`
-  (`metallicRoughnessTexture`) and its normal picture (`normalTexture`), repeated over the mesh's own texture
-  coordinates as often as the layer's `uv_scale` says. The other two layers, the rock's own large normal picture and
-  the blend with the terrain under it are left out.
+- **Rocks**: baked whole, as the rock shader's pixel shader works a rock out (read from its bytecode; `forge.rock_surface`
+  writes the sums once, Blender makes a shader node of each and the tests work them out on numbers). A rock has three
+  layers, each a control picture (roughness, occlusion, height, and where along the layer's bottom, middle and top
+  colours the colour is) and a normal picture, repeated over the mesh's first or second texture coordinates
+  `uv_scale` times; a mask picture, read through the second coordinates, whose red says where the second layer lies
+  over the first and whose green where the third lies over both (each against the height under it:
+  `previous_height_influence`, `heightBlendRange`, `height_offset`, `opacity`); and the rock's own normal picture
+  (`macro_normal_map`: the model's sculpted cracks and ledges, in the model's axes, through the second coordinates),
+  which stands for the surface's normal. The second layer's colour, roughness, occlusion, height and normal are mixed
+  with the first's; the third's colour is laid over theirs as a hard light (under a half it multiplies, over it
+  screens: not a mix), its normal turns theirs onto itself, and the whole is turned from the mesh's normal onto the
+  rock's own. The result is baked through the second coordinates (where the rock's own pictures have one place for
+  each place on the rock) into three pictures a rock material: `baseColorTexture`, `normalTexture` (in the tangent
+  frame of those coordinates) and one picture for `occlusionTexture` (red) and `metallicRoughnessTexture` (roughness in
+  green, no metal). They are 1024 px a side for a rock within 60 m of the court, and what fills a view at its distance
+  further out, never under 512; a rock's sizes (Small, Medium, Large) share them, as they share the game's pictures,
+  baked on the one that shows the largest surface. The layers repeat finer than such a picture holds, so the bake reads
+  them scaled down to its own texel size and is itself made at twice the side and scaled down: close up a rock shows
+  less grain than the game's, at a court's distance the same. Left out: the blend with the terrain a rock stands in
+  (`terrain_inheritance_*`, which reads the level's terrain: a court carries none). A rock whose mesh lacks either set of
+  coordinates, or whose material lacks a picture, repeats its third layer alone (colours, roughness, bumps), as before.
 - **Terrain** (a Forge terrain piece): its shader has the same three layers; the third lies over the others at
   full opacity and is made the same way as a rock's. The blend with what it stands on is left out.
 - **Icicles** (a glacier's hanging rocks): a rock's shader with a fourth layer. Its mask picture shows the third all

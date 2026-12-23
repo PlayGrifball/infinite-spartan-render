@@ -130,6 +130,17 @@ BAKE_UV = "bake"
 COLOUR, EMISSION = "Base Color", "Emission Color"
 
 
+def occlusion(tree):
+    """Where a material's occlusion goes: the input of the node group the glTF exporter reads it from."""
+    group = bpy.data.node_groups.get("glTF Material Output")
+    if group is None:
+        group = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
+        group.interface.new_socket("Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
+    node = tree.nodes.new("ShaderNodeGroup")
+    node.node_tree = group
+    return node.inputs["Occlusion"]
+
+
 def new_material(name, look, pictures=None):
     """A glTF-exportable material: a Principled BSDF with the look's factors and, for a baked one, its pictures read
     through the bake's texture coordinates."""
@@ -152,6 +163,20 @@ def new_material(name, look, pictures=None):
         coordinates = tree.nodes.new("ShaderNodeUVMap")
         coordinates.uv_map = BAKE_UV
         tree.links.new(coordinates.outputs["UV"], picture.inputs["Vector"])
+        if key == "Normal":
+            bumps = tree.nodes.new("ShaderNodeNormalMap")
+            bumps.uv_map = BAKE_UV
+            tree.links.new(picture.outputs["Color"], bumps.inputs["Color"])
+            tree.links.new(bumps.outputs["Normal"], shader.inputs[key])
+            continue
+        if key == "Roughness":
+            # One picture, as glTF reads it: occlusion in red, roughness in green, metal in blue
+            split = tree.nodes.new("ShaderNodeSeparateColor")
+            tree.links.new(picture.outputs["Color"], split.inputs["Color"])
+            tree.links.new(split.outputs["Green"], shader.inputs["Roughness"])
+            tree.links.new(split.outputs["Blue"], shader.inputs["Metallic"])
+            tree.links.new(split.outputs["Red"], occlusion(tree))
+            continue
         tree.links.new(picture.outputs["Color"], shader.inputs[key])
         if key == EMISSION:
             shader.inputs["Emission Strength"].default_value = 1.0
@@ -335,7 +360,7 @@ def coating(mesh, graph):
     return index
 
 
-def bake_pass(mesh, kind, space, side, work):
+def bake_pass(mesh, kind, space, side, work, margin=4):
     """One bake of a mesh's materials into a new picture of `work` px a side, through its bake coordinates, scaled
     down to `side`: texels no island of a small picture covers are not left black."""
     image = bpy.data.images.new(f"{mesh.name} {kind}", work, work, alpha=False)
@@ -350,7 +375,7 @@ def bake_pass(mesh, kind, space, side, work):
     # The colour pass of a metal is black: its base colour is baked with metal off
     restore = rig.metal_off(trees) if kind == "DIFFUSE" else (lambda: None)
     try:
-        bpy.ops.object.bake(type=kind, margin=4, margin_type="EXTEND", **({"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {}))
+        bpy.ops.object.bake(type=kind, margin=margin, margin_type="EXTEND", **({"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {}))
     finally:
         restore()
         for tree, node in targets:
@@ -393,6 +418,176 @@ def bake(mesh, slots, side, glow, work=None):
             pictures[EMISSION] = emission[0]
         else:
             bpy.data.images.remove(emission[0])
+    return pictures
+
+
+
+# A rock baked whole (forge.Rock): the game's two sets of coordinates, which its pictures are read through; its
+# pictures are baked through the second (its own normal picture's, one place for each place on the rock), at
+# ROCK_WORK times the side they keep (a bake reads one texel a pixel: scaled down, the repeated layers are smooth),
+# with a margin wide enough for the smaller copies a viewer draws far off.
+ROCK_UVS = ("UV0", "UV1")
+ROCK_WORK, ROCK_MARGIN = 2, 16
+BUMPS, ROUGH = "Normal", "Roughness"
+rock_pictures = {}
+
+
+def rock_ready(mesh):
+    return all(name in mesh.data.uv_layers for name in ROCK_UVS)
+
+
+def rock_coordinates(instance):
+    """A rock's mesh gets the bake's coordinates: its second set's, once for all the objects that share it."""
+    data = instance.data
+    if BAKE_UV in data.uv_layers:
+        return
+    uv = numpy.empty(len(data.loops) * 2, dtype=numpy.float32)
+    data.uv_layers[ROCK_UVS[1]].data.foreach_get("uv", uv)
+    data.uv_layers.new(name=BAKE_UV, do_init=False).data.foreach_set("uv", uv)
+
+
+def rock_picture(path, side=None):
+    """One of the game's pictures as a rock's shader reads it: its channels as stored (none weighed by its alpha),
+    scaled down to `side` when it is larger."""
+    if (path, side) not in rock_pictures:
+        image = bpy.data.images.load(path)
+        image.colorspace_settings.name = "Non-Color"
+        image.alpha_mode = "CHANNEL_PACKED"
+        if side and max(image.size) > side:
+            image.scale(min(side, image.size[0]), min(side, image.size[1]))
+        rock_pictures[(path, side)] = image
+    return rock_pictures[(path, side)]
+
+
+def rock_material(rock, work):
+    """The Blender material of a rock as its shader draws it: a node for each step of forge.rock_surface. Its base
+    colour, normal and roughness feed a Principled BSDF; its occlusion, roughness and (no) metal are its emission,
+    for the one pass that bakes the three."""
+    material = bpy.data.materials.new(f"rock {len(bpy.data.materials)}")
+    material.use_nodes = True
+    tree = material.node_tree
+    nodes, links = tree.nodes, tree.links
+    shader = nodes["Principled BSDF"]
+    sums, surface = forge.rock_surface(rock)
+    made, read = [], {}
+
+    def coordinates(second, frame):
+        source = nodes.new("ShaderNodeUVMap")
+        source.uv_map = ROCK_UVS[1 if second else 0]
+        times, plus = forge.repeats(*frame)
+        placed = nodes.new("ShaderNodeMapping")
+        placed.inputs["Scale"].default_value = (*times, 1.0)
+        placed.inputs["Location"].default_value = (*plus, 0.0)
+        links.new(source.outputs["UV"], placed.inputs["Vector"])
+        return placed.outputs["Vector"]
+
+    def picture(which):
+        """A picture's node and its channels apart: the control and normal pictures of a layer, the mask, the rock's own normals."""
+        if which not in read:
+            kind, layer = which[0], rock.layers[which[1]] if len(which) > 1 else None
+            node = nodes.new("ShaderNodeTexImage")
+            if layer is None:
+                node.image = rock_picture(rock.mask if kind == forge.MASK else rock.macro)
+                links.new(coordinates(True, ((1.0, 1.0), (0.0, 0.0))), node.inputs["Vector"])
+            else:
+                frame = layer.frame if kind == forge.CONTROL else layer.bumps_frame
+                path = layer.control if kind == forge.CONTROL else layer.bumps
+                source = max(rock_picture(path).size)
+                node.image = rock_picture(path, forge.rock_picture_side(work, source, max(frame[0])))
+                links.new(coordinates(layer.second, frame), node.inputs["Vector"])
+            split = nodes.new("ShaderNodeSeparateColor")
+            links.new(node.outputs["Color"], split.inputs["Color"])
+            read[which] = (node, split)
+        return read[which]
+
+    def vector(*parts):
+        joined = nodes.new("ShaderNodeCombineXYZ")
+        for socket, part in zip(joined.inputs, parts):
+            links.new(part, socket)
+        return joined.outputs["Vector"]
+
+    def apart(source):
+        split = nodes.new("ShaderNodeSeparateXYZ")
+        links.new(source, split.inputs["Vector"])
+        return split.outputs
+
+    def math(operation, *inputs):
+        node = nodes.new("ShaderNodeMath")
+        node.operation = operation
+        for socket, source in zip(node.inputs, inputs):
+            links.new(source, socket)
+        return node.outputs["Value"]
+
+    maths = {"add": "ADD", "sub": "SUBTRACT", "mul": "MULTIPLY", "div": "DIVIDE", "below": "LESS_THAN", "root": "SQRT"}
+    for operation, *arguments in sums.steps:
+        if operation == "value":
+            node = nodes.new("ShaderNodeValue")
+            node.outputs["Value"].default_value = arguments[0]
+            made.append(node.outputs["Value"])
+        elif operation == "picture":
+            node, split = picture(arguments[0])
+            made.append(node.outputs["Alpha"] if arguments[1] == 3 else split.outputs[arguments[1]])
+        elif operation == forge.SURFACE:
+            made.append(apart(nodes.new("ShaderNodeNewGeometry").outputs["Normal"]))
+        elif operation == forge.MACRO:
+            # The picture stores the model's x, y and z as 0..1; the object carries them into the world
+            signed = nodes.new("ShaderNodeVectorMath")
+            signed.operation = "MULTIPLY_ADD"
+            signed.inputs[1].default_value, signed.inputs[2].default_value = (2.0, 2.0, 2.0), (-1.0, -1.0, -1.0)
+            links.new(picture((forge.MACRO,))[0].outputs["Color"], signed.inputs[0])
+            world = nodes.new("ShaderNodeVectorTransform")
+            world.vector_type, world.convert_from, world.convert_to = "VECTOR", "OBJECT", "WORLD"
+            links.new(signed.outputs["Vector"], world.inputs["Vector"])
+            unit = nodes.new("ShaderNodeVectorMath")
+            unit.operation = "NORMALIZE"
+            links.new(world.outputs["Vector"], unit.inputs[0])
+            made.append(apart(unit.outputs["Vector"]))
+        elif operation == "frame":
+            # A tangent normal as a normal picture's colour, through the frame of the coordinates its layer is read through
+            stored = nodes.new("ShaderNodeVectorMath")
+            stored.operation = "MULTIPLY_ADD"
+            stored.inputs[1].default_value, stored.inputs[2].default_value = (0.5, 0.5, 0.5), (0.5, 0.5, 0.5)
+            links.new(vector(*(made[i] for i in arguments[1:])), stored.inputs[0])
+            bumps = nodes.new("ShaderNodeNormalMap")
+            bumps.uv_map = ROCK_UVS[1 if rock.layers[arguments[0]].second else 0]
+            links.new(stored.outputs["Vector"], bumps.inputs["Color"])
+            made.append(apart(bumps.outputs["Normal"]))
+        elif operation == "part":
+            made.append(made[arguments[0]][arguments[1]])
+        elif operation == "sat":
+            node = nodes.new("ShaderNodeClamp")
+            links.new(made[arguments[0]], node.inputs["Value"])
+            made.append(node.outputs["Result"])
+        else:
+            made.append(math(maths[operation], *(made[i] for i in arguments)))
+    links.new(vector(*(made[i] for i in surface.colour)), shader.inputs[COLOUR])
+    unit = nodes.new("ShaderNodeVectorMath")
+    unit.operation = "NORMALIZE"
+    links.new(vector(*(made[i] for i in surface.normal)), unit.inputs[0])
+    links.new(unit.outputs["Vector"], shader.inputs["Normal"])
+    links.new(made[surface.rough], shader.inputs["Roughness"])
+    zero = nodes.new("ShaderNodeValue")
+    zero.outputs["Value"].default_value = 0.0
+    links.new(vector(made[surface.shade], made[surface.rough], zero.outputs["Value"]), shader.inputs[EMISSION])
+    shader.inputs["Emission Strength"].default_value = 1.0
+    return material
+
+
+def bake_rock(mesh, slot, rock, side):
+    """A rock's pictures, baked on one of its meshes through its second coordinates: its colours, its normals (in
+    the tangent frame of those coordinates) and, in one picture, its occlusion (red), roughness (green) and metal
+    (blue, none), by the Principled input each feeds."""
+    rock_coordinates(mesh)
+    rig.bake_layer(mesh.data.uv_layers, BAKE_UV)
+    while len(mesh.material_slots) <= slot:
+        mesh.data.materials.append(None)
+    material = rock_material(rock, side * ROCK_WORK)
+    for index, worn in enumerate(mesh.material_slots):
+        worn.material = material if index == slot else blank
+    select_only(mesh)
+    pictures = {}
+    for key, kind, space in ((COLOUR, "DIFFUSE", "sRGB"), (BUMPS, "NORMAL", "Non-Color"), (ROUGH, "EMIT", "Non-Color")):
+        rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({key: bake_pass(mesh, kind, space, side, side * ROCK_WORK, ROCK_MARGIN)}))
     return pictures
 
 
@@ -456,7 +651,8 @@ phase("map")
 
 materials = forge.Materials(DATA, catalog.get("root_categories"), level.materials, SimpleNamespace(
     image_mean=image_mean, new_material=new_material, new_tiled=new_tiled, tile=tile, paint=paint, areas=areas, bake=bake,
-    any_region=constants.ANY_REGION, coating=coating))
+    any_region=constants.ANY_REGION, coating=coating,
+    rock_ready=rock_ready, rock_coordinates=rock_coordinates, bake_rock=bake_rock))
 court = forge.Court(DATA, definitions, SimpleNamespace(
     import_model=lambda path: ModelImporter().start_import(path, bones=False),
     new_object=bpy.data.objects.new, masters=masters, court=collection, box=box, measures=forge.load_measures(MEASURES),
@@ -483,7 +679,7 @@ if problem:
 for line in tally.notes():
     print(line, flush=True)
 # Before any picture is baked: the bake is what takes the time and the memory
-pictures, pixels = forge.bake_plan(materials.skins.values())
+pictures, pixels = (sum(counts) for counts in zip(forge.bake_plan(materials.skins.values()), forge.rock_plan(materials.stones.values())))
 print(f"Pictures to bake: {pictures} pixels: {pixels}", flush=True)
 for line in forge.coarsest(materials.skins.values()):
     print(line, flush=True)
