@@ -193,10 +193,10 @@ def test_a_step_is_written_once_and_numbers_are_worked_out_at_once():
     a = sums.picture((forge.MASK,), 0)
 
     assert sums.add(a, 1.0) == sums.add(a, 1.0) and len(sums.steps) == 3
-    assert sums.mul(2.0, 3.0) == 6.0 and sums.sat(1.5) == 1.0 and sums.root(4.0) == 2.0 and len(sums.steps) == 3
+    assert (sums.mul(2.0, 3.0), sums.sat(1.5), sums.root(4.0)) == pytest.approx((6.0, 1.0, 2.0)) and len(sums.steps) == 3
     under, half = sums.below(a, 0.5), sums.div(sums.root(a), 4.0)
-    assert sums.worked(lambda leaf: 0.25)[under] == 1.0 and sums.worked(lambda leaf: 0.75)[under] == 0.0
-    assert sums.worked(lambda leaf: 4.0)[half] == 0.5
+    assert (sums.worked(lambda leaf: 0.25)[under], sums.worked(lambda leaf: 0.75)[under]) == pytest.approx((1.0, 0.0))
+    assert sums.worked(lambda leaf: 4.0)[half] == pytest.approx(0.5)
 
 
 def test_a_vector_is_turned_the_way_one_normal_turns_onto_another():

@@ -1729,6 +1729,12 @@ class Materials:
         self.blender.tile(instance, paint.tiles, scale)
         return self.material(paint.look, tiles=paint.tiles)
 
+    def whole_rock(self, mesh, paints):
+        """Whether a mesh's rock is baked whole: every material it shows is a rock read whole, and the mesh has the
+        coordinates for it (a Blender that bakes no rocks has none)."""
+        ready = getattr(self.blender, "rock_ready", None)
+        return ready is not None and all(paint is None or paint.rock is not None for paint in paints) and ready(mesh)
+
     def dress(self, instance, mesh, paints, scale):
         """Paints an instance of a mesh, slot by slot, on its object: the mesh stays shared by objects of other
         materials. A flat slot is painted now, a baked one once its picture is (bake); a decal beside materials that
@@ -1737,9 +1743,7 @@ class Materials:
         look. The surface of each is counted for the report."""
         areas = list(self.blender.areas(mesh, scale))
         skinned = any(paint is not None and paint.graph is not None for paint in paints)
-        # A rock is baked whole when every material its mesh shows is one and the mesh has the coordinates for it
-        ready = getattr(self.blender, "rock_ready", None)
-        whole = ready is not None and all(paint is None or paint.rock is not None for paint in paints) and ready(mesh)
+        whole = self.whole_rock(mesh, paints)
         baked = {}
         for slot, paint in enumerate(paints):
             area = areas[slot] if slot < len(areas) else 0.0
@@ -1780,14 +1784,17 @@ class Materials:
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.paint(instance, slot, self.material(paint.look, pictures, number, coating=coatings[slot]))
+        self.bake_rocks()
+        return len(baked_skins(self.skins.values()))
+
+    def bake_rocks(self):
+        """Bakes each rock's pictures on the mesh that shows most of it, and paints every object that wears it."""
         for number, stone in enumerate(self.stones.values()):
             mesh, slot = stone.baked()
-            pictures = self.blender.bake_rock(mesh, slot, stone.paint.rock, stone.side())
-            material = self.material(stone.paint.look, pictures, f"r{number}")
+            material = self.material(stone.paint.look, self.blender.bake_rock(mesh, slot, stone.paint.rock, stone.side()), f"r{number}")
             for instance, at in stone.instances():
                 self.blender.rock_coordinates(instance)
                 self.blender.paint(instance, at, material)
-        return len(baked_skins(self.skins.values()))
 
     def coating(self, mesh, graph):
         """The index of the coating a baked slot of `mesh` wears (Blender's coating(mesh, graph): the coating Ekur's graph
