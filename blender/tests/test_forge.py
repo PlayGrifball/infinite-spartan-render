@@ -572,6 +572,36 @@ def test_a_colour_that_is_not_one_of_the_palettes_keeps_the_swatchs_own(color):
     assert forge.forge_layer(None, choice(55, color=color), SWATCHES, PALETTE)["mid_color"] == [1.0, 0.0, 0.0]
 
 
+def test_a_layers_stored_colour_paints_it_whatever_its_index():
+    custom = SimpleNamespace(**vars(choice(55, color=255)), rgb=(0.0, 0.5, 1.0))
+    assert forge.forge_layer(None, custom, SWATCHES, PALETTE)["mid_color"] == pytest.approx((0.0, 0.5, 1.0)), "a custom colour"
+    half = SimpleNamespace(**vars(choice(55, color=255, intensity=0.5)), rgb=(0.0, 0.5, 1.0))
+    assert forge.forge_layer(None, half, SWATCHES, PALETTE)["mid_color"] == pytest.approx((0.5, 0.25, 0.5))
+    none = SimpleNamespace(**vars(choice(55, color=254)), rgb=None)
+    assert forge.forge_layer(None, none, SWATCHES, PALETTE)["mid_color"] == [1.0, 0.0, 0.0], "index 254 stores no colour"
+    indexed = SimpleNamespace(**vars(choice(55, color=1)), rgb=None)
+    assert forge.forge_layer(None, indexed, SWATCHES, PALETTE)["mid_color"] == pytest.approx((0.0, 0.0, 1.0)), "the palette's, without one stored"
+
+
+def test_the_maps_file_gives_each_layer_of_its_materials_its_stored_colour():
+    # The map file's #8 elements as plain data: the id in #1/#0, the layers in #3..#6, a layer's colour in #2 (a zero left out)
+    records = [
+        {1: {0: -17}, 3: {1: {0: 55}, 2: {0: 0.25, 1: 0.5, 2: 0.75}, 10: 255}, 4: {1: {0: 56}, 2: {1: 0.5, 2: 1.0}, 10: 61},
+         5: {1: {0: 56}, 2: [], 10: 254}, 6: {1: [], 2: [], 10: 255}},
+        {1: {0: 9}, 4: {2: {0: 1.0, 1: 1.0, 2: 1.0}}},
+        {1: []}, "not a material",
+    ]
+
+    colours = forge.stored_colours(records, lambda record: record)
+
+    assert colours == {-17: [(0.25, 0.5, 0.75), (0.0, 0.5, 1.0), None, None], 9: [(1.0, 1.0, 1.0)]}
+    materials = [SimpleNamespace(name=-17, layers=[choice(55), choice(56), choice(56), choice(0)]), SimpleNamespace(name=3, layers=[choice(55)])]
+    forge.colour_layers(materials, colours)
+    assert [layer.rgb for layer in materials[0].layers] == [(0.25, 0.5, 0.75), (0.0, 0.5, 1.0), None, None]
+    assert not hasattr(materials[1].layers[0], "rgb"), "a material the file does not describe keeps Ekur's reading"
+    assert forge.stored_colours(None, lambda record: record) == {}
+
+
 def test_a_maps_layer_scales_the_roughness_and_can_force_metal_on_or_off():
     rough = forge.forge_layer(None, choice(55, roughness=0.5), SWATCHES, PALETTE)
 
@@ -947,6 +977,23 @@ def test_a_near_baked_surface_wears_a_material_named_for_its_coating_and_a_far_o
         "a coating's material is its skin's, named for the coating; one the graph has none of, or a far one, is the bake's"
     assert paints.asked == [("wall", 900), ("wall", 901)], "a far surface's coating is not read"
     assert [forge.coated(d) for d in (0.0, forge.NEAR_METERS, forge.NEAR_METERS + 0.1)] == [True, True, False]
+
+
+def test_a_far_surface_that_fills_a_view_wears_its_coating_too(tmp_path):
+    # A tower's 14,000 m2, 113 m off, is as large there as the largest picture a far surface may have; a block's 400 m2 is not
+    assert forge.coated(113.0, 14000.0) and forge.fills_view(14000.0, 113.0)
+    assert not forge.coated(113.0, 400.0) and not forge.coated(113.0) and not forge.coated(113.0, 0.0)
+    assert forge.fills_view(100.0, 20.0) and not forge.fills_view(100.0, 20.1) and not forge.fills_view(100.0, 0.0)
+    paints = Coated(surface={"tower": [14000.0], "block": [400.0]})
+    placed, materials, _ = dressed(tmp_path, paints, [Thing("tower", materials=["5"]), Thing("block", materials=["5"])], [(900, 1.0), (900, 1.0)])
+    for instance in placed:
+        instance["distance"] = 113.0
+
+    materials.bake()
+
+    assert sorted({material.name for _, _, material in paints.painted}) == ["court-ffffff-r40-m00-t0|coating:0", "court-ffffff-r40-m00-t1"], \
+        "the tower's material is named for its coating, the block's is its bake's"
+    assert paints.asked == [("tower", 900)], "the block's coating is not read"
 
 
 def test_a_blender_without_coatings_bakes_as_it_did(tmp_path):

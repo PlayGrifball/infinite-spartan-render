@@ -239,8 +239,10 @@ The pictures are Ekur's own files, scaled: masks at 512, normal maps at 1024 and
 light model is a desktop's: a phone takes its copy, which has no coating). Normal maps are JPEG; masks and swatch patterns
 stay PNG, their channels being data each of their own that JPEG's colour subsampling would blur together.
 
-A court carries the coatings of its baked surfaces whose nearest object stands within 60 m of the court's centre
-(`forge.coated`): a Forge block is the layered shader too, and its look is mostly a swatch the game repeats about once a
+A court carries the coatings of its baked surfaces whose nearest object stands within 60 m of the court's centre, and
+of those further out that fill a view from the court (`forge.coated`, `forge.fills_view`: a surface that earns the
+largest picture a far surface may have, as wide as half its distance; a map's towers, 117 m tall and 113 m off, whose
+engraved panels are a swatch's normal map the game repeats over them, which no bake of them holds): a Forge block is the layered shader too, and its look is mostly a swatch the game repeats about once a
 meter (the floor's tiles, each with its groove), which a bake of a floor 94 m long spreads a few texels over and draws as
 one flat grey. A Forge object's own pictures (masks, ASG, normal map) unwrap all of it once through its `UV1`, which
 Ekur's Forge import makes the layer a material reads; its swatches name `UV0`. So a coated court mesh keeps `UV0`,
@@ -510,7 +512,9 @@ says `ISR_COURT_PICTURES` (pictures by side, with their decoded size) and `ISR_C
 not; nothing is given a made-up colour. Ekur builds a shader graph for a layered material (most Forge objects: up to
 seven swatch layers spread by mask pictures), a layered level material and one of a single colour picture.
 `court.py` has Ekur build that graph in the style the object names, repainted by the map's own material for the object
-(its swatches, palette colours, roughness, forced metal, grime and scratches), and bakes its colours into a picture
+(its swatches, each layer's colour as the map's file stores it (red, green and blue beside the palette's index, in the
+material's `#3`..`#6` layers' `#2`: a custom colour, index 255, is nowhere else, and Ekur reads the index alone; index
+254 stores none and keeps the swatch's own), roughness, forced metal, grime and scratches), and bakes its colours into a picture
 (Cycles, one sample, no light): one for each mesh in each set of materials objects show it in, shared by all of
 them. A picture is a JPEG of 64 to 512 px a side (32 texels a meter of the largest object that shows it, at most the budget of its distance, see below), read
 through `TEXCOORD_0`, a fresh unwrap of the mesh (the game's own coordinates tile and overlap); a mesh with no baked
