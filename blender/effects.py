@@ -53,7 +53,7 @@ SYSTEMS = {
                   "fB": [cubic(0.2975, -69.632, 30.2019, 0.539166, 0), cubic(0.505, 0, 0, 0, 1), cubic(1e30, 14.8506, -33.9726, 22.9712, -3.84916)],
                   "fA": [cubic(0.3325, -29.3798, 14.6532, 0, 0), cubic(0.5525, 0, 0, 0, 0.54), cubic(1e30, 12.0516, -28.0652, 19.9755, -3.96196)]},
         "fades": {"nearCutoff": 0.2, "nearRange": 1.0, "farRange": 15.0, "farCutoff": 20.0}, "lodDropDistance": 20.0,
-        "picture": "steam", "frames": 15, "frameIndex": 0, "animationRate": 0.4, "blend": "alpha",
+        "depthFade": 1.0, "picture": "steam", "frames": 15, "frameIndex": 0, "animationRate": 0.4, "blend": "alpha",
     },
     "splashes": {
         "effect": 807061757, "prt3": -1301286196, "loop": 4.0, "color": "primary",
@@ -68,7 +68,7 @@ SYSTEMS = {
         "alpha": function(0, 1, [cubic(0.465, -19.8917, 13.8744, 0, 0), cubic(0.738333, 10.6718, -24.3628, 15.7348, -2.12185),
                                  cubic(1e30, 16.212, -36.9453, 25.2546, -4.52128)]),
         "fades": {"nearCutoff": 1.0, "nearRange": 1.5, "farRange": 50.0, "farCutoff": 55.0}, "lodDropDistance": 57.0,
-        "picture": "splash", "frames": 2, "frameIndex": 0.75, "animationRate": 0, "blend": "additive",
+        "depthFade": 0.25, "picture": "splash", "frames": 2, "frameIndex": 0.75, "animationRate": 0, "blend": "additive",
     },
     "birds": {
         "effect": -1324560775, "prt3": 1325925273, "color": "primary",
@@ -81,13 +81,13 @@ SYSTEMS = {
         # bird's age, mixed between its two phases by a number of the bird's own (the shader's function 10, up to 1.75: past b)
         "acceleration": {"a": [0.0, -1.0, 1.25], "b": [0.25, -0.25, 0.0], "phases": [0.5, 0.75]},
         "size": ranged(1.0, 0.5), "scale": function(0, 0.2, [cubic(1e30, -1.44393, -10.079879, 11.523809, 0)], clamp=False),
-        # The sprite stands along its way ("parallel to direction"): a bird level in the picture flies level when it climbs
-        # (MEASURED: thirteen birds in three in-game pictures)
+        # The sprite lies along its way ("parallel to direction"), the picture's left ahead: the particle vertex shader lays the
+        # picture's right along the velocity, and the material turns the picture half round (its texture transform is -1, -1)
         "billboard": "velocity",
         "intensity": ranged(1.5, 0.5), "tint": {"a": [1.0, 1.0, 1.0], "b": [0.226966, 0.226966, 0.226966]},
         "alpha": constant(1.0), "alphaWhite": ranged(1.0, 0.25),
         "fades": {"nearCutoff": 10.0, "nearRange": 20.0, "farRange": 200.0, "farCutoff": 250.0}, "lodDropDistance": 150.0,
-        "picture": "birds", "frames": 16, "frameIndex": ranged(0.0, 1.0), "animationRate": ranged(1.1, 2.4), "blend": "alpha",
+        "depthFade": 0.25, "exposureAmount": 0.3, "picture": "birds", "frames": 16, "frameIndex": ranged(0.0, 1.0), "animationRate": ranged(1.1, 2.4), "blend": "alpha",
     },
 }
 
@@ -139,7 +139,7 @@ BITMAPS = {"steam": (631483598, 256, 4), "splash": (414382808, 256, 2), "birds":
 # 1529962723). name: (row, component, kind): f a float, b a switch (an int, on when not 0).
 STREAM_MATERIAL = {
     "premultipliedAlphaScale": (0, 2, "f"), "unpremultiplyAlpha": (0, 3, "b"),
-    "depthFadeAsVCoord": (1, 0, "b"), "exposureOverride": (1, 2, "b"), "exposureAmount": (1, 3, "f"),
+    "depthFadeRange": (27, 0, "f"), "depthFadeAsVCoord": (1, 0, "b"), "exposureOverride": (1, 2, "b"), "exposureAmount": (1, 3, "f"),
     "distortTex01": (6, 0, "b"), "distortTex02": (6, 1, "b"),
     "tex01DistMultiplier": (9, 0, "f"), "tex02DistMultiplier": (9, 1, "f"), "tex01Pow": (9, 2, "f"), "tex01Mult": (9, 3, "f"),
     "tex02Pow": (10, 0, "f"), "tex02Mult": (10, 1, "f"), "texAlphaPow": (10, 2, "f"), "texAlphaMult": (10, 3, "f"),

@@ -133,6 +133,12 @@ def test_the_birds_are_placed_white_and_their_flipbook_is_left_out_when_the_prob
     assert (newer["pictures"]["birds"]["columns"], newer["pictures"]["birds"]["rows"]) == (4, 4)
 
 
+def test_every_effect_says_how_softly_it_meets_what_stands_behind_it():
+    assert {name: system["depthFade"] for name, system in effects.SYSTEMS.items()} == {"steamFalling": 1.0, "splashes": 0.25, "birds": 0.25}
+    assert effects.STREAM_MATERIAL["depthFadeRange"] == (27, 0, "f") and effects.STREAM_ROWS > 27
+    assert effects.SYSTEMS["birds"]["exposureAmount"] == 0.3
+
+
 def test_a_probe_from_before_the_birds_still_gives_the_other_flipbooks(tmp_path):
     for tag_id in (631483598, 414382808):
         (tmp_path / f"bitm_{tag_id}.bin").write_bytes(b"tag")
