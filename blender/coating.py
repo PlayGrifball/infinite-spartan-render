@@ -311,7 +311,7 @@ def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb,
     its pictures as textures (image_bytes(name, kind) -> PNG or JPEG bytes or None; kind: "mask", "normal", "swatch" or
     "swatchNormal", or "once") and `uv_set`, the TEXCOORD set they are read through (texcoord); and `swatch_set`, the one its
     swatches are, where that is another (a Forge object's: FORGE_UV, UV), as swatchTexCoord; and `grime_set`, the one the
-    grime of the scaled ones among them is (GRIME_UV), as grimeTexCoord, for a coating that shows grime. `once`: the
+    grime of the scaled ones among them is (GRIME_UV), as grimeTexCoord: with or without grime, it says how they are stretched. `once`: the
     coatings whose grime's normal map is a picture of the kind "once" (Table.once). Unchanged when no material wears
     one, or there is no such set."""
     if uv_set is None:
@@ -327,7 +327,7 @@ def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb,
         material.setdefault("extensions", {})[EXTENSION] = _extension(embed, coating, k in once, {
             "texCoord": uv_set,
             "swatchTexCoord": swatch_set if swatch_set != uv_set else None,
-            "grimeTexCoord": grime_set if coating["grime"] > 0 else None,
+            "grimeTexCoord": grime_set,
         })
         used = True
     if not used:
