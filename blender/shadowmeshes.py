@@ -5,9 +5,10 @@ seen ("mesh is custom shadow caster", its level of detail marked as a shadow pro
 the 8,412 one sees, a tree's a few hundred. Ekur leaves them out of its model files, so a data build reads them from the
 model tags the dump tool's probe writes:
 
-    python shadowmeshes.py <probe tags folder> <data folder>
+    python shadowmeshes.py <probe tags folder> <data folder> [<model names>]
 
-which writes <data folder>/shadows/<model>.json for every model that has any:
+which writes <data folder>/shadows/<model>.json for every model that has any, called as the folder calls the model itself: its
+tag's id, or the name the dump tool's list of model names (lines of "<id>:<name>") has for it:
 {"<region>_<permutation>": [{"positions", "indices", "min", "max"}]}: base64 of little-endian uint16 (a position's 0..65535
 runs from min to max, in the model's own units and axes; three indices a triangle).
 
@@ -213,6 +214,8 @@ def mark(document, names):
 
 def main(argv):
     tags, out = Path(argv[1]), Path(argv[2], FOLDER)
+    listed = Path(argv[3]).read_text().splitlines() if len(argv) > 3 else []  # NOSONAR: the build's own list
+    names = dict(line.strip().split(":", 1) for line in listed if ":" in line)
     out.mkdir(parents=True, exist_ok=True)  # NOSONAR: the build's own output folder
     models = written = 0
     for path in sorted(tags.glob("mode_*.bin")):  # NOSONAR: the probe's own output folder
@@ -226,7 +229,8 @@ def main(argv):
             print(f"SHADOWS {path.stem} not read: {e}")
             continue
         if found:
-            (out / f"{path.stem.removeprefix('mode_')}.json").write_text(json.dumps(found, sort_keys=True))
+            model = path.stem.removeprefix("mode_")
+            (out / f"{names.get(model, model)}.json").write_text(json.dumps(found, sort_keys=True))
             written += 1
     print(f"SHADOWS {written} of {models} models have shadow meshes")
 

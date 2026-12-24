@@ -121,6 +121,10 @@ def test_the_build_writes_a_file_a_model_that_has_any(tmp_path, capsys):
     assert list(shadowmeshes.load(tmp_path, "-12")) == ["77_1"]
     assert shadowmeshes.load(tmp_path, "13") == {}
     assert "SHADOWS 1 of 3 models" in capsys.readouterr().out
+    # A model the dump tool has a name for is called by it in the data folder
+    (tmp_path / "names.txt").write_text("-12:fo_rock\r\n13:fo_glass\n\n")
+    shadowmeshes.main(["shadowmeshes.py", str(tags), str(tmp_path / "named"), str(tmp_path / "names.txt")])
+    assert [p.name for p in (tmp_path / "named" / "shadows").iterdir()] == ["fo_rock.json"]
 
 
 class Placed(dict):

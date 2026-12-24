@@ -785,7 +785,7 @@ light bridges the output of the dumper's research mode in `probe/` (`materials/`
 dumper with `--probe-shader` for each of -1926097993, -1266602220, 2066876511, 2123813020, 1266253794, 1814234000,
 1924643363, -584670765 (foliage), -1575736814 (terrain) and -1837796922 (icicles), `--probe-depth 0` and the data folder as its `--save-path` writes.
 What is missing of these makes a material neutral grey, not the export fail. And `shadows/` (see "Shadow meshes"), which
-`python shadowmeshes.py <probe tags folder> <data folder>` writes from a run of the dumper with `--probe-shader` for each
+`python shadowmeshes.py <probe tags folder> <data folder> <model_ids.txt>` writes from a run of the dumper with `--probe-shader` for each
 model the maps show and `--probe-depth 0`; without it a court's file has no shadow meshes.
 
 CI has no Forge data, so there the script runs in real Blender only as far as Ekur's map reader (a data folder without
