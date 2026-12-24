@@ -2186,6 +2186,8 @@ ONE_LAYER = {
     "-981992482": Look((0.0648, 0.0648, 0.0648), 0.45),  # a ball's stand: its middle, a dark grey
     "1939271217": Look((0.0742, 0.0513, 0.0382), 0.35),  # the same in its other dress
     **dict.fromkeys(("-1303051040", "-46098160", "2024776256"), Look((0.0953, 0.0887, 0.0561), 0.31)),  # its rim, and a flag's plate: olive
+    "2028492292": Look((0.0648, 0.0648, 0.0648), 0.48),  # that plate's middle: a dark grey
+    **dict.fromkeys(("524624993", "1674640730"), Look((0.1812, 0.1946, 0.1946), 0.43)),  # and its trims: grey metal, painted
 }
 # Materials whose glow is a function of the object's state (their emissive colour goes from red through black to orange by
 # an input the game's code sets) and that no in-game picture shows lit: the lamps of a ball's stand (20 pictures, measured)
