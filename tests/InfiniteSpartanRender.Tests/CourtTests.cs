@@ -1233,6 +1233,7 @@ public class CourtTests
         var scripts = Directory.CreateDirectory(Path.Combine(_dir, "scripts")).FullName;
         foreach (var name in new[] { "spartan.py", "court.py", "forge.py", "rig.py", "ekur.version" }) File.WriteAllText(Path.Combine(scripts, name), "1");
         _settings["Render:ScriptPath"] = Path.Combine(scripts, "spartan.py");
+        File.WriteAllText(Path.Combine(scripts, "court.py"), "import forge\n");
         _settings["Render:CourtScriptPath"] = Path.Combine(scripts, "court.py");
         return scripts;
     }
