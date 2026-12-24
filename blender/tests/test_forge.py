@@ -873,7 +873,7 @@ def test_a_layered_material_is_baked_from_its_graph_with_the_roughness_and_metal
 
     paint = materials.paint_of("5", 0, 0)
 
-    assert paint.graph == forge.Graph("5", 0, 0, False) and paint.real
+    assert paint.graph == forge.Graph("5", 0, 0, False, uneven=True) and paint.real, "its second layer is metal, its first is not"
     assert paint.look == forge.Look((1.0, 1.0, 1.0), roughness=0.4, metallic=1.0), "white under the picture; mask 0's red covers most"
     assert materials.paint_of("5", 7, 0).graph == forge.Graph("5", 7, 0, False), "in the style the object names"
     assert materials.paint_of("5", 7, 0).look.roughness == pytest.approx(1.0)

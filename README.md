@@ -592,7 +592,10 @@ picture could only show as white, so the picture holds each layer's colour times
 largest amount, and the material multiplies that back: its `KHR_materials_emissive_strength` is the largest amount
 (none for a material whose glow stays within its colours). A coating's zones carry the game's own amounts
 (`emissive`). Roughness and metal are one factor each for a material, those of the layer that shows on
-most of it; a baked material has no normal, roughness or metal pictures, and there are no vertex colours. A
+most of it, but where some of what shows is metal and some is not (`forge.uneven_metal`: its layers, or the grime and the
+scratches over them): those surfaces also have their roughness and metal baked, in one picture of the same side
+(`metallicRoughnessTexture`). A map's beacons are such: metal beams under 0.5 to 0.7 of an ice grime, which takes the
+light where the metal only mirrors. A baked material has no normal picture, and there are no vertex colours. A
 self-illuminated material is a
 flat colour that glows with it.
 
@@ -705,6 +708,23 @@ read through `TEXCOORD_0`: the mesh's own coordinates scaled as the shader scale
 own x and y, so such a plane has a mesh of its own. A material that repeats pictures is named `…-p<number>`. A mesh
 has one set of texture coordinates in the file, so a tiled material beside a baked one on the same mesh is its flat
 look.
+
+**The firs** wear a layered shader of their own (shdv 911556380, `forge.CUT_SHADER`), read from its bytecode: the default
+Forge one, but that a pixel is not drawn where what the layers cover comes to less than its `ac_threshold` (0.3 for the
+needles). The base layer covers its pattern's green times the ASG picture's alpha. There is no light through the leaves,
+and a face's back does not turn its normal round. Its pictures all lie on one sheet of boughs, which the cards are cut
+from, so they are laid over each other once for all the trees (`forge.sheet_texels`): a cut-out colour picture
+(`alphaMode` MASK), the bumps, and occlusion, roughness and metal in one. The game's own smaller copies of the sheet are
+plain averages, with no correction of the alpha (measured: 0.349 of the 512 px copy lies over 0.3, 0.348 of an average).
+Each card is in the mesh twice, back to back, so the material is one-sided.
+
+**The curves of the pictures.** Nearly all the pictures of a layered material are numbers, but a few are stored
+sRGB-encoded, which the game's sampler makes linear: the wear of the light bridges' emitters is one, and read as it is
+stored its faint grime and scratches show several times too strong. `blender/bitmap_curves.json` holds the curve of each,
+read from its own tag; `blender/bitmap_curves.py` makes the list and says what it takes. Blender reads such a picture as
+sRGB, and a coating carries it made linear: a viewer reads every picture of the extension as it is. A picture the list
+lacks is read as it is stored, and the log says so (`ISR_COURT_CURVE_UNKNOWN`). The models of the armour do not use the
+list yet.
 
 A rock's model carries the game's stand-in for a missing material (`shaders\missingruntime`) and a water plane's
 geometry no material at all: the game takes their material from the palette the object's variant names, which the

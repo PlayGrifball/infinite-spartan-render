@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import numpy
+
 # Pieces the game's data does not give a permutation of their own: shoulder pads are attachments linked into their
 # region's collection, and chest, wrist, hip and helmet attachments sit in the core's [ATTACHMENTS] collection. All of
 # them carry the same placeholder ids, so what tells them apart is the object's name.
@@ -1112,28 +1114,43 @@ def keep_only_uv(layers, name, also=None):
     layers.get(name).active_render = True
 
 
-def coating_picture(bpy, name, size, folder, jpeg):
+def coating_picture(bpy, name, size, folder, jpeg, srgb=False):
     """An Ekur picture (by name) for a GLB's coating (coating.py), no larger than `size`, as a PNG or (`jpeg`) a JPEG:
-    read from its file, as Ekur loaded it, and written to `folder`. None for one without a file."""
+    read from its file, as Ekur loaded it, and written to `folder`; one stored `srgb`-encoded is made linear, as the
+    extension's pictures all are. None for one without a file."""
     image = bpy.data.images.get(name)
     path = Path(bpy.path.abspath(image.filepath)) if image is not None and image.filepath else None
     if path is None or not path.is_file():
         print(f"ISR_COATING_MISSING {name}", flush=True)
         return None
-    return scaled_picture(bpy, path, size, folder, jpeg, name)
+    return scaled_picture(bpy, path, size, folder, jpeg, name, srgb)
 
 
-def scaled_picture(bpy, path, size, folder, jpeg=False, name=None):
+def made_linear(pixels):
+    """Colours stored sRGB-encoded as the linear ones they stand for: RGBA texels (a numpy array), their alpha left."""
+    colours = pixels[..., :3]
+    low = colours <= 0.04045
+    pixels[..., :3] = low * (colours / 12.92) + ~low * ((colours + 0.055) / 1.055) ** 2.4
+    return pixels
+
+
+def scaled_picture(bpy, path, size, folder, jpeg=False, name=None, srgb=False):
     """A picture file's bytes, no larger than `size`, as a PNG or (`jpeg`) a JPEG: as it is when it already fits as a
-    PNG, else scaled and written to `folder` (named after `name`, or the file)."""
+    PNG, else scaled and written to `folder` (named after `name`, or the file). One stored `srgb`-encoded is made linear
+    before it is scaled, as the game's sampler does before it blends its texels."""
     path = Path(path)
     name = name or path.stem
     img = bpy.data.images.load(str(path), check_existing=False)
     try:
         w, h = img.size
         fit = fit_size(w, h, size)
-        if fit == (w, h) and path.suffix.lower() == ".png" and not jpeg:
+        if fit == (w, h) and path.suffix.lower() == ".png" and not jpeg and not srgb:
             return path.read_bytes()
+        if srgb:
+            img.colorspace_settings.name = "Non-Color"
+            texels = numpy.empty(len(img.pixels), dtype=numpy.float32)
+            img.pixels.foreach_get(texels)
+            img.pixels.foreach_set(made_linear(texels.reshape(-1, 4)).ravel())
         if fit != (w, h):
             img.scale(*fit)
         scaled = Path(folder) / f"coating-{re.sub(r'[^A-Za-z0-9._-]+', '-', name)}-{size}.{'jpg' if jpeg else 'png'}"
