@@ -3,9 +3,9 @@ as the dump tool's probe writes it (header included). Pure; environment_dump.py 
 
 The tag's layout is TheHaloArchive/TagStructs' Structs/bitm.xml (BitmapGroup, its "bitmaps" block at 0xD4 of
 BitmapData elements: width @0, height @2, format @8, mipmap count @0xC). The pixels are the tag's last section, whose
-size its header gives: every mip of the first bitmap from the largest down, one more of them than its count says (counted
-back from the tag's end by that count, every picture began one smallest mip too early: turned sideways, by 36 pixels of
-512 in an array of nine). Largest first is checked on the beam's picture, bitm -1520873208: read the other way
+size its header gives: every mip of the first bitmap from the largest down, often one more of them than its count says
+(counted back from the tag's end by that count, such a picture began one smallest mip too early: 36 pixels of 512
+sideways in an array of nine, and a round glow of the beam a tenth of its height off its middle). Largest first is checked on the beam's picture, bitm -1520873208: read the other way
 round its rows break apart at the mip edges. A bigger bitmap keeps its pixels in resource chunks of its own instead
 (the dump tool's probe writes them beside the tag as <tag>_resource_<n>.bin): one chunk a mip from the mip tail up, so
 the largest mip is the chunk of exactly its size.

@@ -21,6 +21,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import coating as infinite_coating  # noqa: E402
+import banners  # noqa: E402
 import beams  # noqa: E402
 import effects  # noqa: E402
 import environment  # noqa: E402
@@ -844,6 +845,10 @@ if not ball_only:
             sky["placedEffects"] = effects.placed(level.objects, effects.settings_of(placed.get_elements() if placed else [], environment.plain),
                                                   forge.to_viewer, forge.usable)
             print(f"ISR_COURT_EFFECTS {len(sky['placedEffects'])}", flush=True)
+            # The map's team banners: where each one's effect stands (its colour and emblem, no part of its model) and its team
+            sky["teamBanners"] = banners.placed(level.objects, banners.teams_of(placed.get_elements() if placed else [], environment.plain),
+                                                forge.to_viewer, forge.usable)
+            print(f"ISR_COURT_BANNERS {len(sky['teamBanners'])}", flush=True)
             # The map's Reflection Volumes: where each one's cubemap is made, and its box
             sky["reflectionVolumes"] = reflections.reflection_volumes(
                 level.objects, reflections.boundaries(placed.get_elements() if placed else [], environment.plain), forge.to_viewer, forge.usable)

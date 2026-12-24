@@ -982,6 +982,14 @@ The game's lighting shader (`pbr_lighting_deferred`) shades a light by a distanc
 near..range, a cubed near fade and, for a spot, a cone linear in the cosine; how Brightness becomes its energy (the CPU
 code that fills the light's row) is not read yet.
 
+**Team banners.** The Forge object "Team Banner" (`368654796`) is a frame and a black see-through film; its team's
+colour and emblem are an effect the game plays over it (effe `1079702081` at the model's marker, 0.504485 units up):
+two flat, still, added sprites. The panel (prt3 `-1529191262`) has the team's colour, the emblem (prt3 `1196230522`)
+one of nine pictures of an array (bitm `313587452`), chosen by the object's script by its team. `banners.py` gives the
+court's extras `environment.teamBanners` (each banner's place, team, marker and axes; the team is the object's own property,
+`#8/#0` field 8) and, with `environment_dump.py --banner <probe tags folder>`, the level environment's `teamBanner`: the
+sprites' sizes, light and pixel shaders' numbers, and their pictures. The module says what of it is read and what is inferred.
+
 **Waterfall.** A map's waterfall is Forge effect objects: "Steam Falling Large Unlit" (`1694480405`, effect
 `-590121296`, prt3 `208083685`) stacked down a cliff, and "Water Tubulent Splashes 4x16" (`-106979345`, effect
 `807061757`, prt3 `-1301286196`) at its foot. `effects.py` gives the court's extras `environment.placedEffects`: each

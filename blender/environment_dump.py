@@ -3,7 +3,7 @@ the dumper's research mode writes for the level's light-probe cube map (see the 
 
     python environment_dump.py <cube bitmap tag .bin> <level tag id> <data folder> [--picture] [--dwsg <dwsg tag .bin>]
         [--display <rrt bitmap tag .bin> <output lut bitmap tag .bin>] [--beam <probe tags folder>] [--effects <probe tags folder>]
-        [--stars <probe tags folder>]
+        [--stars <probe tags folder>] [--banner <probe tags folder>]
 
 writes <data folder>/environment/<level id>.json, and <level id>.png with --picture (the cube's sides do not join: see the README).
 With --dwsg, the level's Dynamic World State globals (dws.py: its sun, dynamic sky and atmosphere) are in it too, as "dws":
@@ -13,13 +13,15 @@ loop, systems and pictures, read from bitm_<id>.bin and bitm_<id>_resource_<n>.b
 effects (effects.py: their systems and flipbooks, from bitm_<id>.bin in the folder; and, when the folder has them, the
 energy stream's model pmdf_<id>.bin, its layers' prt3_<id>.bin and its bitmaps) are in it too, as "effects". With --stars, the sky dome's
 stars (stars.py: the star sphere's material, its UVs and its two pictures, read like the beam's) are in it too, as
-"stars". Needs numpy only."""
+"stars". With --banner, how a Forge team banner is drawn (banners.py: its panel, its emblems and their pictures, read like the
+beam's) is in it too, as "teamBanner", when the folder holds every picture of it. Needs numpy only."""
 import json
 import sys
 from pathlib import Path
 
 import numpy
 
+import banners
 import beams
 import bitmap
 import clouds
@@ -66,6 +68,14 @@ def nebula(folder, intensity):
         return None
     tag, chunks = bitmap_tags(folder, [stars.NEBULA_BITMAP])[stars.NEBULA_BITMAP]
     return stars.describe_nebula(tag, chunks, intensity)
+
+
+def team_banner(folder):
+    """The environment's "teamBanner" (banners.describe) when the probe folder holds every picture of it; None otherwise
+    (a data build from before they were probed)."""
+    if not all((folder / f"bitm_{i}.bin").is_file() for i in banners.bitmaps()):  # NOSONAR: the probe's own output folder
+        return None
+    return banners.describe(bitmap_tags(folder, banners.bitmaps()), 3.048)
 
 
 def summary(environment):
@@ -138,6 +148,10 @@ def main(argv):
         band = nebula(Path(argv[argv.index("--stars") + 1]), environment.get("dws", {}).get("vista", {}).get("nebulaIntensity", 1.0))
         if band:
             environment["nebula"] = band
+    if "--banner" in argv:
+        banner = team_banner(Path(argv[argv.index("--banner") + 1]))
+        if banner:
+            environment["teamBanner"] = banner
     if png:
         (out / f"{level}.png").write_bytes(png)  # NOSONAR
     (out / f"{level}.json").write_text(json.dumps(environment, indent=1))  # NOSONAR
