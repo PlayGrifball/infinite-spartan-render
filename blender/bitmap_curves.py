@@ -43,13 +43,13 @@ def named(data):
     """The ids of the pictures that the layered materials and the swatches of a data folder name."""
     found = set()
     # NOSONAR below, and in main: a developer's own folders, given by hand to make the list; no request reaches this
-    for path in Path(data, "materials").glob("*.json"):  # NOSONAR
+    for path in Path(data, "materials").glob("*.json"):
         material = json.loads(path.read_text())
         if material.get("shader_type") == "Layered":
             found.update((material.get("textures") or {}).values())
     for path in [Path(data, "forge_materials.json"), *Path(data, "styles").glob("*.json")]:
         if path.is_file():
-            found.update(_swatches(json.loads(path.read_text())))
+            found.update(_swatches(json.loads(path.read_text())))  # NOSONAR
     return found - set(NONE)
 
 
