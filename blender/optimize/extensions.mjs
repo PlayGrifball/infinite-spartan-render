@@ -249,7 +249,13 @@ export async function withoutCoatings(document) {
   // the mesh's primitives one draw
   await document.transform(dedup({ propertyTypes: [PropertyType.MATERIAL] }));
   mergePrimitives(document);
+  // prune drops the texture coordinates that no picture of glTF's own is looked up by, a blade's among them, whose pictures
+  // are all its extension's: without them a phone drew no blade. Under a name of their own meanwhile, it leaves them
+  const blades = document.getRoot().listMeshes().flatMap((mesh) => mesh.listPrimitives()).filter((p) => p.getMaterial()?.getExtension(ENERGY_SWORD) && p.getAttribute('TEXCOORD_0'));
+  const rename = (from, to) => { for (const p of blades) p.setAttribute(to, p.getAttribute(from)).setAttribute(from, null); };
+  rename('TEXCOORD_0', '_BLADE_UV');
   await document.transform(prune({ propertyTypes: [PropertyType.TEXTURE, PropertyType.MATERIAL, PropertyType.ACCESSOR] }));
+  rename('_BLADE_UV', 'TEXCOORD_0');
   return removed;
 }
 
