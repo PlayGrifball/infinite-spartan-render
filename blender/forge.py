@@ -1953,7 +1953,7 @@ class Materials:
             graphs = {slot: paint.graph._replace(strength=glow) for slot, paint in skin.paints.items()}
             near = nearest(skin.instances)
             pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area, near), any(graph.glow for graph in graphs.values()), bake_side(skin.area, near))
-            coatings = {slot: self.coating(skin.mesh, graph) if coated(near, skin.area) else -1 for slot, graph in graphs.items()}
+            coatings = {slot: self.coating(skin.mesh, graph, near > COATED_METERS) if coated(near, skin.area) else -1 for slot, graph in graphs.items()}
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.paint(instance, slot, self.material(paint.look, pictures, number, coating=coatings[slot], glow=glow))
@@ -1969,11 +1969,12 @@ class Materials:
                 self.blender.rock_coordinates(instance)
                 self.blender.paint(instance, at, material)
 
-    def coating(self, mesh, graph):
-        """The index of the coating a baked slot of `mesh` wears (Blender's coating(mesh, graph): the coating Ekur's graph
-        reads as, among the court's), -1 for none: a Blender without coatings has none."""
+    def coating(self, mesh, graph, far=False):
+        """The index of the coating a baked slot of `mesh` wears (Blender's coating(mesh, graph, far): the coating Ekur's
+        graph reads as, among the court's), -1 for none: a Blender without coatings has none. `far`: it wears one only
+        because it fills a view from there (fills_view)."""
         coating = getattr(self.blender, "coating", None)
-        return -1 if coating is None else coating(mesh, graph)
+        return -1 if coating is None else coating(mesh, graph, far)
 
     def notes(self):
         """What the report's lines do not say, for the export's log: the surfaces that repeat their material instead
