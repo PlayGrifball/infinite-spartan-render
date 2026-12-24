@@ -1,10 +1,9 @@
 // The last step over a Spartan's exported GLBs (blender/spartan.py: the model, its light model, the first-person arms):
 //   node pictures.mjs model.glb [light.glb ...]
 // writes each as <name>.pictures, its PNG pictures as lossless WebP (EXT_texture_webp, which three.js's GLTFLoader reads):
-// every channel of every pixel as it was, in about half the bytes. Everything else is copied byte for byte: the skin, the
-// clips, the compressed meshes, the material extensions, whose textures keep their numbers. Pictures already JPEG, and
-// those WebP cannot hold
-// whole or smaller (pack.mjs's losslessWebp), stay as they are.
+// every channel of every pixel as it was, in about two thirds of the bytes. Everything else is copied byte for byte: the
+// skin, the clips, the compressed meshes, the material extensions, whose textures keep their numbers. JPEG pictures, and
+// those WebP cannot hold whole or smaller (pack.mjs's losslessWebp), stay as they are.
 // The files are given together because they mostly hold the same pictures: one picture is made once.
 // Prints "ISR_PICTURES_OPTIMIZED ..."; exits non-zero (and writes nothing) when it could not.
 import { createHash } from 'node:crypto';
