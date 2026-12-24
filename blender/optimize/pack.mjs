@@ -9,7 +9,7 @@
 // 3. Rounds the float coordinates to 1/65536 (packCoordinates), which lets meshopt's exponential filter pack them. A
 //    set with numbers too large for that keeps its floats.
 // 4. Stores PNG pictures as lossless WebP (EXT_texture_webp), every pixel's four channels as they were, also those in
-//    the scene's environment (data: addresses), where that is smaller; a picture that is in the file twice, once.
+//    the scene's environment (data: addresses), where that is smaller.
 // Prints "ISR_COURT_PACKED ..." with what it did.
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -337,39 +337,20 @@ async function packAddresses(value, made = new Map()) {
 }
 const PNG_ADDRESS = 'data:image/png;base64,';
 
-/** Puts the pictures in the writer: each once, a PNG as WebP when smaller. Gives json its images and textures. */
+/** Puts the pictures in the writer, a PNG as WebP when smaller. Two alike stay two: a viewer may let go of one (its
+ *  swatches, once they are stacked) while it still shows the other. */
 async function packImages(json, reader, writer) {
-  const places = new Map(), images = [], moved = [];
-  let webps = 0;
-  const stored = (json.images ?? []).map(({ bufferView }) => (bufferView === undefined ? null : reader.stored(bufferView)));
+  if (!json.images) return 0;
+  const stored = json.images.map(({ bufferView }) => (bufferView === undefined ? null : reader.stored(bufferView)));
   const smaller = await mapSome(stored, (bytes, i) => (bytes && json.images[i].mimeType === 'image/png' ? losslessWebp(bytes) : null));
-  for (const [i, image] of (json.images ?? []).entries()) {
-    const bytes = stored[i], webp = smaller[i];
-    if (!bytes) {
-      moved.push(images.push(image) - 1);
-      continue;
-    }
-    const key = image.mimeType + bytes.toString('latin1');
-    if (!places.has(key)) {
-      if (webp) webps++;
-      places.set(key, images.push({ ...image, mimeType: webp ? 'image/webp' : image.mimeType, bufferView: writer.plain({}, webp ?? bytes) }) - 1);
-    }
-    moved.push(places.get(key));
-  }
-  if (!json.images) return webps;
-  json.images = images;
+  json.images = json.images.map((image, i) => (stored[i] ? { ...image, mimeType: smaller[i] ? 'image/webp' : image.mimeType, bufferView: writer.plain({}, smaller[i] ?? stored[i]) } : image));
   for (const texture of json.textures ?? []) {
-    if (texture.source === undefined) continue;
-    const at = moved[texture.source];
-    if (images[at].mimeType === 'image/webp') {
-      delete texture.source;
-      texture.extensions = { ...texture.extensions, [WEBP]: { source: at } };
-    } else texture.source = at;
+    if (!smaller[texture.source]) continue;
+    texture.extensions = { ...texture.extensions, [WEBP]: { source: texture.source } };
+    delete texture.source;
   }
-  if (webps) {
-    json.extensionsUsed = [...new Set([...(json.extensionsUsed ?? []), WEBP])];
-    json.extensionsRequired = [...new Set([...(json.extensionsRequired ?? []), WEBP])];
-  }
+  const webps = smaller.filter(Boolean).length;
+  if (webps) for (const key of ['extensionsUsed', 'extensionsRequired']) json[key] = [...new Set([...(json[key] ?? []), WEBP])];
   return webps;
 }
 

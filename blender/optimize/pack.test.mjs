@@ -131,7 +131,7 @@ test('float coordinates are off by half a step of 1/65536 at most; a set with on
   assert.deepEqual(after.ring.sort(), before.ring.sort(), 'to the last bit');
 });
 
-test('a PNG is kept as lossless WebP, every channel of every pixel as it was, and once when it is there twice', async () => {
+test('a PNG is kept as lossless WebP, every channel of every pixel as it was; two alike stay two, since a viewer may let go of one', async () => {
   const document = scene();
   const png = picture(64), address = 'data:image/png;base64,' + picture(32, 5).toString('base64');
   strip(document, 'wall').getMaterial()
@@ -139,9 +139,10 @@ test('a PNG is kept as lossless WebP, every channel of every pixel as it was, an
     .setOcclusionTexture(document.createTexture('b').setMimeType('image/png').setImage(new Uint8Array(png)));
   document.getRoot().listScenes()[0].setExtras({ environment: { beam: { pictures: { spark: address } }, display: { lut: 'AAAA' } } });
   const { bytes, line } = await pack(await io().writeBinary(document));
-  assert.match(line, /webp_pictures 1 environment_bytes_saved [1-9]\d*$/);
+  assert.match(line, /webp_pictures 2 environment_bytes_saved [1-9]\d*$/);
   const { json } = readGlb(bytes);
-  assert.equal(json.images.length, 1);
+  assert.equal(json.images.length, 2);
+  assert.deepEqual(json.textures.map((t) => [t.source, t.extensions.EXT_texture_webp.source]), [[undefined, 0], [undefined, 1]]);
   assert.ok(json.extensionsRequired.includes('EXT_texture_webp'));
   const read = (await io().readBinary(new Uint8Array(bytes))).getRoot().listTextures();
   const webp = Buffer.from(read[0].getImage());
