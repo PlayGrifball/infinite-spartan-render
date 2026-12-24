@@ -145,20 +145,42 @@ def test_an_object_shows_its_variants_permutation_else_its_region_else_every_mes
 
     assert forge.parts([a, b, c], 2) == [b]
     assert forge.parts([a, b, c], 10) == [a, b]
-    assert forge.parts([a, b, c], 77) == [a, b, c], "neither named nor default: all"
+    assert forge.parts([a, b, c], 77) == [a, b, c]
     assert forge.parts([{}, a], 1) == [a]
 
 
-def test_an_object_shows_one_permutation_of_each_region():
-    lamp = [{"permutation_name": name, "region_name": 5} for name in (forge.DEFAULT_VARIANT, 528041935, -1416486287)]
-    foot = {"permutation_name": forge.DEFAULT_VARIANT, "region_name": 6}
-    odd = [{"permutation_name": name, "region_name": 7} for name in (8, 9)]
+def test_an_object_shows_what_its_models_variant_shows():
+    lamp = [{"permutation_name": name, "region_name": 5} for name in (1, 528041935, 9)]
+    foot, other = {"permutation_name": 1, "region_name": 6}, {"permutation_name": 9, "region_name": 7}
+    versions = {"0": 1, "528041935": [[5, 528041935], [6, 1]], "4": 9}
 
-    assert forge.parts([*lamp, foot], 77, 528041935) == [lamp[1], foot], "the one its representation names, a region without it its default"
-    assert forge.parts([*lamp, foot], 77) == [lamp[0], foot], "a representation that names none: the default"
-    assert forge.parts([*lamp, *odd], 77) == [lamp[0], *odd], "a region with neither keeps all"
-    assert forge.parts([*lamp, foot], -1416486287, 528041935) == [lamp[2]], "the map object's own variant first"
-    assert [forge.permutation_of(rep) for rep in ({"variant": 4}, {"variant": None}, {}, None)] == [4, 0, 0, 0]
+    assert forge.parts([*lamp, foot, other], 77, 0, versions) == [lamp[0], foot], "the default variant: a region without its permutation shows nothing"
+    assert forge.parts([*lamp, foot, other], 77, 528041935, versions) == [lamp[1], foot], "a region each"
+    assert forge.parts([*lamp, foot, other], 9, 4, versions) == [lamp[2], other]
+    assert forge.parts([*lamp, foot, other], 9, 5, versions) == [lamp[0], foot], "a variant the table leaves out shows what the default does"
+    assert [forge.model_variant(rep) for rep in ({"variant": 4}, {"variant": None}, {}, None)] == [4, 0, 0, 0]
+
+
+def test_the_table_of_versions_has_each_models_default_and_whole_numbers_alone():
+    table = forge.read_versions()
+
+    assert len(table) > 1000 and all("0" in row for row in table.values())
+    assert all(isinstance(shown, int) or all(len(pair) == 2 for pair in shown) for row in table.values() for shown in row.values())
+    assert table["1385883902"] == {"0": forge.DEFAULT_VARIANT, "847271535": -871730929}, "a ball's stand in its two dresses"
+    assert table["-1727516241"]["528041935"] == 528041935, "a scoreboard's lamp: Forge's own"
+    assert forge.read_versions("/nowhere/versions.json") == {}
+
+
+def test_a_placed_object_shows_its_models_version_and_is_as_big_as_that(tmp_path):
+    small, large = Thing("small", data="small mesh"), Thing("large", data="large mesh")
+    small["permutation_name"], large["permutation_name"] = 1, 2
+    definitions = {"1": {"representations": [{**rep("fo_wall"), "variant": 7}]}}
+    court, _, _ = court_for(tmp_path, {"fo_wall": [small, large]}, definitions)
+    court.versions = {"fo_wall": {"0": 1, "7": 2}}
+
+    court.add([item(1)], 30)
+
+    assert [placed.data for placed in court.blender.court.objects.items] == ["large mesh"]
 
 
 def test_the_rotation_has_forward_left_and_up_as_its_columns():

@@ -522,7 +522,9 @@ give the band between the corner pieces, the object gets a mesh of its own, buil
 (`forge.pieces`, `blender/telescope.py`): along each axis, what lies below the band moves with the low corners and
 what lies above it with the high ones, both at the model's size, and only the band stretches, so a trim along an edge
 keeps its width; a coated one's UV0 is carried along (`retile.followed`), repeating its swatches as a scaled
-object's are. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
+object's are. An object shows its model in the version its variant names, region by
+region, as the game's model tags have it (`blender/versions.json`, `forge.parts`): a model holds all of them (a rock's every
+biome, a truck whole and wrecked, a lamp in three dresses), one inside another. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
 Forge's Blockers category) are left out; a mesh with a blocker material beside others is placed with that part
 unseen, like a decal. Once `done`, the counts say what became of the map's
 `objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model

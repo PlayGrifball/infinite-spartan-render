@@ -129,24 +129,27 @@ def model_file(data, model):
     return None
 
 
-def parts(sources, variant, own=0):
-    """The meshes of a model that a map object shows: its variant's permutation, else its region. Else, of each region,
-    the one permutation the game's model shows: the one the object's representation names (`own`, its "variant"), else the
-    default one, else, of a region with neither, all. All of a region's permutations are never shown together: they are
-    the same piece dressed otherwise, and were drawn one inside another (a scoreboard's lamps, three at once)."""
+def parts(sources, variant, own=0, versions=None):
+    """The meshes of a model that a map object shows. `own` is the model's variant the object's representation names (its
+    "variant", 0 for none: the model's default) and `versions` what each of the model's variants shows (read_versions): of
+    each region the permutation the variant names, and nothing of a region that has none of that name (a rock's shape for
+    another biome). For a model the table does not have, the map object's variant's permutation, else its region, else
+    all of them."""
+    if versions:
+        shown = versions.get(str(own), versions["0"])
+        if isinstance(shown, int):
+            return [s for s in sources if s.get("permutation_name") == shown]
+        shown = {tuple(pair) for pair in shown}
+        return [s for s in sources if (s.get("region_name"), s.get("permutation_name")) in shown]
     for key in ("permutation_name", "region_name"):
         chosen = [s for s in sources if s.get(key) == variant]
         if chosen:
             return chosen
-    kept = {}
-    for region in {s.get("region_name") for s in sources}:
-        names = {s.get("permutation_name") for s in sources if s.get("region_name") == region}
-        kept[region] = next((name for name in (own, DEFAULT_VARIANT) if name in names), None)
-    return [s for s in sources if kept[s.get("region_name")] in (None, s.get("permutation_name"))]
+    return list(sources)
 
 
-def permutation_of(rep):
-    """The permutation a representation of the data folder's list shows its model in (its "variant"), 0 for none."""
+def model_variant(rep):
+    """The variant of its model a representation of the data folder's list shows (its "variant"), 0 for the default."""
     return (rep or {}).get("variant") or 0
 
 
@@ -2209,6 +2212,20 @@ def telescoped(sides, scale, low):
     return tuple(0.0 if side is None else side[0] + side[1] * s - s * at for side, s, at in zip(sides, scale, low))
 
 
+# What each variant of a Forge object's model shows: {model: {variant: the permutation shown of every region that has it, or
+# [region, permutation] pairs}}, "0" the model's default variant, which the others that show the same are left out for. Read
+# from the game's model tags (their variants and regions, and the render models' permutations; exe 6.10026.19225.0) for the
+# models of the data folder's list and the machines, but for those that show all they have whatever the variant. EXACT, but
+# for what a region shows that has no permutation of the name its variant gives: nothing (INFERRED: a rock of one biome has
+# a region for every biome, each with that one's permutation alone).
+VERSIONS_FILE = Path(__file__).with_name("versions.json")
+
+
+def read_versions(path=VERSIONS_FILE):
+    """What the variants of the models show (VERSIONS_FILE); none when the file cannot be read."""
+    return read_json(path) or {}
+
+
 # The custom property of a placed telescoping object that court.py builds piece by piece (pieces)
 PIECES = "telescoping"
 
@@ -2325,7 +2342,7 @@ class Court:
     the sides of the objects the game builds to size (read_telescoping; the file's own when not given). `scripted` are
     the objects (their place in the map's list) a mode's own script owns (mode_scripted): they are not placed."""
 
-    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=(), telescoping=None, scripted=()):
+    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=(), telescoping=None, scripted=(), versions=None):
         self.data = data
         self.marks = [set(models) for models in marks]
         self.centre = (0.0, 0.0)
@@ -2335,6 +2352,7 @@ class Court:
         self.unseen = set(unseen)
         self.scripted = set(scripted)
         self.telescoping = read_telescoping() if telescoping is None else telescoping
+        self.versions = read_versions() if versions is None else versions
         self.imported = {}
         self.measured = dict(getattr(blender, "measures", None) or {})
         self.chosen = {}
@@ -2372,7 +2390,7 @@ class Court:
     def box(self, model, variant, own=0):
         """The box around what a model shows for a variant (`own`: parts): all of its meshes, each where it is in the model (two
         halves side by side are as wide as both, not as one)."""
-        return union((tuple(m["box"][0]), tuple(m["box"][1])) for m in parts(self.measures(model) or [], variant, own))
+        return union((tuple(m["box"][0]), tuple(m["box"][1])) for m in parts(self.measures(model) or [], variant, own, self.versions.get(str(model))))
 
     def reaches(self, item, radius):
         """Whether an object whose origin is beyond the radius still stands within it: a floor, a wall, a hill or a
@@ -2381,7 +2399,7 @@ class Court:
         rep = self.shown(item)
         if rep is None or str(rep["model"]) in self.unseen or getattr(item, "index", None) in self.scripted:
             return False
-        box = self.box(str(rep["model"]), item.variant, permutation_of(rep))
+        box = self.box(str(rep["model"]), item.variant, model_variant(rep))
         if box is None:
             return False
         quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
@@ -2393,13 +2411,13 @@ class Court:
         object's own axes: nothing, but for one the map stores as a telescoping asset, which the game builds to size
         about a point of its own (telescoped)."""
         sides = self.telescoping.get(str(item.global_id)) if getattr(item, "mode", None) == TELESCOPING else None
-        box = self.box(str(rep["model"]), item.variant, permutation_of(rep)) if sides else None
+        box = self.box(str(rep["model"]), item.variant, model_variant(rep)) if sides else None
         return telescoped(sides, item.scale, box[0]) if box else (0.0, 0.0, 0.0)
 
     def pieces(self, item, rep, mesh):
         """How a telescoping map object's mesh is built piece by piece (pieces), or None for any other object."""
         sides = self.telescoping.get(str(item.global_id)) if getattr(item, "mode", None) == TELESCOPING else None
-        box = self.box(str(rep["model"]), item.variant, permutation_of(rep)) if sides else None
+        box = self.box(str(rep["model"]), item.variant, model_variant(rep)) if sides else None
         return pieces(sides, item.scale, box[0], box[1], mesh.location) if box else None
 
     def mark(self, instance, item, rep, mesh):
@@ -2419,7 +2437,7 @@ class Court:
             named = named_geometry(definition, item.variant)
             if named:
                 geometry, models = named
-                same = self.same_size(models, self.size(str(geometry["model"]), item.variant, permutation_of(geometry)), item.variant)
+                same = self.same_size(models, self.size(str(geometry["model"]), item.variant, model_variant(geometry)), item.variant)
                 rep = rep if same is None else models[same]
             self.chosen[key] = rep
         return self.chosen[key]
@@ -2429,7 +2447,7 @@ class Court:
         rest are then not even read: a rock's model takes seconds), else the closest; None without a target."""
         sizes = []
         for model in models if target is not None else []:
-            sizes.append(self.size(str(model["model"]), variant, permutation_of(model)))
+            sizes.append(self.size(str(model["model"]), variant, model_variant(model)))
             if sizes[-1] is not None and all(abs(a - b) <= b / 20 for a, b in zip(sizes[-1], target)):
                 break
         return closest(sizes, target)
@@ -2472,7 +2490,7 @@ class Court:
         quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
         shift = self.shift(item, rep)
         count = 0
-        for mesh in parts(meshes, item.variant, permutation_of(rep)):
+        for mesh in parts(meshes, item.variant, model_variant(rep), self.versions.get(str(rep["model"]))):
             if mesh.data is None or self.blocker(mesh):
                 continue
             paints = self.materials.paints_of(mesh, rep, item) if self.materials else []
