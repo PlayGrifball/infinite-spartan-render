@@ -302,13 +302,13 @@ def test_a_coating_whose_swatches_read_another_set_says_which():
     assert "swatchTexCoord" not in same_doc["materials"][0]["extensions"][coating.EXTENSION], "one set: a Spartan's"
 
 
-def test_a_scaled_blocks_grime_names_its_own_set_and_a_coating_that_shows_none_does_not():
+def test_a_scaled_blocks_stretched_set_is_named_with_grime_or_without():
     coatings = [coating.read(material("a")), dict(coating.read(material("b")), grime=0.0)]
     data = glb_with([{"name": "x|coating:0"}, {"name": "x|coating:1"}])
     doc, _ = rig._glb_chunks(coating.add_coatings(data, coatings, 1, lambda *a: b"\x89PNG", rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=0, grime_set=3))
 
     worn = [m["extensions"][coating.EXTENSION] for m in doc["materials"]]
-    assert worn[0]["grimeTexCoord"] == 3 and "grimeTexCoord" not in worn[1]
+    assert [each["grimeTexCoord"] for each in worn] == [3, 3], "with grime or without: it says how a scaled block is stretched"
 
 
 def test_the_grime_a_far_surface_shows_once_over_all_of_it_keeps_a_larger_normal_map():

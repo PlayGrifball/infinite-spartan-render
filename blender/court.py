@@ -498,9 +498,9 @@ def bake_surface(mesh, side, work):
 ROCK_UVS = rocks.UVS
 ROCK_WORK, ROCK_MARGIN = 2, 16
 # A layer's pictures in the file, for a viewer that lays the layers itself: this side at most. The
-# game's are 2048 and 4096: its rock faces are a little crisper far off (a layer repeats once in 20 m to 95 m of a cliff),
-# for four times the graphics memory
-ROCK_LAYER = 1024
+# game's are 2048 and 4096. A layer repeats once in 20 m to 95 m of a cliff: at 1024 the cliffs showed a half to four fifths
+# of the finest grain they have in the game, at 2048 three quarters to nine tenths
+ROCK_LAYER = 2048
 # The rock's own normals, one place for each place on it
 ROCK_OWN = 1024
 rock_pictures = {}
@@ -737,24 +737,33 @@ def hard_light_meshes(objects, lights):
     return made
 
 
+def coatings_worn(obj):
+    """The coatings a mesh object's materials wear; none when it has no set their swatches repeat over."""
+    if infinite_coating.UV not in obj.data.uv_layers:
+        return []
+    worn = [infinite_coating.coating_of(slot.material.name) for slot in obj.material_slots if slot.material]
+    return [COATINGS.coatings[k] for k in worn if k is not None]
+
+
 def build_telescoping(objects):
     """The telescoping objects (forge.PIECES) get a mesh of their own, built as the game builds them: the corner
     pieces at the model's size, what lies between stretched (telescope.apply), and the object itself no longer
-    scaled. One that wears a coating has its UV0 carried along, as a scaled object's is (retile_scaled, which then
-    leaves it alone: it has no scale). Objects of one mesh and one build share the new mesh. How many were built."""
+    scaled. One that wears a coating has its UV0 carried along, as a scaled object's is, and its layer for the
+    grime (retile_scaled, which then leaves it alone: it has no scale). Objects of one mesh and one build share the
+    new mesh. How many were built."""
     made = {}
     for obj in objects:
         axes = obj.get(forge.PIECES) if obj.type == "MESH" else None
         if axes is None:
             continue
         axes = tuple(float(value) for value in axes)
-        coated = infinite_coating.UV in obj.data.uv_layers and any(
-            slot.material and infinite_coating.coating_of(slot.material.name) is not None for slot in obj.material_slots)
-        key = (obj.data.name, axes, coated)
+        worn = coatings_worn(obj)
+        grime = infinite_coating.GRIME_UV if worn else None
+        key = (obj.data.name, axes, bool(worn))
         if key not in made:
             shared = obj.data.name
             mesh = made[key] = obj.data.copy()
-            telescope.apply(mesh, [axes[i:i + 4] for i in range(0, 12, 4)], infinite_coating.UV if coated else None)
+            telescope.apply(mesh, [axes[i:i + 4] for i in range(0, 12, 4)], infinite_coating.UV if worn else None, infinite_coating.FORGE_UV, grime)
             if shared in coated_meshes:
                 coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
         obj.data = made[key]
@@ -767,21 +776,19 @@ def retile_scaled(objects):
     """The scaled objects that wear a coating get a mesh of their own, its UV0 stretched as their scales stretch each
     face (retile.retiled), as the game's shader reads it: a scaled block's swatches repeat by the block's size (the court's
     floor: square panels an engine unit a side), where a mesh scaled as it is carries them along. Its other layers (UV1, the bake's)
-    stay as they are: the pictures they read unwrap the object whatever its size. Where its coating shows grime, which
-    the game reads through UV1 stretched so too, it gets a layer for that (retile.grimed). How many got one."""
+    stay as they are: the pictures they read unwrap the object whatever its size. It gets a layer of UV1
+    stretched so too (retile.grimed): the game reads a coating's grime through that, and the replay reads off it how much
+    each face is stretched, which the game's frame for the swatches' normals takes no part of (exact: pixel shader
+    1172209746 makes it from UV0 as the mesh has it). How many got one."""
     count = 0
     for obj in objects:
-        if obj.type != "MESH" or not retile.scaled(obj.scale) or infinite_coating.UV not in obj.data.uv_layers:
-            continue
-        worn = [infinite_coating.coating_of(slot.material.name) for slot in obj.material_slots if slot.material]
-        worn = [COATINGS.coatings[k] for k in worn if k is not None]
+        worn = coatings_worn(obj) if obj.type == "MESH" and retile.scaled(obj.scale) else []
         if not worn:
             continue
         shared = obj.data.name
         obj.data = obj.data.copy()
         mesh = obj.data
-        grime = infinite_coating.GRIME_UV if any(coating["grime"] > 0 for coating in worn) else None
-        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, grime,
+        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, infinite_coating.GRIME_UV,
                      [retile.option(own.name if own else None) for own in mesh.materials])
         if shared in coated_meshes:
             coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are

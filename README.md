@@ -234,7 +234,7 @@ as the game does (Grif's `infiniteCoating.ts` is a port of Ekur's Halo Infinite 
 |---|---|
 | `texCoord` | the texture coordinate set the coating is read through: the game's `UV0`, kept beside the bake unwrap. Blender's exporter writes every UV layer, layer i as `TEXCOORD_i`, so it is `UV0`'s place among the mesh's layers |
 | `swatchTexCoord` | a court's only: the set the swatches are read through when it is another than `texCoord`'s (below) |
-| `grimeTexCoord` | a court's only: the set a scaled block's grime is read through (below); a mesh without it is not scaled, its grime is read through `texCoord`'s |
+| `grimeTexCoord` | a court's only: the set a scaled block's grime is read through (below), and what says how much each of its faces is stretched; a mesh without it is not scaled, its grime is read through `texCoord`'s |
 | `textures` | the part's `asg` (ambient occlusion, scratches, grime), `mask0` and `mask1` (zones 2-4, 5-7) and `normal`, as texture indices |
 | `density`, `offset` | the part's texel density (how often a swatch repeats over `UV0`) and offset |
 | `grime`, `scratch`, `ao`, `detailNormals` | the coating's grime and scratch amounts, the AO strength, and whether the swatches' normal maps are drawn |
@@ -264,8 +264,12 @@ on the lengths the object's matrix gives a corner's tangent and bitangent, and t
 `(UV0 - 0.5) * lengths + 0.5` (exact). A court's floor, a block scaled 0.72 by 0.97, so has square panels an engine unit
 a side, where the mesh scaled as it is would show them 0.72 by 0.97 of a unit. A layer of an object's material can leave
 an axis unscaled (`uvScaleOption`); the file has one set of coordinates for all layers, scaled as the first layer's is
-(`retile.option`). So each scaled object that wears a coating gets a mesh of its own. Its grime is read through `UV1` scaled so too: where the coating shows any, the mesh keeps that as a
-fourth layer (`coating.GRIME_UV`, `retile.grimed`: `grimeTexCoord` 3).
+(`retile.option`). So each scaled object that wears a coating gets a mesh of its own. Its grime is
+read through `UV1` scaled so too, which the mesh keeps as a fourth layer (`coating.GRIME_UV`, `retile.grimed`:
+`grimeTexCoord` 3). A block the game builds piece by piece has that layer as well (`telescope.apply`). Set against `UV1`
+it also says how much each face is stretched, whatever the grime: the shader makes the frame its swatches' normals are
+read in from `UV0` as the mesh has it, unscaled, and divides both of its axes by the longer one's length, so along the
+axis stretched the most the normals tilt less (exact).
 
 ## Hard light
 
@@ -665,8 +669,9 @@ left out:
     rest: red is how much of the second layer shows over the first, green how much of the third over both, the mask and
     the height blend worked out), and for each of the three `layers` its pictures `textures.control0..2` (JPEG:
     roughness in red, occlusion in green, the place along its colours in blue) and `textures.bumps0..2` (the game's
-    normal picture's two channels as stored: y runs down the picture), at 1024 px at most, each once in the file however
-    many rocks repeat it; `scale` and `offset` (`bumpsScale`, `bumpsOffset` for the normal picture): how often they
+    normal picture's two channels as stored: y runs down the picture), at 2048 px at most (the game's are 2048 and 4096;
+    at 1024 the far cliffs lost their finest grain, and a viewer that has less room can draw them smaller), each once in the
+    file however many rocks repeat it; `scale` and `offset` (`bumpsScale`, `bumpsOffset` for the normal picture): how often they
     repeat over the texture coordinates and from where; `second`: over `ownTexCoord` (the baked pictures' set) rather
     than `texCoord` (the mesh's first); `colors` (bottom, middle, top, linear), `rough` (the roughness its black
     and white stand for: red times white plus black) and `strength` (of its normals, and of its occlusion up to 1).

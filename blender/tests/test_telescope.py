@@ -3,7 +3,7 @@ import pytest
 
 import forge
 import telescope
-from test_retile import Mesh
+from test_retile import Layer, Mesh
 
 # The block under a court's walls (test_forge.BLOCK_SIDES) with the band between its corner pieces: 0.02 wide about
 # x 0.061, 0.04 wide about y 0 and about z 0.276, in the object's frame (the model's is 0.0066 off along x)
@@ -73,6 +73,19 @@ def test_a_blender_mesh_is_built_in_place_and_its_layer_carried_along():
     assert numpy.allclose(mesh.vertices.rows, [[0.0, 0.0, 0.0], [0.0, 32.0, 0.0], [-16.0, 0.0, 0.0], [-16.0, 32.0, 0.0]])
     assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, [[20.0, 0.0], [52.0, 0.0], [20.0, 16.0], [20.0, 16.0], [52.0, 0.0], [52.0, 16.0]])
     assert not mesh.uv_layers["UV1"].data.rows.any()
+
+
+def test_a_built_blocks_grime_repeats_as_over_the_model_and_its_pictures_keep_their_set():
+    mesh = Mesh()
+    mesh.update = lambda: None
+    # Its pictures' own set: u along y, v against x, the whole floor once
+    own = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
+    mesh.uv_layers["UV1"] = Layer(own)
+    telescope.apply(mesh, [(-16.0, 0.0, -16.0, 0.0), (4.0, 12.0, 4.0, 28.0), (-1.0, 1.0, -1.0, 1.0)], "UV0", "UV1", "grime")
+    assert list(mesh.uv_layers) == ["UV0", "UV1", "grime"], "the last: the others keep their places"
+    assert numpy.allclose(mesh.uv_layers["grime"].data.rows, [[0.0, 0.0], [2.0, 0.0], [0.0, 1.0], [0.0, 1.0], [2.0, 0.0], [2.0, 1.0]]), "twice as long, twice as often"
+    assert numpy.allclose(mesh.uv_layers["UV1"].data.rows, own)
+    assert numpy.allclose(mesh.uv_layers["UV0"].data.rows[1], [52.0, 0.0])
 
 
 def test_without_a_layer_only_the_vertices_move():

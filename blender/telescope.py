@@ -23,16 +23,24 @@ def remapped(positions, axes):
     return out
 
 
-def apply(mesh, axes, layer=None):
+def apply(mesh, axes, layer=None, own=None, grime=None):
     """Moves a Blender mesh's vertices in place to where the pieces put them (remapped) and, with `layer`, carries
-    that UV layer along (retile.followed): its swatches repeat over the built object as over the model."""
+    that UV layer along (retile.followed): its swatches repeat over the built object as over the model. With `grime`
+    the mesh gets a layer of that name, the last: `own`, the set the object's own pictures are read through, carried
+    along the same way, which its grime is read through. The game's pieces are objects of their own, each with its scale:
+    the face piece of the block under a court's walls is 0.04 units wide and 545 times as long, and the layered shader
+    multiplies its UV1 by that for the grime (exact), so the grime repeats over the built object as over the model."""
     vertices = retile._numbers(mesh.vertices, "co", 3, numpy.float32)
     moved = remapped(vertices, axes)
-    if layer is not None:
+    carried = [(layer, layer)] if layer is not None else []
+    if grime is not None:
+        mesh.uv_layers.new(name=grime, do_init=False)
+        carried.append((own, grime))
+    if carried:
         corners = retile._numbers(mesh.loops, "vertex_index", 1, numpy.int32)
         starts, totals = retile._numbers(mesh.polygons, "loop_start", 1, numpy.int32), retile._numbers(mesh.polygons, "loop_total", 1, numpy.int32)
-        data = mesh.uv_layers[layer].data
-        out = retile.followed(vertices[corners], moved[corners], retile._numbers(data, "uv", 2, numpy.float32), starts, totals)
-        data.foreach_set("uv", numpy.asarray(out, dtype=numpy.float32).ravel())
+        for read, written in carried:
+            out = retile.followed(vertices[corners], moved[corners], retile._numbers(mesh.uv_layers[read].data, "uv", 2, numpy.float32), starts, totals)
+            mesh.uv_layers[written].data.foreach_set("uv", numpy.asarray(out, dtype=numpy.float32).ravel())
     mesh.vertices.foreach_set("co", numpy.asarray(moved, dtype=numpy.float32).ravel())
     mesh.update()
