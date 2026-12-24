@@ -150,17 +150,32 @@ class Named(dict):
         return self[name]
 
 
-def test_a_coated_mesh_is_made_anew_piece_by_piece_with_all_it_had_and_a_layer_for_its_grime():
+def coated(loops, polygons):
+    """What telescope.coated makes of a block with these loop triangles."""
     model = Mesh()
     model.name, model.materials = "block", ["wall", "trim"]
     model.calc_loop_triangles = lambda: None
-    model.loop_triangles = Pairs({"loops": [0, 1, 2, 3, 4, 5], "polygon_index": [0, 1]})
+    model.loop_triangles = Pairs({"loops": loops, "polygon_index": polygons})
     model.corner_normals = Items("vector", [[0.0, 0.0, 1.0]] * 6)
     own = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
     layers = {"UV0": model.uv_layers["UV0"].data, "UV1": Items("uv", own)}
     model.uv_layers = [types.SimpleNamespace(name=name, data=data) for name, data in layers.items()]
 
-    made = telescope.coated(types.SimpleNamespace(data=types.SimpleNamespace(meshes=types.SimpleNamespace(new=Made))), model, FLOOR, "UV0", "UV1", "grime")
+    return telescope.coated(types.SimpleNamespace(data=types.SimpleNamespace(meshes=types.SimpleNamespace(new=Made))), model, FLOOR, "UV0", "UV1", "grime")
+
+
+def test_a_triangle_with_two_corners_on_one_place_is_left_out():
+    # Blender crashes on such a mesh's normals: here the model's own third triangle, whose first corner comes twice
+    whole, made = coated([0, 1, 2, 3, 4, 5], [0, 1]), coated([0, 1, 2, 3, 4, 5, 0, 0, 1], [0, 1, 1])
+
+    assert all(len(set(face)) == 3 for face in made.faces.tolist())
+    assert len(made.faces) == len(whole.faces) == len(made.polygons["material_index"]) == len(made.polygons["use_smooth"])
+    assert len(made.normals) == made.faces.size
+    assert all(layer.data["uv"].size == 2 * made.faces.size for layer in made.uv_layers.values())
+
+
+def test_a_coated_mesh_is_made_anew_piece_by_piece_with_all_it_had_and_a_layer_for_its_grime():
+    made = coated([0, 1, 2, 3, 4, 5], [0, 1])
 
     assert made.name == "block" and made.materials == ["wall", "trim"]
     corners = made.places[made.faces.ravel()]
