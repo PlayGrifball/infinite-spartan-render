@@ -388,8 +388,12 @@ def join(bpy, objects, name, material):
     Armature modifier and its clip are the joined object's."""
     first = objects[0]
     if len(objects) > 1:
+        baked = first.data.uv_layers.active.name
         with bpy.context.temp_override(active_object=first, object=first, selected_objects=objects, selected_editable_objects=objects):
             bpy.ops.object.join()
+        # Blender's join makes the first layer active, a part's UV0 where it keeps one for its coating, and the exporter
+        # works the tangents out in the active one: they are the normal picture's, read through the bake's
+        first.data.uv_layers.active = first.data.uv_layers.get(baked)
     first.name = name
     first.data.materials.clear()
     first.data.materials.append(material)
