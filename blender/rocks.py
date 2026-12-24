@@ -167,8 +167,8 @@ def layer_def(layer):
 def add_rocks(data, baked, sets, image_bytes, embedder, glb_chunks, glb):
     """The GLB `data` with each baked rock's material carrying EXTENSION: `baked` is, by the rock's number, its
     forge.Rock and what names its weights picture; `sets` the texture coordinate sets of the game's first coordinates
-    and of the bake's; image_bytes(what, kind) gives a picture's JPEG bytes (kind: "weights", "control" or "bumps"),
-    or None. Unchanged when no material is a baked rock; a rock one of whose pictures cannot be read keeps its baked
+    and of the bake's; image_bytes(what, kind) gives a picture's JPEG bytes (kind: "weights", "control", "bumps" or
+    "own", the rock's own normals as the game stores them, in the model's axes), or None. Unchanged when no material is a baked rock; a rock one of whose pictures cannot be read keeps its baked
     look alone."""
     if not baked or None in sets:
         return data
@@ -187,6 +187,9 @@ def add_rocks(data, baked, sets, image_bytes, embedder, glb_chunks, glb):
         if None in textures.values():
             print(f"ISR_ROCK_PICTURE_MISSING {material.get('name')}", flush=True)
             continue
+        own = embed.texture((rock.macro, "own"), _REPEAT)
+        if own is not None:
+            textures["own"] = own
         material.setdefault("extensions", {})[EXTENSION] = {
             "texCoord": sets[0], "ownTexCoord": sets[1], "strength": rock.strength,
             "layers": [layer_def(layer) for layer in rock.layers], "textures": textures}

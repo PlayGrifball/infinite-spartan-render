@@ -490,8 +490,13 @@ def bake_surface(mesh, side, work):
 # with a margin wide enough for the smaller copies a viewer draws far off.
 ROCK_UVS = rocks.UVS
 ROCK_WORK, ROCK_MARGIN = 2, 16
-# A layer's pictures in the file, for a viewer that lays the layers itself: this side at most (they repeat)
-ROCK_LAYER = 1024
+# A layer's pictures in the file, for a viewer that lays the layers itself: this side at most. They
+# repeat, but only once in 20 m to 95 m of a cliff: at 1024 a texel was up to 9 cm, a few times that along a rock drawn
+# out, and the grain of a rock face a blur. The game's are 2048, two of the six 4096 (compared with its own pictures, that
+# showed no gain).
+ROCK_LAYER = 2048
+# The rock's own normals, one place for each place on it
+ROCK_OWN = 1024
 rock_pictures = {}
 # The rocks baked, in the order they are (the number in their material's name): each rock and its weights picture
 rocks_baked = []
@@ -537,11 +542,11 @@ def rock_material(rock, work, layered=True):
 def rock_bytes(what, kind, folder):
     """A rock's picture for its extension (rocks.add_rocks), as JPEG bytes: its baked weights, or one of the game's
     pictures at ROCK_LAYER at most: a control picture's roughness, occlusion and place along its colours (red, green,
-    blue), or a normal picture's two channels as they are."""
+    blue), or a normal picture's channels as they are (the rock's own, "own", at ROCK_OWN)."""
     if kind == "weights":
         image, made = what, False
     else:
-        texels = channels(what, ROCK_LAYER)
+        texels = channels(what, ROCK_OWN if kind == "own" else ROCK_LAYER)
         kept = texels[..., [forge.ROUGH_CHANNEL, forge.OCCLUSION_CHANNEL, forge.GRADIENT_CHANNEL]] if kind == "control" else texels[..., :3]
         image, made = bpy.data.images.new(f"rock {kind}", texels.shape[1], texels.shape[0], alpha=False), True
         image.colorspace_settings.name = "Non-Color"

@@ -150,13 +150,13 @@ def test_a_baked_rocks_material_carries_its_layers_for_a_viewer_that_lays_them_i
 
     carried = doc["materials"][0]["extensions"][rocks.EXTENSION]
     assert data == b"new" and doc["extensionsUsed"] == [rocks.EXTENSION]
-    assert carried["textures"] == {"weights": 0, "control0": 1, "bumps0": 2, "control1": 3, "bumps1": 4, "control2": 5, "bumps2": 6}
+    assert carried["textures"] == {"weights": 0, "control0": 1, "bumps0": 2, "control1": 3, "bumps1": 4, "control2": 5, "bumps2": 6, "own": 7}, "the rock's own normals the last"
     assert (carried["texCoord"], carried["ownTexCoord"], carried["strength"]) == (0, 1, 1.0)
     assert [layer["second"] for layer in carried["layers"]] == [False, True, False]
     assert carried["layers"][2] == {"second": False, "scale": [4.0, 4.0], "offset": [0.0, 1.0], "bumpsScale": [4.0, 4.0], "bumpsOffset": [0.0, 1.0],
                                     "colors": [[0.0, 0.0, 0.0], [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]], "rough": [0.0, 1.0], "strength": 1.0}
     assert "extensions" not in doc["materials"][1] and "extensions" not in doc["materials"][2], "no rock, and a rock that was not baked"
-    assert said["binary"] == b"jpg" * 7 + b"\0" * 3 and doc["buffers"][0]["byteLength"] == 24, "padded to four bytes"
+    assert said["binary"] == b"jpg" * 8 and doc["buffers"][0]["byteLength"] == 24, "padded to four bytes"
 
 
 @pytest.mark.parametrize("names, missing, sets, count", [
@@ -169,6 +169,13 @@ def test_a_file_without_a_baked_rock_or_whose_pictures_cannot_be_read_stays_as_i
     data, doc, _, _ = with_rocks(tmp_path, names, missing, sets, count)
 
     assert data == b"glb" and all("extensions" not in material for material in doc["materials"])
+
+
+def test_a_rock_whose_own_normals_cannot_be_read_goes_without_them(tmp_path):
+    data, doc, _, _ = with_rocks(tmp_path, ["court-2a2a2a-r66-m00-tr0"], ("own",))
+
+    textures = doc["materials"][0]["extensions"][rocks.EXTENSION]["textures"]
+    assert data == b"new" and "own" not in textures and len(textures) == 7
 
 
 def test_a_rock_is_known_by_the_number_its_material_ends_with():

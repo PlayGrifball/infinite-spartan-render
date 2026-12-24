@@ -656,11 +656,16 @@ left out:
     rest: red is how much of the second layer shows over the first, green how much of the third over both, the mask and
     the height blend worked out), and for each of the three `layers` its pictures `textures.control0..2` (JPEG:
     roughness in red, occlusion in green, the place along its colours in blue) and `textures.bumps0..2` (the game's
-    normal picture's two channels as stored: y runs down the picture), at 1024 px at most, each once in the file however
+    normal picture's two channels as stored: y runs down the picture), at 2048 px at most, each once in the file however
     many rocks repeat it; `scale` and `offset` (`bumpsScale`, `bumpsOffset` for the normal picture): how often they
     repeat over the texture coordinates and from where; `second`: over `ownTexCoord` (the baked pictures' set) rather
     than `texCoord` (the mesh's first); `colors` (bottom, middle, top, linear), `rough` (the roughness its black
     and white stand for: red times white plus black) and `strength` (of its normals, and of its occlusion up to 1).
+    `textures.own` is that normal picture as the game stores it, at 1024 px, read through `ownTexCoord`: normals in the
+    model's own axes (the game's, z up: x, z and -y of the file's), stored as 0 to 1. The game turns them, as it does every
+    normal of a placed object, by the object's matrix, scale and all, then makes them one long (exact: its vertex shaders
+    put positions, normals and tangents through the same three rows): a rock drawn out along one axis is lit otherwise
+    than its surface stands. A viewer that takes the scale out of its normals, as they mostly do, lights it differently.
     `strength` beside them is the rock's own normal picture's. A viewer mixes the first two layers by the weights' red,
     lays the third over them by their green as above, and turns the result from the mesh's normal onto the
     `normalTexture`'s. The phone copy leaves the extension out with its pictures.
