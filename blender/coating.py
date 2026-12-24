@@ -290,6 +290,22 @@ def _zone_textures(embed, z, kind="swatchNormal"):
     return zone
 
 
+def _extension(embed, coating, once, sets):
+    """A coating as a material's EXTENSION: its numbers, its pictures as the GLB's textures (`once`: its grime's normal map
+    is one of the kind "once") and the texture coordinate sets they are read through (`sets`; one that is None is not
+    said)."""
+    grime = ZONES - 1
+    zones = [None if z is None else _zone_textures(embed, z, "once" if once and at == grime else "swatchNormal")
+             for at, z in enumerate(coating["zones"])]
+    return {
+        **{name: place for name, place in sets.items() if place is not None},
+        "textures": _part_textures(embed, coating),
+        "density": coating["density"], "offset": coating["offset"],
+        "grime": coating["grime"], "scratch": coating["scratch"], "ao": coating["ao"], "detailNormals": coating["detailNormals"],
+        "zones": zones,
+    }
+
+
 def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb, swatch_set=None, grime_set=None, once=()):
     """The GLB `data` with each material named for a coating (material_name) carrying EXTENSION: the coating's numbers,
     its pictures as textures (image_bytes(name, kind) -> PNG or JPEG bytes or None; kind: "mask", "normal", "swatch" or
@@ -308,21 +324,11 @@ def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb,
         if k is None or k >= len(coatings):
             continue
         coating = coatings[k]
-        part = _part_textures(embed, coating)
-        zones = [None if z is None else _zone_textures(embed, z, "once" if k in once and at == ZONES - 1 else "swatchNormal")
-                 for at, z in enumerate(coating["zones"])]
-        extension = {
+        material.setdefault("extensions", {})[EXTENSION] = _extension(embed, coating, k in once, {
             "texCoord": uv_set,
-            "textures": part,
-            "density": coating["density"], "offset": coating["offset"],
-            "grime": coating["grime"], "scratch": coating["scratch"], "ao": coating["ao"], "detailNormals": coating["detailNormals"],
-            "zones": zones,
-        }
-        if swatch_set is not None and swatch_set != uv_set:
-            extension["swatchTexCoord"] = swatch_set
-        if grime_set is not None and coating["grime"] > 0:
-            extension["grimeTexCoord"] = grime_set
-        material.setdefault("extensions", {})[EXTENSION] = extension
+            "swatchTexCoord": swatch_set if swatch_set != uv_set else None,
+            "grimeTexCoord": grime_set if coating["grime"] > 0 else None,
+        })
         used = True
     if not used:
         return data
