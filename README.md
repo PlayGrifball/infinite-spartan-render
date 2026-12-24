@@ -675,6 +675,9 @@ left out:
   its third layer alone (colours, roughness, bumps), as before.
 - **Terrain** (a Forge terrain piece): its shader has the same three layers; the third lies over the others at
   full opacity and is made the same way as a rock's. The blend with what it stands on is left out.
+- **A ball's stand and a flag's plate**: their shader lays four layers by a mask picture, which on their parts is one
+  colour all over: each part is the one layer it shows (`forge.ONE_LAYER`, read from their tags). The stand's lamps glow by
+  the object's state, and are out in every in-game picture (`forge.UNLIT`).
 - **Icicles** (a glacier's hanging rocks): a rock's shader with a fourth layer. Its mask picture shows the third all
   over (its green and blue are 1 everywhere), which is made the same way as a rock's; the fourth (snow, only on faces
   that look up) and the icicle's own large normal picture are left out.

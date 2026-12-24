@@ -129,13 +129,25 @@ def model_file(data, model):
     return None
 
 
-def parts(sources, variant):
-    """The meshes of a model that a map object shows: its variant's permutation, else its region, else all of them."""
+def parts(sources, variant, own=0):
+    """The meshes of a model that a map object shows: its variant's permutation, else its region. Else, of each region,
+    the one permutation the game's model shows: the one the object's representation names (`own`, its "variant"), else the
+    default one, else, of a region with neither, all. All of a region's permutations are never shown together: they are
+    the same piece dressed otherwise, and were drawn one inside another (a scoreboard's lamps, three at once)."""
     for key in ("permutation_name", "region_name"):
         chosen = [s for s in sources if s.get(key) == variant]
         if chosen:
             return chosen
-    return list(sources)
+    kept = {}
+    for region in {s.get("region_name") for s in sources}:
+        names = {s.get("permutation_name") for s in sources if s.get("region_name") == region}
+        kept[region] = next((name for name in (own, DEFAULT_VARIANT) if name in names), None)
+    return [s for s in sources if kept[s.get("region_name")] in (None, s.get("permutation_name"))]
+
+
+def permutation_of(rep):
+    """The permutation a representation of the data folder's list shows its model in (its "variant"), 0 for none."""
+    return (rep or {}).get("variant") or 0
 
 
 def basis(forward, up):
@@ -1842,7 +1854,8 @@ class Materials:
                      (str(picture), black, white, SWATCH_ROUGH), FIRST, scale, tuple(info.get("material_offset") or (0.0, 0.0)))
 
     def diffuse(self, name, material):
-        """A material of one colour picture: baked from Ekur's graph (the picture, tinted)."""
+        """A material of one colour picture: baked from Ekur's graph (the picture, tinted), its glow with it but for one
+        the object's state puts out (UNLIT)."""
         textures = material.get("textures") or {}
         if bitmap_file(self.data, textures.get("Color")) is None:
             return Paint(NEUTRAL, "its colour picture is not in the data", False)
@@ -1850,7 +1863,7 @@ class Materials:
         roughness = (_clamp(info.get("roughness_white", 0.8)) + _clamp(info.get("roughness_black", 0.8))) / 2
         metallic = (_clamp(info.get("metallic_white", 0.0)) + _clamp(info.get("metallic_black", 0.0))) / 2
         return blended(material, Paint(Look(WHITE, round(roughness, 2), round(metallic, 2)), "baked from its colour picture", True,
-                                       Graph(name, 0, 0, "Emissive" in textures)))
+                                       Graph(name, 0, 0, "Emissive" in textures and name not in UNLIT)))
 
     def glowing(self, material):
         info = material.get("illum_info") or {}
@@ -1972,6 +1985,8 @@ class Materials:
             return self.layered(name, material, style, custom)
         if kind == "Diffuse":
             return self.diffuse(name, material)
+        if name in ONE_LAYER:
+            return Paint(ONE_LAYER[name], "the one layer its mask shows")
         if kind == "LayeredLevel":
             return Paint(Look(WHITE), "baked from its layers", True, Graph(name, style, 0))
         if kind == "SelfIllum":
@@ -2152,6 +2167,18 @@ HIDDEN = Look((0.0, 0.0, 0.0), alpha=0.0)
 # The game's own stand-in for a material it could not load (shaders\missingruntime, a checker picture): some models'
 # default materials are it in the data, the alpine rocks' among them.
 STAND_INS = ("4349481",)
+# Materials of the shader a mode's stands and plates wear (four layers over one another by a mask picture), which the dump
+# does not describe. The masks of these are one colour all over, so they show one layer: its middle colour (linear) and the
+# middle of its roughness, neither a metal. Read from their tags (exact: colours, roughness, which layer; left out: the
+# layer's own faint pattern).
+ONE_LAYER = {
+    "-981992482": Look((0.0648, 0.0648, 0.0648), 0.45),  # a ball's stand: its middle, a dark grey
+    "1939271217": Look((0.0742, 0.0513, 0.0382), 0.35),  # the same in its other dress
+    **dict.fromkeys(("-1303051040", "-46098160", "2024776256"), Look((0.0953, 0.0887, 0.0561), 0.31)),  # its rim, and a flag's plate: olive
+}
+# Materials whose glow is a function of the object's state (their emissive colour goes from red through black to orange by
+# an input the game's code sets) and that no in-game picture shows lit: the lamps of a ball's stand (20 pictures, measured)
+UNLIT = frozenset({"-568993295"})
 NO_MATERIAL = Paint(NEUTRAL, "the mesh has no material", False)
 WATER = Paint(NEUTRAL, "Forge water: no material in the data", False)
 
@@ -2327,10 +2354,10 @@ class Court:
             self.imported[model] = meshes
         return self.imported[model]
 
-    def size(self, model, variant):
-        """How big what a model shows for a variant is (the extent along x, y and z); None when the data folder lacks
-        the model or it has no mesh."""
-        box = self.box(model, variant)
+    def size(self, model, variant, own=0):
+        """How big what a model shows for a variant is (the extent along x, y and z; `own`: parts); None when the data
+        folder lacks the model or it has no mesh."""
+        box = self.box(model, variant, own)
         return None if box is None else tuple(high - low for low, high in zip(*box))
 
     def measures(self, model):
@@ -2342,10 +2369,10 @@ class Court:
                 measure(self.blender.box(mesh), mesh.get("permutation_name"), mesh.get("region_name")) for mesh in meshes if mesh.data is not None]
         return self.measured[model]
 
-    def box(self, model, variant):
-        """The box around what a model shows for a variant: all of its meshes, each where it is in the model (two
+    def box(self, model, variant, own=0):
+        """The box around what a model shows for a variant (`own`: parts): all of its meshes, each where it is in the model (two
         halves side by side are as wide as both, not as one)."""
-        return union((tuple(m["box"][0]), tuple(m["box"][1])) for m in parts(self.measures(model) or [], variant))
+        return union((tuple(m["box"][0]), tuple(m["box"][1])) for m in parts(self.measures(model) or [], variant, own))
 
     def reaches(self, item, radius):
         """Whether an object whose origin is beyond the radius still stands within it: a floor, a wall, a hill or a
@@ -2354,7 +2381,7 @@ class Court:
         rep = self.shown(item)
         if rep is None or str(rep["model"]) in self.unseen or getattr(item, "index", None) in self.scripted:
             return False
-        box = self.box(str(rep["model"]), item.variant)
+        box = self.box(str(rep["model"]), item.variant, permutation_of(rep))
         if box is None:
             return False
         quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
@@ -2366,13 +2393,13 @@ class Court:
         object's own axes: nothing, but for one the map stores as a telescoping asset, which the game builds to size
         about a point of its own (telescoped)."""
         sides = self.telescoping.get(str(item.global_id)) if getattr(item, "mode", None) == TELESCOPING else None
-        box = self.box(str(rep["model"]), item.variant) if sides else None
+        box = self.box(str(rep["model"]), item.variant, permutation_of(rep)) if sides else None
         return telescoped(sides, item.scale, box[0]) if box else (0.0, 0.0, 0.0)
 
     def pieces(self, item, rep, mesh):
         """How a telescoping map object's mesh is built piece by piece (pieces), or None for any other object."""
         sides = self.telescoping.get(str(item.global_id)) if getattr(item, "mode", None) == TELESCOPING else None
-        box = self.box(str(rep["model"]), item.variant) if sides else None
+        box = self.box(str(rep["model"]), item.variant, permutation_of(rep)) if sides else None
         return pieces(sides, item.scale, box[0], box[1], mesh.location) if box else None
 
     def mark(self, instance, item, rep, mesh):
@@ -2392,7 +2419,7 @@ class Court:
             named = named_geometry(definition, item.variant)
             if named:
                 geometry, models = named
-                same = self.same_size(models, self.size(str(geometry["model"]), item.variant), item.variant)
+                same = self.same_size(models, self.size(str(geometry["model"]), item.variant, permutation_of(geometry)), item.variant)
                 rep = rep if same is None else models[same]
             self.chosen[key] = rep
         return self.chosen[key]
@@ -2402,7 +2429,7 @@ class Court:
         rest are then not even read: a rock's model takes seconds), else the closest; None without a target."""
         sizes = []
         for model in models if target is not None else []:
-            sizes.append(self.size(str(model["model"]), variant))
+            sizes.append(self.size(str(model["model"]), variant, permutation_of(model)))
             if sizes[-1] is not None and all(abs(a - b) <= b / 20 for a, b in zip(sizes[-1], target)):
                 break
         return closest(sizes, target)
@@ -2445,7 +2472,7 @@ class Court:
         quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
         shift = self.shift(item, rep)
         count = 0
-        for mesh in parts(meshes, item.variant):
+        for mesh in parts(meshes, item.variant, permutation_of(rep)):
             if mesh.data is None or self.blocker(mesh):
                 continue
             paints = self.materials.paints_of(mesh, rep, item) if self.materials else []

@@ -145,8 +145,20 @@ def test_an_object_shows_its_variants_permutation_else_its_region_else_every_mes
 
     assert forge.parts([a, b, c], 2) == [b]
     assert forge.parts([a, b, c], 10) == [a, b]
-    assert forge.parts([a, b, c], 77) == [a, b, c]
+    assert forge.parts([a, b, c], 77) == [a, b, c], "neither named nor default: all"
     assert forge.parts([{}, a], 1) == [a]
+
+
+def test_an_object_shows_one_permutation_of_each_region():
+    lamp = [{"permutation_name": name, "region_name": 5} for name in (forge.DEFAULT_VARIANT, 528041935, -1416486287)]
+    foot = {"permutation_name": forge.DEFAULT_VARIANT, "region_name": 6}
+    odd = [{"permutation_name": name, "region_name": 7} for name in (8, 9)]
+
+    assert forge.parts([*lamp, foot], 77, 528041935) == [lamp[1], foot], "the one its representation names, a region without it its default"
+    assert forge.parts([*lamp, foot], 77) == [lamp[0], foot], "a representation that names none: the default"
+    assert forge.parts([*lamp, *odd], 77) == [lamp[0], *odd], "a region with neither keeps all"
+    assert forge.parts([*lamp, foot], -1416486287, 528041935) == [lamp[2]], "the map object's own variant first"
+    assert [forge.permutation_of(rep) for rep in ({"variant": 4}, {"variant": None}, {}, None)] == [4, 0, 0, 0]
 
 
 def test_the_rotation_has_forward_left_and_up_as_its_columns():
@@ -953,6 +965,18 @@ def test_a_material_of_one_colour_picture_is_baked_and_may_glow(tmp_path):
     assert materials.paint_of("8", 0, 0).graph == forge.Graph("8", 0, 0, False)
     for lacking in ("6", "7"):
         assert (materials.paint_of(lacking, 0, 0).look, materials.paint_of(lacking, 0, 0).real) == (forge.NEUTRAL, False)
+
+
+def test_a_balls_stand_wears_the_one_layer_its_masks_show_and_its_lamps_are_out(tmp_path):
+    lamp = {"shader_type": "Diffuse", "alpha_blend_mode": "Opaque", "textures": {"Color": 30, "Emissive": 32}}
+    unknown = {"shader_type": "Unknown", "alpha_blend_mode": "Opaque", "textures": {}}
+    data = data_with(tmp_path, {"-568993295": lamp, "-981992482": unknown, "-1303051040": unknown}, ["30_0_t.png"])
+    materials = forge.Materials(data, None, None, Paints())
+
+    assert materials.paint_of("-568993295", 0, 0).graph == forge.Graph("-568993295", 0, 0, False)
+    middle, rim = (materials.paint_of(name, 0, 0) for name in ("-981992482.001", "-1303051040"))
+    assert middle.look == forge.Look((0.0648, 0.0648, 0.0648), 0.45) and rim.look == forge.Look((0.0953, 0.0887, 0.0561), 0.31)
+    assert middle.real and rim.real and middle.graph is None
 
 
 def test_a_layered_level_material_is_baked(tmp_path):
