@@ -723,11 +723,18 @@ scene.collection.children.unlink(collection)
 baked = materials.bake()
 
 
+def as_it_is(layers, shader):
+    """Whether a mesh with these UV layers may keep its UV0 for a layer that reads it alone: not a pane of glass in a
+    mesh whose other materials have pictures, which keeps their coordinates."""
+    pictured = shader == forge.GLASS_LAYER and any(name in layers for name in (BAKE_UV, TILE_UV))
+    return hardlight.UVS[0] in layers and not pictured
+
+
 def hard_light_meshes(objects, lights):
     """The meshes of the placed objects that show a light bridge's layer (forge.hard_light_of), by its shader
-    ({shader: names}): a light beam's and a pane of glass's mesh as it is (they read UV0 alone; not glass in a mesh
-    whose other materials have pictures, which keeps their coordinates); a hard light's object gets a mesh of its own,
-    with the two of its scales each face spans (hardlight.face_scale) as a UV layer (hardlight.SCALE_UV)."""
+    ({shader: names}): a light beam's and a pane of glass's mesh as it is (as_it_is); a hard light's object gets a
+    mesh of its own, with the two of its scales each face spans (hardlight.face_scale) as a UV layer
+    (hardlight.SCALE_UV)."""
     made = {}
     for obj in objects:
         found = [forge.hard_light_of(slot.material.name) for slot in obj.material_slots if slot.material] if obj.type == "MESH" else []
@@ -736,8 +743,7 @@ def hard_light_meshes(objects, lights):
             continue
         shader = shaders.pop()
         if shader in ("lightBeam", forge.GLASS_LAYER):
-            pictured = shader == forge.GLASS_LAYER and any(name in obj.data.uv_layers for name in (BAKE_UV, TILE_UV))
-            if hardlight.UVS[0] in obj.data.uv_layers and not pictured:
+            if as_it_is(obj.data.uv_layers, shader):
                 made.setdefault(shader, set()).add(obj.data.name)
             continue
         if any(name not in obj.data.uv_layers for name in hardlight.UVS):
