@@ -595,9 +595,10 @@ largest amount, and the material multiplies that back: its `KHR_materials_emissi
 (none for a material whose glow stays within its colours). A coating's zones carry the game's own amounts
 (`emissive`). Roughness and metal are one factor each for a material, those of the layer that shows on
 most of it, but where some of what shows is metal and some is not (`forge.uneven_metal`: its layers, or the grime and the
-scratches over them): those surfaces also have their roughness and metal baked, in one picture of the same side
-(`metallicRoughnessTexture`). A map's beacons are such: metal beams under 0.5 to 0.7 of an ice grime, which takes the
-light where the metal only mirrors. A baked material has no normal picture, and there are no vertex colours. A
+scratches over them): those surfaces also have their roughness and metal baked, with the wear picture's occlusion, in one
+picture of the same side (`metallicRoughnessTexture`, `occlusionTexture`), and their colours are then not darkened by the
+occlusion. A map's beacons are such: metal beams under 0.5 to 0.7 of an ice grime, which takes the light where the metal
+only mirrors, and which lies thickest where the occlusion leaves least of the sky's. A baked material has no normal picture, and there are no vertex colours. A
 self-illuminated material is a
 flat colour that glows with it.
 

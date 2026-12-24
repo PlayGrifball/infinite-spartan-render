@@ -137,10 +137,8 @@ def image_mean(path):
 
 
 BAKE_UV = "bake"
-# The Principled inputs a rock's normal picture and its occlusion-roughness picture feed
+# The Principled inputs a normal picture and an occlusion-roughness-metal picture feed
 BUMPS, ROUGH = "Normal", "Roughness"
-# A bake's picture of roughness (green) and metal (blue), of a surface that is metal in some places only (forge.Graph.uneven)
-SURFACE = "Surface"
 # The Principled inputs a bake's pictures feed.
 COLOUR, EMISSION, PRINCIPLED = rocks.COLOUR, rocks.EMISSION, "Principled BSDF"
 
@@ -187,14 +185,13 @@ def new_material(name, look, pictures=None, glow=1.0):
             tree.links.new(picture.outputs["Color"], bumps.inputs["Color"])
             tree.links.new(bumps.outputs["Normal"], shader.inputs[key])
             continue
-        if key in (ROUGH, SURFACE):
-            # One picture, as glTF reads it: occlusion in red (a rock's), roughness in green, metal in blue
+        if key == ROUGH:
+            # One picture, as glTF reads it: occlusion in red, roughness in green, metal in blue
             split = tree.nodes.new("ShaderNodeSeparateColor")
             tree.links.new(picture.outputs["Color"], split.inputs["Color"])
             tree.links.new(split.outputs["Green"], shader.inputs["Roughness"])
             tree.links.new(split.outputs["Blue"], shader.inputs["Metallic"])
-            if key == ROUGH:
-                tree.links.new(split.outputs["Red"], occlusion(tree))
+            tree.links.new(split.outputs["Red"], occlusion(tree))
             continue
         tree.links.new(picture.outputs["Color"], shader.inputs[key])
         if key == EMISSION:
@@ -373,8 +370,10 @@ def graph_material(graph):
         options.use_default_coating = False
         options.coating_id = str(graph.style)
         with Repainted(graph.custom, graph.strength):
-            run_material(materials.definition(graph.name), material.node_tree)
-        read_as_stored(material.node_tree)
+            definition = materials.definition(graph.name)
+            run_material(definition, material.node_tree)
+        if definition.get("shader_type") == "Layered":  # the list is of the layered materials' pictures
+            read_as_stored(material.node_tree)
         graphs[graph] = material
     return graphs[graph]
 
@@ -435,7 +434,7 @@ def lit(image):
 
 def bake(mesh, slots, side, glow, work=None):
     """The pictures of a mesh whose slots {slot: forge.Graph} show Ekur's graphs: its colours, when it gives off light its
-    emission, and when it is metal in some places only its roughness and metal, by the Principled input each feeds. The mesh gets its bake coordinates the first time."""
+    emission, and when it is metal in some places only its occlusion, roughness and metal, by the Principled input each feeds. The mesh gets its bake coordinates the first time."""
     data = mesh.data
     if mesh.name not in unwrapped:
         unwrapped.add(mesh.name)
@@ -451,7 +450,14 @@ def bake(mesh, slots, side, glow, work=None):
         slot.material = graph_material(slots[index]) if index in slots else blank
     select_only(mesh)
     pictures = {}
-    rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({COLOUR: bake_pass(mesh, "DIFFUSE", "sRGB", side, work or side)}))
+    uneven = any(graph.uneven for graph in slots.values())
+    # Ekur darkens the colours by the wear picture's occlusion. Where that has a picture of its own, it is the lights' alone,
+    # as in the game: under the thickest grime it is none at all, and the grime's colour would be black
+    restore = rig.occlusion_off([slot.material.node_tree for slot in mesh.material_slots]) if uneven else (lambda: None)
+    try:
+        rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({COLOUR: bake_pass(mesh, "DIFFUSE", "sRGB", side, work or side)}))
+    finally:
+        restore()
     if glow:
         emission = []
         rig.bake_alone(bpy.data.objects, mesh, lambda: emission.append(bake_pass(mesh, "EMIT", "sRGB", side, work or side)))
@@ -459,29 +465,21 @@ def bake(mesh, slots, side, glow, work=None):
             pictures[EMISSION] = emission[0]
         else:
             bpy.data.images.remove(emission[0])
-    if any(graph.uneven for graph in slots.values()):
-        pictures[SURFACE] = bake_surface(mesh, side, work or side)
+    if uneven:
+        pictures[ROUGH] = bake_surface(mesh, side, work or side)
     return pictures
 
 
 def bake_surface(mesh, side, work):
-    """A mesh's roughness (green) and metal (blue) in one picture, as glTF reads them: Blender bakes the one and not the
-    other, which is baked as if it were a light (rig.metallic_as_emission)."""
-    parts = []
-    rig.bake_alone(bpy.data.objects, mesh, lambda: parts.append(bake_pass(mesh, "ROUGHNESS", "Non-Color", side, work)))
-    restore = rig.metallic_as_emission([slot.material.node_tree for slot in mesh.material_slots])
+    """A mesh's occlusion (red), roughness (green) and metal (blue) in one picture, as glTF reads them: Blender bakes no
+    metal, so all three are baked as if they were a light (rig.surface_as_emission)."""
+    made = []
+    restore = rig.surface_as_emission([slot.material.node_tree for slot in mesh.material_slots])
     try:
-        rig.bake_alone(bpy.data.objects, mesh, lambda: parts.append(bake_pass(mesh, "EMIT", "Non-Color", side, work)))
+        rig.bake_alone(bpy.data.objects, mesh, lambda: made.append(bake_pass(mesh, "EMIT", "Non-Color", side, work)))
     finally:
         restore()
-    pixels = [numpy.empty(side * side * 4, dtype=numpy.float32) for _ in parts]
-    for part, read in zip(parts, pixels):
-        part.pixels.foreach_get(read)
-    rough, metal = (read.reshape(-1, 4)[:, 0] for read in pixels)
-    parts[0].pixels.foreach_set(numpy.stack([numpy.ones_like(rough), rough, metal, numpy.ones_like(rough)], axis=1).ravel())
-    bpy.data.images.remove(parts[1])
-    return parts[0]
-
+    return made[0]
 
 
 # A rock baked whole (forge.Rock): the game's two sets of coordinates, which its pictures are read through; its

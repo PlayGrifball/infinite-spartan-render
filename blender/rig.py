@@ -1077,6 +1077,59 @@ def metallic_as_emission(trees):
     return restore
 
 
+def surface_as_emission(trees):
+    """For one EMIT bake, every Principled BSDF of a court's materials shows as its emission, at strength 1 whatever feeds
+    that: red the occlusion of its wear picture (the "ASG Texture" its group is given; none without one), green its
+    roughness, blue its metal. Returns the function that puts all of it back."""
+    undo = []
+    for tree, node in _principled(trees):
+        colour, strength = node.inputs["Emission Color"], node.inputs["Emission Strength"]
+        fed = [(socket, link.from_socket) for socket in (colour, strength) for link in _into(tree, socket)]
+        for socket in (colour, strength):
+            for link in _into(tree, socket):
+                tree.links.remove(link)
+        made = [tree.nodes.new("ShaderNodeCombineColor")]
+        undo.append((tree, strength, strength.default_value, fed, made))
+        strength.default_value = 1.0
+        shown = made[0].inputs
+        shown["Red"].default_value = 1.0
+        wear = next((out for source in tree.nodes if source.type == "GROUP_INPUT" for out in source.outputs if out.name == "ASG Texture"), None)
+        if wear is not None:
+            made.append(tree.nodes.new("ShaderNodeSeparateColor"))
+            tree.links.new(wear, made[1].inputs["Color"])
+            tree.links.new(made[1].outputs["Red"], shown["Red"])
+        for channel, name in (("Green", "Roughness"), ("Blue", "Metallic")):
+            shown[channel].default_value = node.inputs[name].default_value
+            for link in _into(tree, node.inputs[name]):
+                tree.links.new(link.from_socket, shown[channel])
+        tree.links.new(made[0].outputs["Color"], colour)
+
+    def restore():
+        for tree, strength, value, fed, made in undo:
+            for node in made:
+                tree.nodes.remove(node)
+            strength.default_value = value
+            for socket, source in fed:
+                tree.links.new(source, socket)
+
+    return restore
+
+
+def occlusion_off(trees):
+    """While colours are baked, Ekur's layered shaders among these trees do not darken them by their wear picture's
+    occlusion. Returns the function that puts its amount back."""
+    amounts = [node.inputs["AO Amount"] for tree in trees for node in tree.nodes if node.type == "GROUP" and "AO Amount" in node.inputs]
+    before = [amount.default_value for amount in amounts]
+    for amount in amounts:
+        amount.default_value = 0.0
+
+    def restore():
+        for amount, value in zip(amounts, before):
+            amount.default_value = value
+
+    return restore
+
+
 def uvs_bytes(uvs):
     # A UV layer's data (foreach_get) as little-endian floats, to cache with the textures baked through it
     flat = [0.0] * (len(uvs) * 2)
