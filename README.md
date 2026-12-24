@@ -253,13 +253,12 @@ Ekur's Forge import makes the layer a material reads; its swatches name `UV0`. S
 1024 (one picture holds a whole block's trims), and so is the grime's normal map of a surface that only fills a view
 (`Table.once`), which the game reads once over all of it: a tower's engraved panels are that; its phone copy leaves the coatings out with their pictures.
 
-A scaled block repeats its swatches by its size, not by its mesh's (`blender/retile.py`): measured in the game's own
-pictures of a court's floor (a block scaled 0.72 by 0.97), its panels are square, an engine unit a side, with their
-seams on whole units from the block's middle, where the mesh scaled as it is would show them 0.72 by 0.97 of a unit.
-So each scaled object that wears a coating gets a mesh of its own, each axis of a face's `UV0` stretched by as much as
-the object's scales stretch the direction it runs along (measured, and since read: the game's vertex shader hands on the
-lengths the object's matrix gives a corner's tangent and bitangent, and the layered shader scales its coordinates by
-them about 0.5). Its grime is read through `UV1` scaled so too: where the coating shows any, the mesh keeps that as a
+A scaled block repeats its swatches by its size, not by its mesh's (`blender/retile.py`): the game's vertex shader hands
+on the lengths the object's matrix gives a corner's tangent and bitangent, and the layered shader reads its swatches at
+`(UV0 - 0.5) * lengths + 0.5` (exact). A court's floor, a block scaled 0.72 by 0.97, so has square panels an engine unit
+a side, where the mesh scaled as it is would show them 0.72 by 0.97 of a unit. A layer of an object's material can leave
+an axis unscaled (`uvScaleOption`); the file has one set of coordinates for all layers, scaled as the first layer's is
+(`retile.option`). So each scaled object that wears a coating gets a mesh of its own. Its grime is read through `UV1` scaled so too: where the coating shows any, the mesh keeps that as a
 fourth layer (`coating.GRIME_UV`, `retile.grimed`: `grimeTexCoord` 3).
 
 ## Hard light
@@ -523,7 +522,9 @@ give the band between the corner pieces, the object gets a mesh of its own, buil
 (`forge.pieces`, `blender/telescope.py`): along each axis, what lies below the band moves with the low corners and
 what lies above it with the high ones, both at the model's size, and only the band stretches, so a trim along an edge
 keeps its width; a coated one's UV0 is carried along (`retile.followed`), repeating its swatches as a scaled
-object's are. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
+object's are. An object shows its model in the version its variant names, region by
+region, as the game's model tags have it (`blender/versions.json`, `forge.parts`): a model holds all of them (a rock's every
+biome, a truck whole and wrecked, a lamp in three dresses), one inside another. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
 Forge's Blockers category) are left out; a mesh with a blocker material beside others is placed with that part
 unseen, like a decal. Once `done`, the counts say what became of the map's
 `objects` within the radius: `placed` are in the GLB, `skipped` are not because the data folder lacks their model
@@ -593,7 +594,11 @@ picture could only show as white, so the picture holds each layer's colour times
 largest amount, and the material multiplies that back: its `KHR_materials_emissive_strength` is the largest amount
 (none for a material whose glow stays within its colours). A coating's zones carry the game's own amounts
 (`emissive`). Roughness and metal are one factor each for a material, those of the layer that shows on
-most of it; a baked material has no normal, roughness or metal pictures, and there are no vertex colours. A
+most of it, but where some of what shows is metal and some is not (`forge.uneven_metal`: its layers, or the grime and the
+scratches over them): those surfaces also have their roughness and metal baked, with the wear picture's occlusion, in one
+picture of the same side (`metallicRoughnessTexture`, `occlusionTexture`), and their colours are then not darkened by the
+occlusion. A map's beacons are such: metal beams under 0.5 to 0.7 of an ice grime, which takes the light where the metal
+only mirrors, and which lies thickest where the occlusion leaves least of the sky's. A baked material has no normal picture, and there are no vertex colours. A
 self-illuminated material is a
 flat colour that glows with it.
 
@@ -659,6 +664,11 @@ left out:
     repeat over the texture coordinates and from where; `second`: over `ownTexCoord` (the baked pictures' set) rather
     than `texCoord` (the mesh's first); `colors` (bottom, middle, top, linear), `rough` (the roughness its black
     and white stand for: red times white plus black) and `strength` (of its normals, and of its occlusion up to 1).
+    `textures.own` is that normal picture as the game stores it, at 1024 px, read through `ownTexCoord`: normals in the
+    model's own axes (the game's, z up: x, z and -y of the file's), stored as 0 to 1. The game turns them, as it does every
+    normal of a placed object, by the object's matrix, scale and all, then makes them one long (exact: its vertex shaders
+    put positions, normals and tangents through the same three rows): a rock drawn out along one axis is lit otherwise
+    than its surface stands. A viewer that takes the scale out of its normals, as they mostly do, lights it differently.
     `strength` beside them is the rock's own normal picture's. A viewer mixes the first two layers by the weights' red,
     lays the third over them by their green as above, and turns the result from the mesh's normal onto the
     `normalTexture`'s. The phone copy leaves the extension out with its pictures.
@@ -668,6 +678,9 @@ left out:
   its third layer alone (colours, roughness, bumps), as before.
 - **Terrain** (a Forge terrain piece): its shader has the same three layers; the third lies over the others at
   full opacity and is made the same way as a rock's. The blend with what it stands on is left out.
+- **A ball's stand and a flag's plate**: their shader lays four layers by a mask picture, which on their parts is one
+  colour all over: each part is the one layer it shows (`forge.ONE_LAYER`, read from their tags). The stand's lamps glow by
+  the object's state, and are out in every in-game picture (`forge.UNLIT`).
 - **Icicles** (a glacier's hanging rocks): a rock's shader with a fourth layer. Its mask picture shows the third all
   over (its green and blue are 1 everywhere), which is made the same way as a rock's; the fourth (snow, only on faces
   that look up) and the icicle's own large normal picture are left out.
@@ -706,6 +719,23 @@ read through `TEXCOORD_0`: the mesh's own coordinates scaled as the shader scale
 own x and y, so such a plane has a mesh of its own. A material that repeats pictures is named `…-p<number>`. A mesh
 has one set of texture coordinates in the file, so a tiled material beside a baked one on the same mesh is its flat
 look.
+
+**The firs** wear a layered shader of their own (shdv 911556380, `forge.CUT_SHADER`), read from its bytecode: the default
+Forge one, but that a pixel is not drawn where what the layers cover comes to less than its `ac_threshold` (0.3 for the
+needles). The base layer covers its pattern's green times the ASG picture's alpha. There is no light through the leaves,
+and a face's back does not turn its normal round. Its pictures all lie on one sheet of boughs, which the cards are cut
+from, so they are laid over each other once for all the trees (`forge.sheet_texels`): a cut-out colour picture
+(`alphaMode` MASK), the bumps, and occlusion, roughness and metal in one. The game's own smaller copies of the sheet are
+plain averages, with no correction of the alpha (measured: 0.349 of the 512 px copy lies over 0.3, 0.348 of an average).
+Each card is in the mesh twice, back to back, so the material is one-sided.
+
+**The curves of the pictures.** Nearly all the pictures of a layered material are numbers, but a few are stored
+sRGB-encoded, which the game's sampler makes linear: the wear of the light bridges' emitters is one, and read as it is
+stored its faint grime and scratches show several times too strong. `blender/bitmap_curves.json` holds the curve of each,
+read from its own tag; `blender/bitmap_curves.py` makes the list and says what it takes. Blender reads such a picture as
+sRGB, and a coating carries it made linear: a viewer reads every picture of the extension as it is. A picture the list
+lacks is read as it is stored, and the log says so (`ISR_COURT_CURVE_UNKNOWN`). The models of the armour do not use the
+list yet.
 
 A rock's model carries the game's stand-in for a missing material (`shaders\missingruntime`) and a water plane's
 geometry no material at all: the game takes their material from the palette the object's variant names, which the

@@ -129,13 +129,28 @@ def model_file(data, model):
     return None
 
 
-def parts(sources, variant):
-    """The meshes of a model that a map object shows: its variant's permutation, else its region, else all of them."""
+def parts(sources, variant, own=0, versions=None):
+    """The meshes of a model that a map object shows. `own` is the model's variant the object's representation names (its
+    "variant", 0 for none: the model's default) and `versions` what each of the model's variants shows (read_versions): of
+    each region the permutation the variant names, and nothing of a region that has none of that name (a rock's shape for
+    another biome). For a model the table does not have, the map object's variant's permutation, else its region, else
+    all of them."""
+    if versions:
+        shown = versions.get(str(own), versions["0"])
+        if isinstance(shown, int):
+            return [s for s in sources if s.get("permutation_name") == shown]
+        shown = {tuple(pair) for pair in shown}
+        return [s for s in sources if (s.get("region_name"), s.get("permutation_name")) in shown]
     for key in ("permutation_name", "region_name"):
         chosen = [s for s in sources if s.get(key) == variant]
         if chosen:
             return chosen
     return list(sources)
+
+
+def model_variant(rep):
+    """The variant of its model a representation of the data folder's list shows (its "variant"), 0 for the default."""
+    return (rep or {}).get("variant") or 0
 
 
 def basis(forward, up):
@@ -255,12 +270,13 @@ def over(limits, objects=0, pictures=0, pixels=0, whole=False, counted=True):
 
 
 def bake_plan(skins):
-    """What baking the skins takes, before any of it is done: how many pictures (a skin that may glow has a second
-    one, its emission) and how many pixels they have together."""
+    """What baking the skins takes, before any of it is done: how many pictures (a skin that may glow has one more, its
+    emission, and one whose layers are not all metal, or not all none, another: its roughness and metal) and how many
+    pixels they have together."""
     pictures = pixels = 0
     skins = list(skins)
     for skin in baked_skins(skins):
-        passes = 2 if any(paint.graph.glow for paint in skin.paints.values()) else 1
+        passes = 1 + any(paint.graph.glow for paint in skin.paints.values()) + any(paint.graph.uneven for paint in skin.paints.values())
         pictures += passes
         pixels += passes * picture_size(skin.area, nearest(skin.instances)) ** 2
     return pictures, pixels
@@ -281,7 +297,7 @@ def thin(skin):
 def repeated(skin):
     """Whether a skin can repeat its materials' pictures instead of being baked: each of its paints has tiles, read
     the same way (a mesh has one set of texture coordinates in the file)."""
-    frames = {paint.tiles[3:] if paint.tiles is not None else None for paint in skin.paints.values()}
+    frames = {paint.tiles.frame() if paint.tiles is not None else None for paint in skin.paints.values()}
     return len(frames) == 1 and None not in frames
 
 
@@ -776,12 +792,14 @@ class Graph(NamedTuple):
     """A material Ekur builds a shader graph for, as an object shows it: the material, the style of the object's
     representation and the map's own material that repaints it (0 for none). Blender bakes its colours into a picture;
     `glow` says it may give off light, so its emission is baked as well, and `strength` how many times its own colour
-    its brightest layer glows (glow_strength): the picture holds the glow over that, and the material multiplies it back."""
+    its brightest layer glows (glow_strength): the picture holds the glow over that, and the material multiplies it back.
+    `uneven` says some of what it shows is metal and some is not (uneven_metal), so its roughness and metal are baked too."""
     name: str
     style: int
     custom: int
     glow: bool = False
     strength: float = 1.0
+    uneven: bool = False
 
 
 class Paint(NamedTuple):
@@ -976,6 +994,19 @@ def restyle(style, custom, swatches):
         return style
     return dict(style, grime_swatch=swatches.get(custom.grime) or style.get("grime_swatch"),
                 grime_amount=custom.grime_amount, scratch_amount=custom.scratch_amount)
+
+
+def uneven_metal(layers, covers, style):
+    """Whether a layered material is metal in some places and not in others: among the layers that show, and the grime and
+    the scratches `style` lays over them. One metal for all of it then says neither: the ice on a metal beam, which the
+    light falls on, would be the beam's metal, which shows only what it mirrors."""
+    metals = {_clamp(layer.get("metallic") or 0.0) for layer, share in zip(layers, [1.0, *covers]) if layer and not layer.get("disabled") and share > 0}
+    grime = style.get("grime_swatch") or {}
+    if (style.get("grime_amount") or 0.0) > 0 and not grime.get("disabled") and grime:
+        metals.add(_clamp(grime.get("metallic") or 0.0))
+    if (style.get("scratch_amount") or 0.0) > 0:
+        metals.update(_clamp(layer.get("scratch_metallic") or 0.0) for layer in layers if layer and not layer.get("disabled"))
+    return len(metals) > 1
 
 
 # Shaders Ekur's dump does not describe (water, rock, glass, hard light). The dumper's research mode (--probe-shader)
@@ -1243,11 +1274,13 @@ def _entry(spec, index, default):
 
 def cut_out(kind, spec):
     """Whether a tiled picture is a cut-out's colours: its entry names the channel that says how solid a texel is."""
-    return kind == COLOUR_TILE and _entry(spec, 5, None) is not None
+    return kind == COLOUR_TILE and (isinstance(spec, Sheet) or _entry(spec, 5, None) is not None)
 
 
 def rough_entry(rough, metallic):
-    """A Tiles' roughness entry with the material's metal in it, as tile_texels reads it."""
+    """A Tiles' roughness entry with the material's metal in it, as tile_texels reads it (a Sheet's layers have their own)."""
+    if isinstance(rough, Sheet):
+        return rough
     return (*rough[:3], metallic, *rough[3:])
 
 
@@ -1289,6 +1322,86 @@ class Tiles(NamedTuple):
     scale: tuple = (1.0, 1.0)
     offset: tuple = (0.0, 0.0)
     cut: float = None
+
+    def frame(self):
+        """How the mesh's coordinates are read: what the materials of one mesh share."""
+        return self.source, self.scale, self.offset
+
+
+# The layered shader the firs wear (shdv 911556380, read from its bytecode): the default Forge one (shdv -611533125), its
+# colours, roughness, metal, normal and occlusion alike, that also shows no pixel where what its layers cover comes to less
+# than ac_threshold (depth pass, shbc -1065817010). The base covers its pattern's green x its layer opacity x the wear
+# picture's ALPHA; each further layer covers its pattern's green x its opacity x its mask, over the ones under it. It has
+# no light through the leaves, and does not turn a normal round on a face's back. Two materials wear it in all of Forge;
+# their ac_threshold (in the tag, not in the dump), by the material: the needles', and 0 for the bark.
+# The needles' three meshes hold each card twice, back to back, each with normals of its own: one-sided faces.
+# INFERRED from that: the game draws them so.
+CUT_SHADER = 911556380
+CUT_AT = {"1543728914": 0.3}
+
+
+class SheetLayer(NamedTuple):
+    """A layer of a Sheet: its pattern's file and its bumps', the colours its gradient runs through, the roughness its
+    pattern's black and white stand for, and its metal."""
+    pattern: str
+    bumps: str
+    bottom: tuple
+    mid: tuple
+    top: tuple
+    black: float
+    white: float
+    metallic: float
+
+
+class Sheet(NamedTuple):
+    """One of the three pictures (`kind`) of a layered material whose own pictures and swatches all lie on one sheet, read
+    through the same coordinates once: the wear picture's file, the mask's, and its layers (None for one that does not
+    show). In a Tiles in the place of a picture made from one file."""
+    wear: str
+    mask: str
+    layers: tuple
+    kind: str
+
+
+def sheet_texels(sheet, read, numpy):
+    """A Sheet's picture as rows of texels, as the game's shader lays its layers (CUT_SHADER): the colours, sRGB-encoded,
+    with how much is covered as a fourth value; the bumps, the layers' slopes added up; or in one picture the occlusion
+    (red: the wear picture's), the roughness (green) and the metal (blue), as glTF reads them. `read(file)` gives a
+    picture's stored channels."""
+    wear, mask = read(sheet.wear), read(sheet.mask)
+    size = wear.shape[:2]
+    colour, slope = numpy.zeros((*size, 3)), numpy.zeros((*size, 2))
+    cover, rough, metal = (numpy.zeros((*size, 1)) for _ in range(3))
+    for index, layer in enumerate(sheet.layers):
+        if layer is None:
+            continue
+        pattern, bumps = (sized(read(path), size, numpy) for path in (layer.pattern, layer.bumps))
+        share = pattern[..., GREEN, None] * (sized(mask, size, numpy)[..., index - 1, None] if index else 1.0)
+        ramp = sum(numpy.array(c) * part for c, part in zip((layer.bottom, layer.mid, layer.top), _ramp(pattern[..., RED, None])))
+        cover = cover + (1 - cover) * share if index else share * wear[..., 3:4]
+        colour = colour + (ramp - colour) * share
+        rough = rough + (layer.black + (layer.white - layer.black) * pattern[..., BLUE, None] - rough) * share
+        metal = metal + (layer.metallic - metal) * share
+        slope = slope + (bumps[..., :2] * 2 - 1) * share
+    if sheet.kind == COLOUR_TILE:
+        made = [numpy.where(colour <= 0.0031308, colour * 12.92, 1.055 * numpy.maximum(colour, 0.0031308) ** (1 / 2.4) - 0.055), cover]
+    elif sheet.kind == NORMAL_TILE:
+        made = [numpy.stack(normal_texel((slope[..., 0] + 1) / 2, (slope[..., 1] + 1) / 2, 1.0), axis=-1)]
+    else:
+        made = [wear[..., :1], rough, metal]
+    return numpy.clip(numpy.concatenate(made, axis=-1), 0.0, 1.0).astype(numpy.float32)
+
+
+def _ramp(where):
+    """How much of its bottom, middle and top colour a layer shows at a place along its gradient (gradient)."""
+    low, high = _positive(1 - 2 * where), _positive(2 * where - 1)
+    return low, 1 - low - high, high
+
+
+def sized(texels, size, numpy):
+    """A picture's texels at another picture's size, each the nearest: a mask of one texel covers the whole sheet."""
+    rows, columns = ((numpy.arange(to) * have // to) for to, have in zip(size, texels.shape))
+    return texels[rows][:, columns]
 
 
 # A rock as its shader draws it (ROCK_SHADER's pixel shader, read from its bytecode): three layers, each a control
@@ -1677,12 +1790,51 @@ class Materials:
             return Paint(NEUTRAL, "its style is not in the data", False)
         layers = style_layers(info, coating, self.entries, self.blender.any_region, old="_" in str(reference))
         layers = [self.repainted(custom, i, layer) for i, layer in enumerate(layers)]
-        most = main_look(layers, self.covers(material.get("textures") or {})) or NEUTRAL
+        textures = material.get("textures") or {}
+        covers = self.covers(textures)
+        most = main_look(layers, covers) or NEUTRAL
+        style_shown = self.restyle(custom, coating)
+        if material.get("shader") == CUT_SHADER:
+            return self.cut_layers(name, layers, textures, style_shown, most, info)
         glow = any(layer and not layer.get("disabled") and layer.get("emissive_amount") for layer in layers)
         main = next((layer for layer in layers if layer and not layer.get("disabled") and layer_look(layer) == most), None)
-        graph = Graph(name, style, custom, glow, glow_strength(layers))
+        graph = Graph(name, style, custom, glow, glow_strength(layers), uneven_metal(layers, covers, style_shown))
         return blended(material, Paint(Look(WHITE, most.roughness, most.metallic), "baked from its layers", True, graph,
                                        self.swatch_tiles(main, info)))
+
+    def cut_layers(self, name, layers, textures, style, most, info):
+        """A material of the layered shader that cuts out (CUT_SHADER), the firs' needles and their bark: never baked. The
+        needles' pictures are one sheet of boughs their cards are cut from, read through the mesh's own coordinates; a
+        bake of a tree's 6,196 cards has a texel or two for each and nowhere to say where a card ends. The bark, which is
+        cut nowhere, repeats the swatch of the layer that shows most."""
+        cut, asg = CUT_AT.get(str(name), 0.0), bitmap_file(self.data, textures.get("Asg"))
+        sheets = self.sheets(layers, textures, style) if cut and asg else None
+        if sheets is not None:
+            colour, normal, rough = (Sheet(str(asg), *sheets, kind) for kind in (COLOUR_TILE, NORMAL_TILE, ROUGH_TILE))
+            return Paint(Look(most.color, most.roughness, most.metallic, one_sided=True), "its layers over its sheet of boughs, cut out",
+                         tiles=Tiles(colour, normal, rough, cut=cut))
+        main = next((layer for layer in layers if layer and not layer.get("disabled") and layer_look(layer) == most), None)
+        return Paint(most, "the swatch of the layer that shows most", tiles=self.swatch_tiles(main, info))
+
+    def sheets(self, layers, textures, style):
+        """The mask picture and the layers of a cut-out layered material whose pictures all lie on one sheet, as Sheet
+        holds them; None when they do not (a swatch that repeats), when grime or scratches lie over them, or when the
+        data folder lacks a picture."""
+        shown = tuple(None if not layer or layer.get("disabled") else self.sheet_layer(layer) for layer in layers[:4])
+        mask = bitmap_file(self.data, textures.get("Mask0"))
+        if mask is None or not shown or shown[0] is None or False in shown or (style.get("grime_amount") or 0.0) > 0 or (style.get("scratch_amount") or 0.0) > 0:
+            return None
+        return str(mask), shown
+
+    def sheet_layer(self, layer):
+        """A layer as Sheet holds it; False for one that is not on the sheet."""
+        gradient, bumps = bitmap_file(self.data, layer.get("gradient_bitmap")), bitmap_file(self.data, layer.get("normal_bitmap"))
+        alike = all(tuple(layer.get(key) or (1.0, 1.0)) == (1.0, 1.0) for key in ("gradient_transform", "normal_transform"))
+        if gradient is None or bumps is None or not alike or any(key not in layer for key in GRADIENT):
+            return False
+        amount = (layer.get("roughness") or SWATCH_ROUGHNESS) / SWATCH_ROUGHNESS
+        return SheetLayer(str(gradient), str(bumps), *(_colour(layer[key]) for key in ("bot_color", "mid_color", "top_color")),
+                          *(_clamp(layer.get(key, 0.8) * amount) for key in ("roughness_black", "roughness_white")), _clamp(layer.get("metallic") or 0.0))
 
     def swatch_tiles(self, layer, info):
         """A layer's own pictures as the game repeats them over a surface (its swatch's gradient picture through its
@@ -1705,7 +1857,8 @@ class Materials:
                      (str(picture), black, white, SWATCH_ROUGH), FIRST, scale, tuple(info.get("material_offset") or (0.0, 0.0)))
 
     def diffuse(self, name, material):
-        """A material of one colour picture: baked from Ekur's graph (the picture, tinted)."""
+        """A material of one colour picture: baked from Ekur's graph (the picture, tinted), its glow with it but for one
+        the object's state puts out (UNLIT)."""
         textures = material.get("textures") or {}
         if bitmap_file(self.data, textures.get("Color")) is None:
             return Paint(NEUTRAL, "its colour picture is not in the data", False)
@@ -1713,7 +1866,7 @@ class Materials:
         roughness = (_clamp(info.get("roughness_white", 0.8)) + _clamp(info.get("roughness_black", 0.8))) / 2
         metallic = (_clamp(info.get("metallic_white", 0.0)) + _clamp(info.get("metallic_black", 0.0))) / 2
         return blended(material, Paint(Look(WHITE, round(roughness, 2), round(metallic, 2)), "baked from its colour picture", True,
-                                       Graph(name, 0, 0, "Emissive" in textures)))
+                                       Graph(name, 0, 0, "Emissive" in textures and name not in UNLIT)))
 
     def glowing(self, material):
         info = material.get("illum_info") or {}
@@ -1817,7 +1970,10 @@ class Materials:
 
     def shaded(self, name):
         """A material of a shader the dump does not describe, from what the dumper's research mode wrote of it; None
-        when the data folder has none of that, the shader is not one read here or something it needs is missing."""
+        when the data folder has none of that, the shader is not one read here or something it needs is missing. A few are
+        known here by what their masks show alone (ONE_LAYER)."""
+        if name in ONE_LAYER:
+            return Paint(ONE_LAYER[name], "the one layer its mask shows")
         probed = read_probed(read_json(Path(self.data, PROBE, "materials", f"{name}.json")))
         recipe, at = SHADERS.get(probed.shader, (None, None)) if probed else (None, None)
         return getattr(self, recipe)(probed, at) if recipe else None
@@ -1908,7 +2064,7 @@ class Materials:
         can carry them, else its flat one."""
         if paint.hard_light is not None:
             return self.material(paint.look, hard_light=paint.hard_light)
-        if paint.tiles is None or skinned or self.frames.setdefault(mesh.name, paint.tiles[3:]) != paint.tiles[3:]:
+        if paint.tiles is None or skinned or self.frames.setdefault(mesh.name, paint.tiles.frame()) != paint.tiles.frame():
             return self.material(paint.look, water=paint.water)
         self.blender.tile(instance, paint.tiles, scale)
         return self.material(paint.look, tiles=paint.tiles, water=paint.water)
@@ -2015,6 +2171,18 @@ HIDDEN = Look((0.0, 0.0, 0.0), alpha=0.0)
 # The game's own stand-in for a material it could not load (shaders\missingruntime, a checker picture): some models'
 # default materials are it in the data, the alpine rocks' among them.
 STAND_INS = ("4349481",)
+# Materials of the shader a mode's stands and plates wear (four layers over one another by a mask picture), which the dump
+# does not describe. The masks of these are one colour all over, so they show one layer: its middle colour (linear) and the
+# middle of its roughness, neither a metal. Read from their tags (exact: colours, roughness, which layer; left out: the
+# layer's own faint pattern).
+ONE_LAYER = {
+    "-981992482": Look((0.0648, 0.0648, 0.0648), 0.45),  # a ball's stand: its middle, a dark grey
+    "1939271217": Look((0.0742, 0.0513, 0.0382), 0.35),  # the same in its other dress
+    **dict.fromkeys(("-1303051040", "-46098160", "2024776256"), Look((0.0953, 0.0887, 0.0561), 0.31)),  # its rim, and a flag's plate: olive
+}
+# Materials whose glow is a function of the object's state (their emissive colour goes from red through black to orange by
+# an input the game's code sets) and that no in-game picture shows lit: the lamps of a ball's stand (20 pictures, measured)
+UNLIT = frozenset({"-568993295"})
 NO_MATERIAL = Paint(NEUTRAL, "the mesh has no material", False)
 WATER = Paint(NEUTRAL, "Forge water: no material in the data", False)
 
@@ -2043,6 +2211,20 @@ def telescoped(sides, scale, low):
     the object's own axes (engine units): `sides` are the object's of the table, `low` the low corner of the box
     around what its model shows. Nothing along an axis the table has no side for."""
     return tuple(0.0 if side is None else side[0] + side[1] * s - s * at for side, s, at in zip(sides, scale, low))
+
+
+# What each variant of a Forge object's model shows: {model: {variant: the permutation shown of every region that has it, or
+# [region, permutation] pairs}}, "0" the model's default variant, which the others that show the same are left out for. Read
+# from the game's model tags (their variants and regions, and the render models' permutations; exe 6.10026.19225.0) for the
+# models of the data folder's list and the machines, but for those that show all they have whatever the variant. EXACT, but
+# for what a region shows that has no permutation of the name its variant gives: nothing (INFERRED: a rock of one biome has
+# a region for every biome, each with that one's permutation alone).
+VERSIONS_FILE = Path(__file__).with_name("versions.json")
+
+
+def read_versions(path=VERSIONS_FILE):
+    """What the variants of the models show (VERSIONS_FILE); none when the file cannot be read."""
+    return read_json(path) or {}
 
 
 # The custom property of a placed telescoping object that court.py builds piece by piece (pieces)
@@ -2161,7 +2343,7 @@ class Court:
     the sides of the objects the game builds to size (read_telescoping; the file's own when not given). `scripted` are
     the objects (their place in the map's list) a mode's own script owns (mode_scripted): they are not placed."""
 
-    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=(), telescoping=None, scripted=()):
+    def __init__(self, data, definitions, blender, materials=None, unseen=(), marks=(), telescoping=None, scripted=(), versions=None):
         self.data = data
         self.marks = [set(models) for models in marks]
         self.centre = (0.0, 0.0)
@@ -2171,6 +2353,7 @@ class Court:
         self.unseen = set(unseen)
         self.scripted = set(scripted)
         self.telescoping = read_telescoping() if telescoping is None else telescoping
+        self.versions = read_versions() if versions is None else versions
         self.imported = {}
         self.measured = dict(getattr(blender, "measures", None) or {})
         self.chosen = {}
@@ -2190,10 +2373,10 @@ class Court:
             self.imported[model] = meshes
         return self.imported[model]
 
-    def size(self, model, variant):
-        """How big what a model shows for a variant is (the extent along x, y and z); None when the data folder lacks
-        the model or it has no mesh."""
-        box = self.box(model, variant)
+    def size(self, model, variant, own=0):
+        """How big what a model shows for a variant is (the extent along x, y and z; `own`: parts); None when the data
+        folder lacks the model or it has no mesh."""
+        box = self.box(model, variant, own)
         return None if box is None else tuple(high - low for low, high in zip(*box))
 
     def measures(self, model):
@@ -2205,10 +2388,10 @@ class Court:
                 measure(self.blender.box(mesh), mesh.get("permutation_name"), mesh.get("region_name")) for mesh in meshes if mesh.data is not None]
         return self.measured[model]
 
-    def box(self, model, variant):
-        """The box around what a model shows for a variant: all of its meshes, each where it is in the model (two
+    def box(self, model, variant, own=0):
+        """The box around what a model shows for a variant (`own`: parts): all of its meshes, each where it is in the model (two
         halves side by side are as wide as both, not as one)."""
-        return union((tuple(m["box"][0]), tuple(m["box"][1])) for m in parts(self.measures(model) or [], variant))
+        return union((tuple(m["box"][0]), tuple(m["box"][1])) for m in parts(self.measures(model) or [], variant, own, self.versions.get(str(model))))
 
     def reaches(self, item, radius):
         """Whether an object whose origin is beyond the radius still stands within it: a floor, a wall, a hill or a
@@ -2217,7 +2400,7 @@ class Court:
         rep = self.shown(item)
         if rep is None or str(rep["model"]) in self.unseen or getattr(item, "index", None) in self.scripted:
             return False
-        box = self.box(str(rep["model"]), item.variant)
+        box = self.box(str(rep["model"]), item.variant, model_variant(rep))
         if box is None:
             return False
         quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
@@ -2229,13 +2412,13 @@ class Court:
         object's own axes: nothing, but for one the map stores as a telescoping asset, which the game builds to size
         about a point of its own (telescoped)."""
         sides = self.telescoping.get(str(item.global_id)) if getattr(item, "mode", None) == TELESCOPING else None
-        box = self.box(str(rep["model"]), item.variant) if sides else None
+        box = self.box(str(rep["model"]), item.variant, model_variant(rep)) if sides else None
         return telescoped(sides, item.scale, box[0]) if box else (0.0, 0.0, 0.0)
 
     def pieces(self, item, rep, mesh):
         """How a telescoping map object's mesh is built piece by piece (pieces), or None for any other object."""
         sides = self.telescoping.get(str(item.global_id)) if getattr(item, "mode", None) == TELESCOPING else None
-        box = self.box(str(rep["model"]), item.variant) if sides else None
+        box = self.box(str(rep["model"]), item.variant, model_variant(rep)) if sides else None
         return pieces(sides, item.scale, box[0], box[1], mesh.location) if box else None
 
     def mark(self, instance, item, rep, mesh):
@@ -2255,7 +2438,7 @@ class Court:
             named = named_geometry(definition, item.variant)
             if named:
                 geometry, models = named
-                same = self.same_size(models, self.size(str(geometry["model"]), item.variant), item.variant)
+                same = self.same_size(models, self.size(str(geometry["model"]), item.variant, model_variant(geometry)), item.variant)
                 rep = rep if same is None else models[same]
             self.chosen[key] = rep
         return self.chosen[key]
@@ -2265,7 +2448,7 @@ class Court:
         rest are then not even read: a rock's model takes seconds), else the closest; None without a target."""
         sizes = []
         for model in models if target is not None else []:
-            sizes.append(self.size(str(model["model"]), variant))
+            sizes.append(self.size(str(model["model"]), variant, model_variant(model)))
             if sizes[-1] is not None and all(abs(a - b) <= b / 20 for a, b in zip(sizes[-1], target)):
                 break
         return closest(sizes, target)
@@ -2308,7 +2491,7 @@ class Court:
         quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
         shift = self.shift(item, rep)
         count = 0
-        for mesh in parts(meshes, item.variant):
+        for mesh in parts(meshes, item.variant, model_variant(rep), self.versions.get(str(rep["model"]))):
             if mesh.data is None or self.blocker(mesh):
                 continue
             paints = self.materials.paints_of(mesh, rep, item) if self.materials else []

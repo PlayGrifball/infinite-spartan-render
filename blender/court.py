@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().
 import coating as infinite_coating  # noqa: E402
 import banners  # noqa: E402
 import beams  # noqa: E402
+import bitmap_curves  # noqa: E402
 import effects  # noqa: E402
 import environment  # noqa: E402
 import rocks  # noqa: E402
@@ -136,7 +137,7 @@ def image_mean(path):
 
 
 BAKE_UV = "bake"
-# The Principled inputs a rock's normal picture and its occlusion-roughness picture feed
+# The Principled inputs a normal picture and an occlusion-roughness-metal picture feed
 BUMPS, ROUGH = "Normal", "Roughness"
 # The Principled inputs a bake's pictures feed.
 COLOUR, EMISSION, PRINCIPLED = rocks.COLOUR, rocks.EMISSION, "Principled BSDF"
@@ -224,7 +225,10 @@ def tile_picture(kind, spec, distance=0.0):
     to ask: forge.Materials asks the nearest first)."""
     if (kind, spec) not in tile_pictures:
         side = forge.tile_side(CUT_SIDE if forge.cut_out(kind, spec) else TILE_SIDE, distance)
-        made = forge.tile_texels(kind, spec, channels(spec[0], side), numpy)
+        if isinstance(spec, forge.Sheet):
+            made = forge.sheet_texels(spec, lambda path: channels(path, side), numpy)
+        else:
+            made = forge.tile_texels(kind, spec, channels(spec[0], side), numpy)
         cut = made.shape[2] == 4  # a cut-out says how solid each texel is: the file carries it as a PNG's alpha
         image = bpy.data.images.new(f"tile {kind} {len(tile_pictures)}", made.shape[1], made.shape[0], alpha=cut)
         image.colorspace_settings.name = "sRGB" if kind == forge.COLOUR_TILE else "Non-Color"
@@ -271,6 +275,8 @@ def new_tiled(name, look, tiles, distance=0.0):
         tree.links.new(read(forge.ROUGH_TILE, forge.rough_entry(tiles.rough, look.metallic))[0], split.inputs["Color"])
         tree.links.new(split.outputs["Green"], shader.inputs["Roughness"])
         tree.links.new(split.outputs["Blue"], shader.inputs["Metallic"])
+        if isinstance(tiles.rough, forge.Sheet):
+            tree.links.new(split.outputs["Red"], occlusion(tree))
     return material
 
 
@@ -340,7 +346,19 @@ class Repainted:
         LayeredShader.get_intention, LayeredShader.create_style = self.get_intention, self.create_style
 
 
+# How the game reads each picture (bitmap_curves.py): Ekur reads them all as they are stored
+picture_curves = bitmap_curves.Curves()
 graphs = {}
+
+
+def read_as_stored(tree):
+    """Has every picture of a graph that the game's sampler turns linear (bitmap_curves.py) read so by Blender too:
+    Ekur reads them all as they are stored."""
+    for node in tree.nodes:
+        if node.bl_idname == "ShaderNodeGroup" and node.node_tree is not None:
+            read_as_stored(node.node_tree)
+        elif node.bl_idname == "ShaderNodeTexImage" and node.image is not None and picture_curves.srgb(node.image.name):
+            node.image.colorspace_settings.name = "sRGB"
 
 
 def graph_material(graph):
@@ -352,7 +370,10 @@ def graph_material(graph):
         options.use_default_coating = False
         options.coating_id = str(graph.style)
         with Repainted(graph.custom, graph.strength):
-            run_material(materials.definition(graph.name), material.node_tree)
+            definition = materials.definition(graph.name)
+            run_material(definition, material.node_tree)
+        if definition.get("shader_type") == "Layered":  # the list is of the layered materials' pictures
+            read_as_stored(material.node_tree)
         graphs[graph] = material
     return graphs[graph]
 
@@ -412,8 +433,9 @@ def lit(image):
 
 
 def bake(mesh, slots, side, glow, work=None):
-    """The pictures of a mesh whose slots {slot: forge.Graph} show Ekur's graphs: its colours and, when it gives off
-    light, its emission, by the Principled input each feeds. The mesh gets its bake coordinates the first time."""
+    """The pictures of a mesh whose slots {slot: forge.Graph} show Ekur's graphs: its colours, when it gives off light its
+    emission, and when it is metal in some places only its occlusion, roughness and metal, by the Principled input each
+    feeds. The mesh gets its bake coordinates the first time."""
     data = mesh.data
     if mesh.name not in unwrapped:
         unwrapped.add(mesh.name)
@@ -429,7 +451,8 @@ def bake(mesh, slots, side, glow, work=None):
         slot.material = graph_material(slots[index]) if index in slots else blank
     select_only(mesh)
     pictures = {}
-    rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({COLOUR: bake_pass(mesh, "DIFFUSE", "sRGB", side, work or side)}))
+    uneven = any(graph.uneven for graph in slots.values())
+    pictures[COLOUR] = bake_colour(mesh, side, work or side, uneven)
     if glow:
         emission = []
         rig.bake_alone(bpy.data.objects, mesh, lambda: emission.append(bake_pass(mesh, "EMIT", "sRGB", side, work or side)))
@@ -437,8 +460,34 @@ def bake(mesh, slots, side, glow, work=None):
             pictures[EMISSION] = emission[0]
         else:
             bpy.data.images.remove(emission[0])
+    if uneven:
+        pictures[ROUGH] = bake_surface(mesh, side, work or side)
     return pictures
 
+
+def bake_colour(mesh, side, work, uneven):
+    """A mesh's colours. Ekur darkens them by the wear picture's occlusion. Where that has a picture of its own (`uneven`:
+    bake_surface), it is the lights' alone, as in the game: under the thickest grime it is none at all, and the grime's
+    colour would be black."""
+    made = []
+    restore = rig.occlusion_off([slot.material.node_tree for slot in mesh.material_slots]) if uneven else (lambda: None)
+    try:
+        rig.bake_alone(bpy.data.objects, mesh, lambda: made.append(bake_pass(mesh, "DIFFUSE", "sRGB", side, work)))
+    finally:
+        restore()
+    return made[0]
+
+
+def bake_surface(mesh, side, work):
+    """A mesh's occlusion (red), roughness (green) and metal (blue) in one picture, as glTF reads them: Blender bakes no
+    metal, so all three are baked as if they were a light (rig.surface_as_emission)."""
+    made = []
+    restore = rig.surface_as_emission([slot.material.node_tree for slot in mesh.material_slots])
+    try:
+        rig.bake_alone(bpy.data.objects, mesh, lambda: made.append(bake_pass(mesh, "EMIT", "Non-Color", side, work)))
+    finally:
+        restore()
+    return made[0]
 
 
 # A rock baked whole (forge.Rock): the game's two sets of coordinates, which its pictures are read through; its
@@ -447,8 +496,12 @@ def bake(mesh, slots, side, glow, work=None):
 # with a margin wide enough for the smaller copies a viewer draws far off.
 ROCK_UVS = rocks.UVS
 ROCK_WORK, ROCK_MARGIN = 2, 16
-# A layer's pictures in the file, for a viewer that lays the layers itself: this side at most (they repeat)
+# A layer's pictures in the file, for a viewer that lays the layers itself: this side at most. The
+# game's are 2048 and 4096: its rock faces are a little crisper far off (a layer repeats once in 20 m to 95 m of a cliff),
+# for four times the graphics memory
 ROCK_LAYER = 1024
+# The rock's own normals, one place for each place on it
+ROCK_OWN = 1024
 rock_pictures = {}
 # The rocks baked, in the order they are (the number in their material's name): each rock and its weights picture
 rocks_baked = []
@@ -494,11 +547,11 @@ def rock_material(rock, work, layered=True):
 def rock_bytes(what, kind, folder):
     """A rock's picture for its extension (rocks.add_rocks), as JPEG bytes: its baked weights, or one of the game's
     pictures at ROCK_LAYER at most: a control picture's roughness, occlusion and place along its colours (red, green,
-    blue), or a normal picture's two channels as they are."""
+    blue), or a normal picture's channels as they are (the rock's own, "own", at ROCK_OWN)."""
     if kind == "weights":
         image, made = what, False
     else:
-        texels = channels(what, ROCK_LAYER)
+        texels = channels(what, ROCK_OWN if kind == "own" else ROCK_LAYER)
         kept = texels[..., [forge.ROUGH_CHANNEL, forge.OCCLUSION_CHANNEL, forge.GRADIENT_CHANNEL]] if kind == "control" else texels[..., :3]
         image, made = bpy.data.images.new(f"rock {kind}", texels.shape[1], texels.shape[0], alpha=False), True
         image.colorspace_settings.name = "Non-Color"
@@ -711,8 +764,8 @@ def build_telescoping(objects):
 
 def retile_scaled(objects):
     """The scaled objects that wear a coating get a mesh of their own, its UV0 stretched as their scales stretch each
-    face (retile.retiled): the game repeats a scaled block's swatches by the block's size (the court's floor: square
-    panels an engine unit a side), where a mesh scaled as it is carries them along. Its other layers (UV1, the bake's)
+    face (retile.retiled), as the game's shader reads it: a scaled block's swatches repeat by the block's size (the court's
+    floor: square panels an engine unit a side), where a mesh scaled as it is carries them along. Its other layers (UV1, the bake's)
     stay as they are: the pictures they read unwrap the object whatever its size. Where its coating shows grime, which
     the game reads through UV1 stretched so too, it gets a layer for that (retile.grimed). How many got one."""
     count = 0
@@ -727,7 +780,8 @@ def retile_scaled(objects):
         obj.data = obj.data.copy()
         mesh = obj.data
         grime = infinite_coating.GRIME_UV if any(coating["grime"] > 0 for coating in worn) else None
-        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, grime)
+        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, grime,
+                     [retile.option(own.name if own else None) for own in mesh.materials])
         if shared in coated_meshes:
             coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
         count += 1
@@ -767,6 +821,8 @@ for candidate in bpy.data.objects:
 phase("scene")
 
 bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
+if picture_curves.unknown:
+    print(f"ISR_COURT_CURVE_UNKNOWN {len(picture_curves.unknown)}: {sorted(picture_curves.unknown)[:10]}", flush=True)
 if COATINGS.coatings:
     # Every coated mesh keeps UV0, UV1 and the bake's layer, in that order: each is the same TEXCOORD set in all of them
     # (and a scaled one its grime's after them)
@@ -777,7 +833,8 @@ if COATINGS.coatings:
         # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
         Path(out).write_bytes(infinite_coating.add_coatings(  # NOSONAR
             Path(out).read_bytes(), COATINGS.coatings, infinite_coating.place(coated, infinite_coating.FORGE_UV),  # NOSONAR
-            lambda name, k: rig.coating_picture(bpy, name, sizes[k], folder, k in infinite_coating.COURT_JPEG_KINDS),
+            lambda name, k: rig.coating_picture(bpy, name, sizes[k], folder, k in infinite_coating.COURT_JPEG_KINDS,
+                                                picture_curves.srgb(name)),
             rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=infinite_coating.place(coated, infinite_coating.UV),
             grime_set=infinite_coating.place(coated, infinite_coating.GRIME_UV), once=COATINGS.once))
     print(f"ISR_COURT_COATINGS {len(COATINGS.coatings)} meshes {len(coated)}", flush=True)

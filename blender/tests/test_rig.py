@@ -828,6 +828,62 @@ def test_the_metallic_pass_bakes_metallic_through_emission_then_puts_the_glow_ba
     assert [l.from_socket for l in links if l.to_socket is driven_in["Metallic"]] == ["metal mask"]
 
 
+class SurfaceTree:
+    """A node group as surface_as_emission changes it: its nodes, and what each input is fed by."""
+
+    def __init__(self, nodes):
+        self.nodes, self.links = FakeNodes(nodes), FakeLinks()
+
+
+class FakeNodes(list):
+    def new(self, kind):
+        names = {"ShaderNodeCombineColor": (["Red", "Green", "Blue"], ["Color"]), "ShaderNodeSeparateColor": (["Color"], ["Red", "Green", "Blue"])}[kind]
+        made = SimpleNamespace(type=kind, inputs={n: SimpleNamespace(name=n, default_value=0.0) for n in names[0]},
+                               outputs={n: SimpleNamespace(name=n) for n in names[1]})
+        self.append(made)
+        return made
+
+
+def fed(tree, socket):
+    return [link.from_socket for link in tree.links if link.to_socket is socket]
+
+
+@pytest.mark.parametrize("worn", [True, False])
+def test_a_surfaces_occlusion_roughness_and_metal_bake_as_one_light_whatever_feeds_its_own(worn):
+    driven, inputs = emissive_principled(0.0, strength=0.0)
+    inputs["Roughness"] = SimpleNamespace(default_value=0.4)
+    given = SimpleNamespace(type="GROUP_INPUT", outputs=[SimpleNamespace(name="ASG Texture" if worn else "Mask 0")], inputs={})
+    tree = SurfaceTree([driven, given])
+    tree.links.new("metal", inputs["Metallic"])
+    tree.links.new("glow", inputs["Emission Color"])
+    tree.links.new("how much it glows", inputs["Emission Strength"])
+
+    restore = rig.surface_as_emission([tree])
+
+    combined = next(node for node in tree.nodes if node.type == "ShaderNodeCombineColor")
+    assert fed(tree, inputs["Emission Color"]) == [combined.outputs["Color"]]
+    assert fed(tree, inputs["Emission Strength"]) == [] and inputs["Emission Strength"].default_value == pytest.approx(1.0)
+    assert combined.inputs["Green"].default_value == pytest.approx(0.4) and fed(tree, combined.inputs["Blue"]) == ["metal"]
+    assert len(fed(tree, combined.inputs["Red"])) == int(worn) and combined.inputs["Red"].default_value == pytest.approx(1.0)
+
+    tree.links[:] = [link for link in tree.links if link.from_socket is not combined.outputs["Color"]]  # as Blender does with a node that goes
+    restore()
+
+    assert tree.nodes == [driven, given]
+    assert fed(tree, inputs["Emission Color"]) == ["glow"] and fed(tree, inputs["Emission Strength"]) == ["how much it glows"]
+    assert inputs["Emission Strength"].default_value == pytest.approx(0.0)
+
+
+def test_the_colours_are_baked_without_the_wears_occlusion_which_is_put_back():
+    amount = SimpleNamespace(default_value=1.0)
+    tree = SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", inputs={"AO Amount": amount}), SimpleNamespace(type="GROUP", inputs={})])
+
+    restore = rig.occlusion_off([tree])
+    assert amount.default_value == pytest.approx(0.0)
+    restore()
+    assert amount.default_value == pytest.approx(1.0)
+
+
 class FakeUvs:
     # A UV layer's data as Blender hands it over: foreach_get and foreach_set on a flat u, v list
     def __init__(self, points):

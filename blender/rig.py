@@ -10,6 +10,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import numpy
+
+# The Principled inputs of a material's own light
+EMISSION_COLOUR, EMISSION_STRENGTH = "Emission Color", "Emission Strength"
+
 # Pieces the game's data does not give a permutation of their own: shoulder pads are attachments linked into their
 # region's collection, and chest, wrist, hip and helmet attachments sit in the core's [ATTACHMENTS] collection. All of
 # them carry the same placeholder ids, so what tells them apart is the object's name.
@@ -985,8 +990,8 @@ def plain_blade_material(material):
     out_node = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
     bsdf.inputs["Base Color"].default_value = (0.0, 0.0, 0.0, 1.0)
-    bsdf.inputs["Emission Color"].default_value = (0.55, 0.8, 1.0, 1.0)
-    bsdf.inputs["Emission Strength"].default_value = 1.0
+    bsdf.inputs[EMISSION_COLOUR].default_value = (0.55, 0.8, 1.0, 1.0)
+    bsdf.inputs[EMISSION_STRENGTH].default_value = 1.0
     bsdf.inputs["Alpha"].default_value = 0.6
     nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
     material.surface_render_method = "BLENDED"
@@ -1050,7 +1055,7 @@ def metallic_as_emission(trees):
     # its emission, at strength 1. Returns the function that puts its own emission back.
     saved = []
     for tree, node in _principled(trees):
-        metallic, colour, strength = node.inputs["Metallic"], node.inputs["Emission Color"], node.inputs["Emission Strength"]
+        metallic, colour, strength = node.inputs["Metallic"], node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH]
         colour_links = _into(tree, colour)
         saved.append((tree, colour, colour.default_value, [link.from_socket for link in colour_links], strength, strength.default_value))
         for link in colour_links:
@@ -1071,6 +1076,74 @@ def metallic_as_emission(trees):
             for source in sources:
                 tree.links.new(source, colour)
             strength.default_value = strength_value
+
+    return restore
+
+
+def surface_as_emission(trees):
+    """For one EMIT bake, every Principled BSDF of a court's materials shows as its emission, at strength 1 whatever feeds
+    that: red the occlusion of its wear picture (the "ASG Texture" its group is given; none without one), green its
+    roughness, blue its metal. Returns the function that puts all of it back."""
+    undo = [_show_surface(tree, node) for tree, node in _principled(trees)]
+
+    def restore():
+        for back in undo:
+            back()
+
+    return restore
+
+
+def _show_surface(tree, node):
+    """surface_as_emission for one Principled BSDF."""
+    colour, strength = node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH]
+    fed = [(link, socket, link.from_socket) for socket in (colour, strength) for link in _into(tree, socket)]
+    value = strength.default_value
+    sources = [source for _, _, source in fed]
+    targets = [socket for _, socket, _ in fed]
+    for link, _, _ in fed:
+        tree.links.remove(link)
+    strength.default_value = 1.0
+    made = [tree.nodes.new("ShaderNodeCombineColor")]
+    shown = made[0].inputs
+    shown["Red"].default_value = 1.0
+    wear = _wear(tree)
+    if wear is not None:
+        made.append(tree.nodes.new("ShaderNodeSeparateColor"))
+        tree.links.new(wear, made[1].inputs["Color"])
+        tree.links.new(made[1].outputs["Red"], shown["Red"])
+    for channel, name in (("Green", "Roughness"), ("Blue", "Metallic")):
+        shown[channel].default_value = node.inputs[name].default_value
+        for link in _into(tree, node.inputs[name]):
+            tree.links.new(link.from_socket, shown[channel])
+    tree.links.new(made[0].outputs["Color"], colour)
+
+    def back():
+        for extra in made:
+            tree.nodes.remove(extra)
+        strength.default_value = value
+        for source, socket in zip(sources, targets):
+            tree.links.new(source, socket)
+
+    return back
+
+
+def _wear(tree):
+    """The wear picture a group of Ekur's layered shader is given, as its own nodes read it; None in another tree."""
+    given = [out for source in tree.nodes if source.type == "GROUP_INPUT" for out in source.outputs]
+    return next((out for out in given if out.name == "ASG Texture"), None)
+
+
+def occlusion_off(trees):
+    """While colours are baked, Ekur's layered shaders among these trees do not darken them by their wear picture's
+    occlusion. Returns the function that puts its amount back."""
+    amounts = [node.inputs["AO Amount"] for tree in trees for node in tree.nodes if node.type == "GROUP" and "AO Amount" in node.inputs]
+    before = [amount.default_value for amount in amounts]
+    for amount in amounts:
+        amount.default_value = 0.0
+
+    def restore():
+        for amount, value in zip(amounts, before):
+            amount.default_value = value
 
     return restore
 
@@ -1112,28 +1185,43 @@ def keep_only_uv(layers, name, also=None):
     layers.get(name).active_render = True
 
 
-def coating_picture(bpy, name, size, folder, jpeg):
+def coating_picture(bpy, name, size, folder, jpeg, srgb=False):
     """An Ekur picture (by name) for a GLB's coating (coating.py), no larger than `size`, as a PNG or (`jpeg`) a JPEG:
-    read from its file, as Ekur loaded it, and written to `folder`. None for one without a file."""
+    read from its file, as Ekur loaded it, and written to `folder`; one stored `srgb`-encoded is made linear, as the
+    extension's pictures all are. None for one without a file."""
     image = bpy.data.images.get(name)
     path = Path(bpy.path.abspath(image.filepath)) if image is not None and image.filepath else None
     if path is None or not path.is_file():
         print(f"ISR_COATING_MISSING {name}", flush=True)
         return None
-    return scaled_picture(bpy, path, size, folder, jpeg, name)
+    return scaled_picture(bpy, path, size, folder, jpeg, name, srgb)
 
 
-def scaled_picture(bpy, path, size, folder, jpeg=False, name=None):
+def made_linear(pixels):
+    """Colours stored sRGB-encoded as the linear ones they stand for: RGBA texels (a numpy array), their alpha left."""
+    colours = pixels[..., :3]
+    low = colours <= 0.04045
+    pixels[..., :3] = low * (colours / 12.92) + ~low * ((colours + 0.055) / 1.055) ** 2.4
+    return pixels
+
+
+def scaled_picture(bpy, path, size, folder, jpeg=False, name=None, srgb=False):
     """A picture file's bytes, no larger than `size`, as a PNG or (`jpeg`) a JPEG: as it is when it already fits as a
-    PNG, else scaled and written to `folder` (named after `name`, or the file)."""
+    PNG, else scaled and written to `folder` (named after `name`, or the file). One stored `srgb`-encoded is made linear
+    before it is scaled, as the game's sampler does before it blends its texels."""
     path = Path(path)
     name = name or path.stem
     img = bpy.data.images.load(str(path), check_existing=False)
     try:
         w, h = img.size
         fit = fit_size(w, h, size)
-        if fit == (w, h) and path.suffix.lower() == ".png" and not jpeg:
+        if fit == (w, h) and path.suffix.lower() == ".png" and not jpeg and not srgb:
             return path.read_bytes()
+        if srgb:
+            img.colorspace_settings.name = "Non-Color"
+            texels = numpy.empty(len(img.pixels), dtype=numpy.float32)
+            img.pixels.foreach_get(texels)
+            img.pixels.foreach_set(made_linear(texels.reshape(-1, 4)).ravel())
         if fit != (w, h):
             img.scale(*fit)
         scaled = Path(folder) / f"coating-{re.sub(r'[^A-Za-z0-9._-]+', '-', name)}-{size}.{'jpg' if jpeg else 'png'}"

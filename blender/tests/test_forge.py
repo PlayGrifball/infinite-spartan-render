@@ -149,6 +149,40 @@ def test_an_object_shows_its_variants_permutation_else_its_region_else_every_mes
     assert forge.parts([{}, a], 1) == [a]
 
 
+def test_an_object_shows_what_its_models_variant_shows():
+    lamp = [{"permutation_name": name, "region_name": 5} for name in (1, 528041935, 9)]
+    foot, other = {"permutation_name": 1, "region_name": 6}, {"permutation_name": 9, "region_name": 7}
+    versions = {"0": 1, "528041935": [[5, 528041935], [6, 1]], "4": 9}
+
+    assert forge.parts([*lamp, foot, other], 77, 0, versions) == [lamp[0], foot], "the default variant: a region without its permutation shows nothing"
+    assert forge.parts([*lamp, foot, other], 77, 528041935, versions) == [lamp[1], foot], "a region each"
+    assert forge.parts([*lamp, foot, other], 9, 4, versions) == [lamp[2], other]
+    assert forge.parts([*lamp, foot, other], 9, 5, versions) == [lamp[0], foot], "a variant the table leaves out shows what the default does"
+    assert [forge.model_variant(rep) for rep in ({"variant": 4}, {"variant": None}, {}, None)] == [4, 0, 0, 0]
+
+
+def test_the_table_of_versions_has_each_models_default_and_whole_numbers_alone():
+    table = forge.read_versions()
+
+    assert len(table) > 1000 and all("0" in row for row in table.values())
+    assert all(isinstance(shown, int) or all(len(pair) == 2 for pair in shown) for row in table.values() for shown in row.values())
+    assert table["1385883902"] == {"0": forge.DEFAULT_VARIANT, "847271535": -871730929}, "a ball's stand in its two dresses"
+    assert table["-1727516241"]["528041935"] == 528041935, "a scoreboard's lamp: Forge's own"
+    assert forge.read_versions("/nowhere/versions.json") == {}
+
+
+def test_a_placed_object_shows_its_models_version_and_is_as_big_as_that(tmp_path):
+    small, large = Thing("small", data="small mesh"), Thing("large", data="large mesh")
+    small["permutation_name"], large["permutation_name"] = 1, 2
+    definitions = {"1": {"representations": [{**rep("fo_wall"), "variant": 7}]}}
+    court, _, _ = court_for(tmp_path, {"fo_wall": [small, large]}, definitions)
+    court.versions = {"fo_wall": {"0": 1, "7": 2}}
+
+    court.add([item(1)], 30)
+
+    assert [placed.data for placed in court.blender.court.objects.items] == ["large mesh"]
+
+
 def test_the_rotation_has_forward_left_and_up_as_its_columns():
     rows = forge.basis((0.0, 2.0, 0.0), (0.0, 0.0, 5.0))
 
@@ -873,7 +907,7 @@ def test_a_layered_material_is_baked_from_its_graph_with_the_roughness_and_metal
 
     paint = materials.paint_of("5", 0, 0)
 
-    assert paint.graph == forge.Graph("5", 0, 0, False) and paint.real
+    assert paint.graph == forge.Graph("5", 0, 0, False, uneven=True) and paint.real, "its second layer is metal, its first is not"
     assert paint.look == forge.Look((1.0, 1.0, 1.0), roughness=0.4, metallic=1.0), "white under the picture; mask 0's red covers most"
     assert materials.paint_of("5", 7, 0).graph == forge.Graph("5", 7, 0, False), "in the style the object names"
     assert materials.paint_of("5", 7, 0).look.roughness == pytest.approx(1.0)
@@ -953,6 +987,18 @@ def test_a_material_of_one_colour_picture_is_baked_and_may_glow(tmp_path):
     assert materials.paint_of("8", 0, 0).graph == forge.Graph("8", 0, 0, False)
     for lacking in ("6", "7"):
         assert (materials.paint_of(lacking, 0, 0).look, materials.paint_of(lacking, 0, 0).real) == (forge.NEUTRAL, False)
+
+
+def test_a_balls_stand_wears_the_one_layer_its_masks_show_and_its_lamps_are_out(tmp_path):
+    lamp = {"shader_type": "Diffuse", "alpha_blend_mode": "Opaque", "textures": {"Color": 30, "Emissive": 32}}
+    unknown = {"shader_type": "Unknown", "alpha_blend_mode": "Opaque", "textures": {}}
+    data = data_with(tmp_path, {"-568993295": lamp, "-981992482": unknown, "-1303051040": unknown}, ["30_0_t.png"])
+    materials = forge.Materials(data, None, None, Paints())
+
+    assert materials.paint_of("-568993295", 0, 0).graph == forge.Graph("-568993295", 0, 0, False)
+    middle, rim = (materials.paint_of(name, 0, 0) for name in ("-981992482.001", "-1303051040"))
+    assert middle.look == forge.Look((0.0648, 0.0648, 0.0648), 0.45) and rim.look == forge.Look((0.0953, 0.0887, 0.0561), 0.31)
+    assert middle.real and rim.real and middle.graph is None
 
 
 def test_a_layered_level_material_is_baked(tmp_path):
