@@ -115,30 +115,37 @@ def read(data, chunks):
         raise ValueError("the model's buffers are not in the tag")
     buffers = tag.block(points[api, API_VERTEX])[0], tag.block(points[api, API_INDEX])[0]
     chunk = b"".join(chunks)
-    first, _ = tag.block(sections)
     found = {}
-    start, size = tag.block(regions)
-    for region in range(size // REGION_SIZE):
-        name, = struct.unpack_from("<i", data, start + region * REGION_SIZE)
-        held = points.get((regions, region * REGION_SIZE + PERMUTATIONS))
-        if held is None:
-            continue
-        rows, length = tag.block(held)
-        for row in range(length // PERMUTATION_SIZE):
-            permutation, section, count = struct.unpack_from("<ihH", data, rows + row * PERMUTATION_SIZE)
-            meshes = []
-            for number in range(section, section + count) if section >= 0 else ():
-                lods = points.get((sections, number * SECTION_SIZE))
-                flags, = struct.unpack_from("<H", data, first + number * SECTION_SIZE + SECTION_FLAGS)
-                if lods is None or not flags & SHADOW_CASTER:
-                    continue
-                lod, _ = tag.block(lods)
-                if struct.unpack_from("<H", data, lod + SHADOW_PROXY)[0] == 1:
-                    meshes.append(_mesh(data, chunk, buffers, lod, box))
-            meshes = [mesh for mesh in meshes if mesh]
-            if meshes:
-                found[f"{name}_{permutation}"] = meshes
+    for part, held in _permutations(tag, points, regions):
+        meshes = [_mesh(data, chunk, buffers, lod, box) for lod in _casters(tag, points, sections, held)]
+        if any(meshes):
+            found[part] = [mesh for mesh in meshes if mesh]
     return found
+
+
+def _permutations(tag, points, regions):
+    """Each permutation of a model's regions: ("<region>_<permutation>", the numbers of its sections)."""
+    start, size = tag.block(regions)
+    for at in range(0, size // REGION_SIZE * REGION_SIZE, REGION_SIZE):
+        name, = struct.unpack_from("<i", tag.data, start + at)
+        held = points.get((regions, at + PERMUTATIONS))
+        rows, length = (0, 0) if held is None else tag.block(held)
+        for row in range(rows, rows + length // PERMUTATION_SIZE * PERMUTATION_SIZE, PERMUTATION_SIZE):
+            permutation, section, count = struct.unpack_from("<ihH", tag.data, row)
+            yield f"{name}_{permutation}", range(section, section + count) if section >= 0 else range(0)
+
+
+def _casters(tag, points, sections, held):
+    """Where the levels of detail of the shadow meshes among these sections are in the tag."""
+    first, _ = tag.block(sections)
+    for number in held:
+        lods = points.get((sections, number * SECTION_SIZE))
+        flags, = struct.unpack_from("<H", tag.data, first + number * SECTION_SIZE + SECTION_FLAGS)
+        if lods is None or not flags & SHADOW_CASTER:
+            continue
+        lod, _ = tag.block(lods)
+        if struct.unpack_from("<H", tag.data, lod + SHADOW_PROXY)[0] == 1:
+            yield lod
 
 
 def load(data_folder, model):
@@ -214,9 +221,10 @@ def mark(document, names):
 
 def main(argv):
     tags, out = Path(argv[1]), Path(argv[2], FOLDER)
-    listed = Path(argv[3]).read_text().splitlines() if len(argv) > 3 else []  # NOSONAR: the build's own list
+    listed = Path(argv[3]).read_text().splitlines() if len(argv) > 3 else []  # NOSONAR
     names = dict(line.strip().split(":", 1) for line in listed if ":" in line)
-    out.mkdir(parents=True, exist_ok=True)  # NOSONAR: the build's own output folder
+    # NOSONAR below, as in environment_dump.py: an operator's tool, run by the data build on folders it is given
+    out.mkdir(parents=True, exist_ok=True)  # NOSONAR
     models = written = 0
     for path in sorted(tags.glob("mode_*.bin")):  # NOSONAR: the probe's own output folder
         if "_resource_" in path.name:
@@ -224,13 +232,13 @@ def main(argv):
         models += 1
         chunks = sorted(tags.glob(f"{path.stem}_resource_*.bin"), key=lambda chunk: int(chunk.stem.rsplit("_", 1)[1]))
         try:
-            found = read(path.read_bytes(), [chunk.read_bytes() for chunk in chunks])
+            found = read(path.read_bytes(), [chunk.read_bytes() for chunk in chunks])  # NOSONAR
         except ValueError as e:
             print(f"SHADOWS {path.stem} not read: {e}")
             continue
         if found:
             model = path.stem.removeprefix("mode_")
-            (out / f"{names.get(model, model)}.json").write_text(json.dumps(found, sort_keys=True))
+            (out / f"{names.get(model, model)}.json").write_text(json.dumps(found, sort_keys=True))  # NOSONAR
             written += 1
     print(f"SHADOWS {written} of {models} models have shadow meshes")
 
