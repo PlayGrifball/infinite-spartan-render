@@ -1313,8 +1313,9 @@ def test_glass_is_one_colour_as_solid_as_its_alpha_picture_says_and_one_layer(tm
 
     paint = materials.paint_of("90", 0, 0)
 
-    assert paint.look == forge.Look((0.04, 0.06, 0.05), 0.3, 1.0, alpha=0.8, one_sided=True) and paint.real and paint.tiles is None
-    assert paint.look.name() == "court-0a0f0d-r30-m100-a80-1s", "a one-sided look is a material of its own"
+    # The picture stores 0.8 in the sRGB curve: the shader samples 0.6
+    assert paint.look == forge.Look((0.04, 0.06, 0.05), 0.3, 1.0, alpha=0.6, one_sided=True) and paint.real and paint.tiles is None
+    assert paint.look.name() == "court-0a0f0d-r30-m100-a60-1s", "a one-sided look is a material of its own"
     assert "as solid as its alpha picture says" in paint.why
     assert not materials.paint_of("91", 0, 0).real, "without its alpha picture it is not read"
 

@@ -671,17 +671,19 @@ left out:
   leaves), its `metallic` and its time-of-day fade are left out.
 - **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal, as solid as
   its alpha picture says, shown from its near side only. The nine Glass Transparent objects (10% to 90%) each use a
-  material of their own whose alpha picture is one nearly flat grey, 0.13 for 10%, 0.24, 0.33, 0.41, 0.51, 0.61, 0.74,
-  0.83 for 80% and 0.95 for 90%. The shader's lit pass reads only the pane's own normal, control and alpha pictures and
-  a reflection cube map (nothing of the scene behind it: no refraction pass), its colour is not multiplied by the alpha
+  material of their own whose alpha picture is one nearly flat grey, stored as 0.13 for 10%, 0.24, 0.33, 0.41, 0.51,
+  0.61, 0.74, 0.83 for 80% and 0.95 for 90%. The pictures' curve is sRGB (their bitmap tags'), so the shader samples
+  their linear values: 0.66 for 80%. Its lit pass reads only the pane's own normal, control and alpha pictures and a
+  reflection cube map (nothing of the scene behind it: no refraction pass), its colour is not multiplied by the alpha
   (not premultiplied), and the alpha picture's red goes to the alpha of both of its targets unchanged. The material says
   `AlphaBlend` and the pane's model says the same of it in its pipeline state (alpha_blend, no depth written, fogged
-  like anything else): an ordinary blend, so the number is opacity. The game's own pictures agree: through a court's
-  80% panes the scene behind shows at about a fifth of its light (measured on a rock face and a tower that cross a
-  pane's top edge, the game's display transform undone), with the pane's own near-black colour over it; read as
-  transparency, as this export first did, it would be four fifths. So the 80% pane is 83% solid and nearly black, and a
-  court's walls are dark glass. A pane is a thin closed box: its material is one-sided (`doubleSided` false), so a
-  viewer draws the side toward the camera alone, one layer of that opacity as in the game's pictures, not two.
+  like anything else): an ordinary blend, so the number is opacity. An 80% pane is 66% solid and nearly black, and a
+  court's walls are dark glass. A viewer has to draw a light bridge's panel before the pane inside it, as the game does
+  (the panel's material has a `sort offset` of 15 units, the pane's 0): the pane then lets 34% of the panel's light
+  through, which the game's own pictures of a court show (the panel's pale frame, the display transform undone: (0.105,
+  0.201, 0.241), where a viewer drawing it so has (0.107, 0.203, 0.230)). The pane drawn first fits those pictures best
+  at 0.83, which is why this export held the stored number once. A pane is a thin closed box: its material is one-sided
+  (`doubleSided` false), so a viewer draws the side toward the camera alone, one layer of that opacity, not two.
 - **Light bridges**: the game adds a bridge's light to what is behind it and hides nothing (its shaders write no
   alpha), which glTF cannot do, so both of its meshes are a see-through glow. The panel is its `Color_Emissive`, as
   its colour and its glow, as solid as the least density its shader gives the light (`Density_Add`); the patterns
