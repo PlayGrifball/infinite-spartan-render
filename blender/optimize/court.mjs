@@ -18,8 +18,9 @@ import { FAR_METERS, io, optimize, PHONE_SIDE } from './optimize.mjs';
 import { losslessWebp, mapSome, pack } from './pack.mjs';
 import { shrinkPictures } from './phone.mjs';
 
-/** What a phone reads of a court's environment: the game's grade (260 KB) and what its floor mirrors, beside the rest. */
-export const PHONE_KEEPS = [...PHONE_ENVIRONMENT, 'display', 'reflectionVolumes'];
+/** What a phone reads of a court's environment: the game's grade (260 KB), what its floor mirrors and the teams' banners
+ *  on the scoreboard (260 KB), beside the rest. */
+export const PHONE_KEEPS = [...PHONE_ENVIRONMENT, 'display', 'reflectionVolumes', 'teamBanner', 'teamBanners'];
 
 /** The court's environment with only what a phone reads; how many entries were left out. */
 export function phoneEnvironment(document) {

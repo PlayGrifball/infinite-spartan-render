@@ -20,7 +20,7 @@ function court() {
   document.createExtension(InfiniteCoatingExtension);
   document.createExtension(HardLightExtension);
   document.createExtension(GlassExtension);
-  scene.setExtras({ environment: { sun: {}, display: { size: 32 }, reflectionVolumes: [{}], water: {}, lightProbes: {} } });
+  scene.setExtras({ environment: { sun: {}, display: { size: 32 }, reflectionVolumes: [{}], teamBanner: {}, teamBanners: [], water: {}, lightProbes: {} } });
   const picture = (name, side) => {
     const png = new PNG({ width: side, height: side });
     png.data.forEach((_, i) => { png.data[i] = (i * 13) % 256; });
@@ -70,8 +70,8 @@ test('the phone copy draws the panes as the game does and the floor as it is bak
   assert.ok(clear.getAttribute('TEXCOORD_1'), 'the coordinates its picture is read through');
   const sides = Object.fromEntries(small.listTextures().map((t) => [t.getName(), pictureSize(Buffer.from(t.getImage()))[0]]));
   assert.deepEqual(sides, { bake: 64, glyphs: PHONE_SIDE }, 'none of the coating\'s pictures, and the pane\'s phone sized');
-  assert.deepEqual(Object.keys(small.listScenes()[0].getExtras().environment).sort(), ['display', 'reflectionVolumes', 'sun']);
-  assert.equal(Object.keys(whole.listScenes()[0].getExtras().environment).length, 5, 'the court itself keeps it all');
+  assert.deepEqual(Object.keys(small.listScenes()[0].getExtras().environment).sort(), ['display', 'reflectionVolumes', 'sun', 'teamBanner', 'teamBanners']);
+  assert.equal(Object.keys(whole.listScenes()[0].getExtras().environment).length, 7, 'the court itself keeps it all');
 });
 
 /** A flat plate of 20 x 20 squares with a step up in its middle, drawn `scale` times as large as it is, far off (instanced) or near. */
