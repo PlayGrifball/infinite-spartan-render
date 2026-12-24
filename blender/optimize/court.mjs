@@ -94,8 +94,6 @@ function verticesOf(primitive) {
 
 /** A primitive with as few triangles as keep its surface within the error, drawn `scale` times as large as it is. */
 function lighter(document, primitive, scale) {
-  // The export gives most triangles vertices of their own, though they are the same: apart, no triangle has a neighbour
-  weldPrimitive(primitive);
   const { places, looks, count } = verticesOf(primitive), corners = new Uint32Array(primitive.getIndices().getArray());
   const error = Math.min(1, SHAPE_ERROR / (MeshoptSimplifier.getScale(places, 3) * scale));
   const [kept] = MeshoptSimplifier.simplifyWithAttributes(corners, places, 3, looks, 5, [NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT, PICTURE_WEIGHT, PICTURE_WEIGHT], null, 0, error, []);
@@ -113,7 +111,10 @@ export async function lighterShapes(document) {
   const sizes = new Map();
   for (const node of document.getRoot().listNodes().filter((n) => n.getMesh() && n.getExtension('EXT_mesh_gpu_instancing')))
     sizes.set(node.getMesh(), Math.max(sizes.get(node.getMesh()) ?? 0, largestScale(node)));
-  const triangles = () => [...sizes.keys()].flatMap((mesh) => mesh.listPrimitives()).reduce((sum, p) => sum + p.getIndices().getCount() / 3, 0);
+  const primitives = [...sizes.keys()].flatMap((mesh) => mesh.listPrimitives());
+  // The export gives most triangles vertices of their own, though they are the same: apart, no triangle has a neighbour
+  for (const primitive of primitives) weldPrimitive(primitive);
+  const triangles = () => primitives.reduce((sum, p) => sum + p.getIndices().getCount() / 3, 0);
   const before = triangles();
   for (const [mesh, scale] of sizes) for (const primitive of mesh.listPrimitives()) lighter(document, primitive, scale);
   return { before, after: triangles() };
