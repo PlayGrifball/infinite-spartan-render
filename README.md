@@ -591,6 +591,10 @@ This is `blender/optimize/court.mjs` (over `optimize.mjs`), run by `court.py` wi
 runtime; the script and the lockfile are part of the court id). It takes a second or two. If it fails or times out (180 s),
 the plain GLB stays and the log says `ISR_COURT_OPTIMIZE_FAILED <reason>`; a Draco court is not optimized. The log also
 says `ISR_COURT_PICTURES` (pictures by side, with their decoded size) and `ISR_COURT_OPTIMIZED` (nodes and draw calls before and after).
+Two things are not without loss: the coatings' pictures are JPEGs of quality 92 with all of their color where that is
+smaller (`ISR_COURT_JPEGS`; Sigma Stadium's file is 12 MB smaller for it and its floor changes by 0.9 of 255 from 2 m),
+and the phone copy's shapes that stand only far from the court have fewer triangles, none of their surface moved more
+than 0.1 m (`far_triangles` in `ISR_COURT_PHONE`: half of what a phone draws there).
 
 **The GLB's materials** are the game's own look wherever the data folder describes it, and a plain grey where it does
 not; nothing is given a made-up colour. Ekur builds a shader graph for a layered material (most Forge objects: up to

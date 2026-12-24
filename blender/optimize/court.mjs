@@ -2,17 +2,20 @@
 //   node court.mjs in.glb out.glb --centre <x> <z> [--far 150] [--phone phone.glb]
 // It makes the court lighter as optimize.mjs does (its steps 1, 2 and 4), and a phone's copy that is lit as the game
 // lights the court: beside what optimize.mjs keeps for a phone it keeps the game's display transform, the map's
-// reflection volumes and the panes' own look (PLAYGRIFBALL_hard_light).
+// reflection volumes and the panes' own look (PLAYGRIFBALL_hard_light). Its far shapes have fewer triangles (lighterShapes),
+// and the court's own coating pictures are JPEGs where that is smaller (coatingJpegs).
 // A file of its own: a Spartan's step reads optimize.mjs and extensions.mjs too, so a change there gives every Spartan
 // a new id and empties their cache; one here makes the courts anew alone. (optimize.mjs's command line is no longer run.)
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Logger, PropertyType } from '@gltf-transform/core';
-import { dedup, prune } from '@gltf-transform/functions';
+import { compactPrimitive, dedup, prune } from '@gltf-transform/functions';
+import { MeshoptSimplifier } from 'meshoptimizer';
+import sharp from 'sharp';
 import { HARD_LIGHT, INFINITE_COATING, mergePrimitives, PHONE_ENVIRONMENT, ROCK } from './extensions.mjs';
 import { GLASS, GlassExtension } from './glass.mjs';
 import { FAR_METERS, io, optimize, PHONE_SIDE } from './optimize.mjs';
-import { pack } from './pack.mjs';
+import { losslessWebp, mapSome, pack } from './pack.mjs';
 import { shrinkPictures } from './phone.mjs';
 
 /** What a phone reads of a court's environment: the game's grade (260 KB) and what its floor mirrors, beside the rest. */
@@ -62,6 +65,71 @@ export async function phoneMaterials(document) {
   return removed;
 }
 
+/** How far a far shape's surface may move in a phone's copy, in meters: a phone's pixel is 0.2 m wide at 150 m, where they begin. */
+export const SHAPE_ERROR = 0.1;
+/** How much a turned normal and a moved picture count beside a moved surface (meshoptimizer's attribute weights). */
+const NORMAL_WEIGHT = 0.5, PICTURE_WEIGHT = 1;
+
+/** The largest size a far mesh is drawn at: its node's scale times its instances' own. */
+function largestScale(node) {
+  const scales = node.getExtension('EXT_mesh_gpu_instancing').getAttribute('SCALE');
+  let most = 0;
+  for (let i = 0; i < scales.getCount(); i++) most = Math.max(most, ...scales.getElement(i, []).map(Math.abs));
+  return most * Math.max(...node.getWorldScale().map(Math.abs));
+}
+
+/** Fewer triangles for a phone in the shapes that stand only far from the court (the instanced ones): none of their
+ *  surface moves more than SHAPE_ERROR, their normals and pictures weighed too. Sigma Stadium's 10.9 million triangles
+ *  become 5.3 million. Returns the triangles of those shapes, before and after. */
+export async function lighterShapes(document) {
+  await MeshoptSimplifier.ready;
+  const sizes = new Map(), buffer = document.getRoot().listBuffers()[0];
+  let before = 0, after = 0;
+  for (const node of document.getRoot().listNodes())
+    if (node.getMesh() && node.getExtension('EXT_mesh_gpu_instancing')) sizes.set(node.getMesh(), Math.max(sizes.get(node.getMesh()) ?? 0, largestScale(node)));
+  for (const [mesh, scale] of sizes)
+    for (const primitive of mesh.listPrimitives()) {
+      const position = primitive.getAttribute('POSITION'), normal = primitive.getAttribute('NORMAL'), uv = primitive.getAttribute('TEXCOORD_0'), count = position.getCount();
+      const places = new Float32Array(count * 3), looks = new Float32Array(count * 5), element = [];
+      for (let i = 0; i < count; i++) {
+        places.set(position.getElement(i, element).slice(0, 3), i * 3);
+        if (normal) looks.set(normal.getElement(i, element).slice(0, 3), i * 5);
+        if (uv) looks.set(uv.getElement(i, element).slice(0, 2), i * 5 + 3);
+      }
+      const corners = new Uint32Array(primitive.getIndices().getArray()), size = MeshoptSimplifier.getScale(places, 3) * scale;
+      const [kept] = MeshoptSimplifier.simplifyWithAttributes(corners, places, 3, looks, 5, [NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT, PICTURE_WEIGHT, PICTURE_WEIGHT], null, 0, Math.min(1, SHAPE_ERROR / size), []);
+      before += corners.length / 3;
+      after += (kept.length || corners.length) / 3;
+      // A shape smaller than the error would be gone
+      if (!kept.length || kept.length === corners.length) continue;
+      primitive.setIndices(document.createAccessor().setType('SCALAR').setBuffer(buffer).setArray(count > 65535 ? kept : new Uint16Array(kept)));
+      compactPrimitive(primitive);
+    }
+  return { before, after };
+}
+
+/** Of 100. Sigma Stadium's floor from 2 m with its coating's pictures so: the frame changes by 0.9 of 255, no pixel by 24. */
+export const COATING_JPEG_QUALITY = 92;
+
+/** The coatings' pictures (their layers' grain and normals, the pieces' wear) as JPEGs with all of their color, where they
+ *  hide nothing behind see-through pixels and that is smaller than without loss. Returns how many, and the bytes saved. */
+export async function coatingJpegs(document) {
+  const pictures = new Set();
+  for (const material of document.getRoot().listMaterials()) {
+    const coating = material.getExtension(INFINITE_COATING);
+    for (const place of coating?.listPlaces() ?? []) pictures.add(coating.getTexture(place));
+  }
+  const saved = await mapSome([...pictures].filter((texture) => texture.getMimeType() === 'image/png'), async (texture) => {
+    const png = Buffer.from(texture.getImage()), webp = await losslessWebp(png);
+    if (!webp || !(await sharp(png).stats()).isOpaque) return 0;
+    const jpeg = await sharp(png).removeAlpha().jpeg({ quality: COATING_JPEG_QUALITY, chromaSubsampling: '4:4:4', mozjpeg: true }).toBuffer();
+    if (jpeg.length >= webp.length) return 0;
+    texture.setImage(new Uint8Array(jpeg)).setMimeType('image/jpeg');
+    return webp.length - jpeg.length;
+  });
+  return { changed: saved.filter((bytes) => bytes > 0).length, saved: saved.reduce((sum, bytes) => sum + bytes, 0) };
+}
+
 /** The file packed, or as it is when that fails: a court that is only larger is still the court. */
 async function packedOrPlain(bytes) {
   try {
@@ -82,19 +150,21 @@ async function main(argv) {
   const client = courtIo(), document = await client.read(source);
   document.setLogger(new Logger(Logger.Verbosity.ERROR));
   const result = await optimize(document, { centre, far });
+  const jpegs = await coatingJpegs(document);
   // Both made before either is written: a failure leaves neither
   const court = await packedOrPlain(await client.writeBinary(document));
   let small = null, said = '';
   if (phone) {
-    const coatings = await phoneMaterials(document), environment = phoneEnvironment(document), shrunk = shrinkPictures(document, PHONE_SIDE);
+    const coatings = await phoneMaterials(document), environment = phoneEnvironment(document), shrunk = shrinkPictures(document, PHONE_SIDE), shapes = await lighterShapes(document);
     small = await packedOrPlain(await client.writeBinary(document));
-    said = `ISR_COURT_PHONE bytes ${small.length} pictures_shrunk ${shrunk} coatings_left_out ${coatings} environment_left_out ${environment}`;
+    said = `ISR_COURT_PHONE bytes ${small.length} pictures_shrunk ${shrunk} coatings_left_out ${coatings} environment_left_out ${environment} far_triangles ${shapes.before}->${shapes.after}`;
   }
   await writeFile(target, court);
   if (small) {
     await writeFile(phone, small);
     console.log(said);
   }
+  console.log(`ISR_COURT_JPEGS pictures ${jpegs.changed} bytes_saved ${jpegs.saved}`);
   console.log(`ISR_COURT_PICTURES ${JSON.stringify(result.pictures.sides)} count ${result.pictures.count} rgba8_mips_mb ${result.pictures.megabytes}`);
   console.log(`ISR_COURT_OPTIMIZED nodes ${result.before.nodes}->${result.after.nodes} draw_calls ${result.before.calls}->${result.after.calls} instanced_meshes ${result.groups} instances ${result.instances} nearest_instance_m ${result.nearest === null ? 'none' : result.nearest.toFixed(1)} largest_picture ${Math.max(0, ...Object.keys(result.pictures.sides).map(Number))}`);
 }
