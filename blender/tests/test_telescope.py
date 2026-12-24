@@ -1,9 +1,11 @@
+import types
+
 import numpy
 import pytest
 
 import forge
 import telescope
-from test_retile import Layer, Mesh
+from test_retile import Items, Mesh
 
 # The block under a court's walls (test_forge.BLOCK_SIDES) with the band between its corner pieces: 0.02 wide about
 # x 0.061, 0.04 wide about y 0 and about z 0.276, in the object's frame (the model's is 0.0066 off along x)
@@ -65,32 +67,128 @@ def test_an_axis_scaled_down_until_its_corners_would_pass_each_other_is_the_scal
     assert out[:, 1] == pytest.approx((-0.2, 0.2), abs=1e-4)
 
 
-def test_a_blender_mesh_is_built_in_place_and_its_layer_carried_along():
+def test_an_uncoated_mesh_is_built_in_place_by_its_vertices_alone():
     mesh = Mesh()  # a floor 16 x 16 at z 0: x from -16 to 0, y from 0 to 16, u along y from 20, v against x
     mesh.update = lambda: None
     # The band along y from 4 to 12 goes to 4..28 (16 more), along x nothing moves
-    telescope.apply(mesh, [(-16.0, 0.0, -16.0, 0.0), (4.0, 12.0, 4.0, 28.0), (-1.0, 1.0, -1.0, 1.0)], "UV0")
+    telescope.apply(mesh, FLOOR)
     assert numpy.allclose(mesh.vertices.rows, [[0.0, 0.0, 0.0], [0.0, 32.0, 0.0], [-16.0, 0.0, 0.0], [-16.0, 32.0, 0.0]])
-    assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, [[20.0, 0.0], [52.0, 0.0], [20.0, 16.0], [20.0, 16.0], [52.0, 0.0], [52.0, 16.0]])
-    assert not mesh.uv_layers["UV1"].data.rows.any()
-
-
-def test_a_built_blocks_grime_repeats_as_over_the_model_and_its_pictures_keep_their_set():
-    mesh = Mesh()
-    mesh.update = lambda: None
-    # Its pictures' own set: u along y, v against x, the whole floor once
-    own = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
-    mesh.uv_layers["UV1"] = Layer(own)
-    telescope.apply(mesh, [(-16.0, 0.0, -16.0, 0.0), (4.0, 12.0, 4.0, 28.0), (-1.0, 1.0, -1.0, 1.0)], "UV0", "UV1", "grime")
-    assert list(mesh.uv_layers) == ["UV0", "UV1", "grime"], "the last: the others keep their places"
-    assert numpy.allclose(mesh.uv_layers["grime"].data.rows, [[0.0, 0.0], [2.0, 0.0], [0.0, 1.0], [0.0, 1.0], [2.0, 0.0], [2.0, 1.0]]), "twice as long, twice as often"
-    assert numpy.allclose(mesh.uv_layers["UV1"].data.rows, own)
-    assert numpy.allclose(mesh.uv_layers["UV0"].data.rows[1], [52.0, 0.0])
-
-
-def test_without_a_layer_only_the_vertices_move():
-    mesh = Mesh()
-    mesh.update = lambda: None
-    telescope.apply(mesh, [(-16.0, 0.0, -16.0, 0.0), (4.0, 12.0, 4.0, 28.0), (-1.0, 1.0, -1.0, 1.0)])
-    assert numpy.allclose(mesh.vertices.rows[:, 1], [0.0, 32.0, 0.0, 32.0])
     assert numpy.allclose(mesh.uv_layers["UV0"].data.rows[1], [36.0, 0.0])
+
+
+# The floor of test_retile.Mesh with a band along y from 4 to 12 that goes to 4..28, three times as long
+FLOOR = [(-16.0, 0.0, -16.0, 0.0), (4.0, 12.0, 4.0, 28.0), (-1.0, 1.0, -1.0, 1.0)]
+# The long face of the block under a court's walls: two triangles, u along y and v down z, a unit of each 0.8 long
+FACE = numpy.array([(0.1, -0.4, 0.0), (0.1, 0.4, 0.0), (0.1, 0.4, 0.8), (0.1, -0.4, 0.0), (0.1, 0.4, 0.8), (0.1, -0.4, 0.8)]).reshape(2, 3, 3)
+STRETCH = 1 + 27.125 * 0.8 / 0.0399
+
+
+def face(normal=(1.0, 0.0, 0.0)):
+    uvs = numpy.stack([FACE[..., 1] / 0.8 + 0.5, 1 - FACE[..., 2] / 0.8], axis=-1)
+    source, shares, long = telescope.pieced(FACE, numpy.broadcast_to(normal, FACE.shape), uvs, forge.pieces(BLOCK, SCALE, LOW, HIGH))
+    places = numpy.einsum("tcs,tsx->tcx", shares, FACE[source])
+    middle = places.mean(axis=1)
+    return places, long, {"face": (abs(middle[:, 1]) < 0.0199) & (abs(middle[:, 2] - 0.276) < 0.0199), "edge": (abs(middle[:, 1]) < 0.0199) & (middle[:, 2] > 0.297),
+                          "corner": (middle[:, 1] > 0.021) & (middle[:, 2] > 0.297)}
+
+
+def test_a_block_is_cut_where_its_pieces_meet_and_covers_what_it_covered():
+    places, _, _ = face()
+    edges = places[:, [1, 2, 0]] - places
+    area = numpy.linalg.norm(numpy.cross(edges[:, 0], edges[:, 1]), axis=1) / 2
+    assert area.sum() == pytest.approx(0.64) and (area > 0).all()
+    for axis, (start, end, _, _) in enumerate(forge.pieces(BLOCK, SCALE, LOW, HIGH)):
+        for at in (start, end):
+            low, high = places[:, :, axis].min(axis=1), places[:, :, axis].max(axis=1)
+            assert not ((low < at - 1e-5) & (high > at + 1e-5)).any(), "no triangle lies on two pieces"
+
+
+def test_each_pieces_scale_reaches_its_swatches_with_the_games_rounding():
+    _, long, where = face()
+    # The face piece is stretched both ways: what a stored zero adds to such lengths is nothing beside them
+    assert long[where["face"]].reshape(-1, 2) == pytest.approx(numpy.broadcast_to((STRETCH, 1 + 2.5248 * 0.8 / 0.0399), (long[where["face"]].size // 2, 2)), rel=2e-3)
+    # The upper edge piece is stretched along alone. Its bitangent's length would be 1, were the tangent's stored zeros none:
+    # the game's own is 1.89, and 2.32 at a corner whose normal turns 22 degrees up to the bevel (both read from its tag)
+    edge = long[where["edge"]].reshape(-1, 2)
+    assert edge[:, 0] == pytest.approx(STRETCH, rel=1e-3) and edge[:, 1] == pytest.approx(1.89, abs=0.01)
+    for normal in ((0.9262, 0.0, 0.377), (0.9262, 0.0, -0.377)):
+        _, turned, where = face(normal)
+        assert turned[where["edge"]].reshape(-1, 2)[:, 1] == pytest.approx(2.32, abs=0.01)
+    # A corner piece is not stretched at all
+    assert long[where["corner"]] == pytest.approx(1.0, abs=1e-4)
+
+
+def test_a_stored_number_reads_back_as_the_games_shader_has_it():
+    assert telescope.as_stored([[0.0, 1.0, 0.0]], telescope.TANGENT_STEPS)[0] == pytest.approx((0.00295, 1.0, 0.00295), abs=1e-5)
+    assert telescope.as_stored([[1.0, 0.0, 0.0]], telescope.NORMAL_STEPS)[0] == pytest.approx((1.0, 0.0, 0.0), abs=1e-7)
+
+
+class Made:
+    """The Blender mesh telescope.coated makes, as far as it makes it."""
+
+    def __init__(self, name):
+        self.name, self.materials, self.uv_layers = name, [], Named()
+
+    def from_pydata(self, vertices, _, faces):
+        self.places, self.faces = numpy.array(vertices), numpy.array(faces)
+        self.polygons = Values()
+        self.uv_layers.corners = self.faces.size
+
+    def normals_split_custom_set(self, normals):
+        self.normals = numpy.array(normals)
+
+
+class Values(dict):
+    def foreach_set(self, name, flat):
+        self[name] = numpy.array(flat)
+
+
+class Named(dict):
+    def new(self, name, do_init):
+        assert not do_init
+        self[name] = types.SimpleNamespace(data=Values())
+        return self[name]
+
+
+def test_a_coated_mesh_is_made_anew_piece_by_piece_with_all_it_had_and_a_layer_for_its_grime():
+    model = Mesh()
+    model.name, model.materials = "block", ["wall", "trim"]
+    model.calc_loop_triangles = lambda: None
+    model.loop_triangles = Pairs({"loops": [0, 1, 2, 3, 4, 5], "polygon_index": [0, 1]})
+    model.corner_normals = Items("vector", [[0.0, 0.0, 1.0]] * 6)
+    own = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
+    layers = {"UV0": model.uv_layers["UV0"].data, "UV1": Items("uv", own)}
+    model.uv_layers = [types.SimpleNamespace(name=name, data=data) for name, data in layers.items()]
+
+    made = telescope.coated(types.SimpleNamespace(data=types.SimpleNamespace(meshes=types.SimpleNamespace(new=Made))), model, FLOOR, "UV0", "UV1", "grime")
+
+    assert made.name == "block" and made.materials == ["wall", "trim"]
+    corners = made.places[made.faces.ravel()]
+    assert (corners.min(axis=0), corners.max(axis=0)) == (pytest.approx((-16.0, 0.0, 0.0)), pytest.approx((0.0, 32.0, 0.0)))
+    assert len(numpy.unique(made.places, axis=0)) == len(made.places), "a place is one vertex"
+    # Each triangle keeps the material of the one it is of: the second's lie beyond the floor's diagonal
+    assert set(made.polygons["material_index"]) == {0, 1} and made.polygons["use_smooth"].all()
+    assert made.normals == pytest.approx(numpy.broadcast_to((0.0, 0.0, 1.0), made.normals.shape))
+    sets = {name: layer.data["uv"].reshape(-1, 2) for name, layer in made.uv_layers.items()}
+    assert list(sets) == ["UV0", "UV1", "grime"], "the last: the others keep their places"
+    # Its pictures' set goes with the model's places: the band's 4 to 12 of 16
+    band = (corners[:, 1] > 4.001) & (corners[:, 1] < 27.999)
+    assert not band.any(), "all corners lie at the pieces' ends"
+    assert sorted(set(numpy.round(sets["UV1"][:, 0], 3))) == [0.0, 0.25, 0.75, 1.0]
+    # Both others are stretched about the half, by each piece's own scale: three in the band, one beside it
+    stretched = {round(float(u), 2) for u in (sets["grime"][:, 0] - 0.5) / numpy.where(numpy.abs(sets["UV1"][:, 0] - 0.5) < 1e-6, 1.0, sets["UV1"][:, 0] - 0.5)}
+    assert stretched == {1.0, 3.0}
+    assert sets["UV0"][:, 0].max() == pytest.approx((32.0 - 0.5) * 3 + 0.5, rel=1e-3)
+
+
+class Pairs:
+    """Blender's loop triangles: two properties of one collection."""
+
+    def __init__(self, values):
+        self.values = values
+
+    def __len__(self):
+        return len(self.values["polygon_index"])
+
+    def foreach_get(self, name, flat):
+        flat[:] = self.values[name]
