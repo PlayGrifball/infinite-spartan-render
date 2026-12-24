@@ -669,8 +669,9 @@ left out:
     rest: red is how much of the second layer shows over the first, green how much of the third over both, the mask and
     the height blend worked out), and for each of the three `layers` its pictures `textures.control0..2` (JPEG:
     roughness in red, occlusion in green, the place along its colours in blue) and `textures.bumps0..2` (the game's
-    normal picture's two channels as stored: y runs down the picture), at 1024 px at most, each once in the file however
-    many rocks repeat it; `scale` and `offset` (`bumpsScale`, `bumpsOffset` for the normal picture): how often they
+    normal picture's two channels as stored: y runs down the picture), at 2048 px at most (the game's are 2048 and 4096;
+    at 1024 the far cliffs lost their finest grain, and a viewer that has less room can draw them smaller), each once in the
+    file however many rocks repeat it; `scale` and `offset` (`bumpsScale`, `bumpsOffset` for the normal picture): how often they
     repeat over the texture coordinates and from where; `second`: over `ownTexCoord` (the baked pictures' set) rather
     than `texCoord` (the mesh's first); `colors` (bottom, middle, top, linear), `rough` (the roughness its black
     and white stand for: red times white plus black) and `strength` (of its normals, and of its occlusion up to 1).

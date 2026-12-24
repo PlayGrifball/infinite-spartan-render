@@ -498,9 +498,9 @@ def bake_surface(mesh, side, work):
 ROCK_UVS = rocks.UVS
 ROCK_WORK, ROCK_MARGIN = 2, 16
 # A layer's pictures in the file, for a viewer that lays the layers itself: this side at most. The
-# game's are 2048 and 4096: its rock faces are a little crisper far off (a layer repeats once in 20 m to 95 m of a cliff),
-# for four times the graphics memory
-ROCK_LAYER = 1024
+# game's are 2048 and 4096. A layer repeats once in 20 m to 95 m of a cliff: at 1024 the cliffs showed a half to four fifths
+# of the finest grain they have in the game, at 2048 three quarters to nine tenths
+ROCK_LAYER = 2048
 # The rock's own normals, one place for each place on it
 ROCK_OWN = 1024
 rock_pictures = {}
