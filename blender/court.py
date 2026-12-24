@@ -373,8 +373,10 @@ def graph_material(graph):
         options.use_default_coating = False
         options.coating_id = str(graph.style)
         with Repainted(graph.custom, graph.strength):
-            run_material(materials.definition(graph.name), material.node_tree)
-        read_as_stored(material.node_tree)
+            definition = materials.definition(graph.name)
+            run_material(definition, material.node_tree)
+        if definition.get("shader_type") == "Layered":  # the list is of the layered materials' pictures
+            read_as_stored(material.node_tree)
         graphs[graph] = material
     return graphs[graph]
 
