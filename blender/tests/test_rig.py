@@ -1371,6 +1371,7 @@ def test_a_piece_bakes_alone_with_every_other_mesh_hidden_from_render_and_shown_
     everything = [piece, other, already_hidden, armature]
     seen = []
     rig.bake_alone(everything, piece, lambda: seen.append([x.hide_render for x in everything]))
+    assert rig.bake_alone(everything, piece, lambda: "its picture") == "its picture"
     assert seen == [[False, True, True, False]]
     assert [x.hide_render for x in everything] == [False, False, True, False]
 

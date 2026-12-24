@@ -688,7 +688,7 @@ def touch_reused(files, unwrap, touch=os.utime):
 
 
 def bake_alone(objects, obj, bake):
-    """Runs `bake` with every mesh but `obj` hidden from render, and shows them again after. Each bake call makes Cycles
+    """What `bake` gives, run with every mesh but `obj` hidden from render, which it shows again after. Each bake call makes Cycles
     sync every renderable mesh and its shaders (Ekur's are large), though no pass reads another object (no light, no
     selected-to-active): the textures come out the same, in about half the time. The armature stays: it poses the
     piece."""
@@ -696,7 +696,7 @@ def bake_alone(objects, obj, bake):
     for x in hidden:
         x.hide_render = True
     try:
-        bake()
+        return bake()
     finally:
         for x in hidden:
             x.hide_render = False
