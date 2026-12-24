@@ -864,6 +864,18 @@ def optimize_lite(path):
         print(line, flush=True)
 
 
+PICTURES_STEP = LITE_STEP.with_name("pictures.mjs")
+
+
+def pack_pictures(paths):
+    """The written models' PNG pictures as lossless WebP (optimize/pictures.mjs, post.pack_pictures)."""
+    files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=os.replace, remove=lambda p: Path(p).unlink(missing_ok=True))
+    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
+    for line in post.pack_pictures(run, [NODE, str(PICTURES_STEP)], paths, files):
+        print(line, flush=True)
+    phase("pictures")
+
+
 def export_first_person(path):
     # The baked arms and weapons joined onto one atlas (fparms.make), each weapon's node marked and hidden
     weapons = {name: (weapon_nodes[name], [x for x in weapon_of if weapon_of[x][0] == name]) for name in held}
@@ -884,6 +896,7 @@ if output == "glb":
     if first_person:
         export_first_person(out)
         phase("export")
+        pack_pictures([out])
         sys.exit(0)
     if not lite_only:
         export_model(out, keep, rig.texture_size(full), "model")
@@ -901,6 +914,7 @@ if output == "glb":
             print("LITE FAILED", e, flush=True)
             Path(lite_path).unlink(missing_ok=True)  # NOSONAR - the path the service gave this run for the light model
             Path(post.phone_path(lite_path)).unlink(missing_ok=True)  # NOSONAR - its phone copy, beside it
+    pack_pictures([None if lite_only else out, lite_path])
     sys.exit(0)
 
 depsgraph = bpy.context.evaluated_depsgraph_get()

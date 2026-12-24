@@ -207,6 +207,10 @@ test('the phone copy leaves the coating out, and the pictures only it held, and 
   assert.equal(back.getRoot().listTextures().length, before - 4, 'the four coating pictures gone, the atlas and the blade\'s kept');
   assert.ok(!back.getRoot().listExtensionsUsed().some((e) => e.extensionName === INFINITE_COATING));
   assert.ok(back.getRoot().listMaterials().find((m) => m.getName() === 'blade').getExtension(ENERGY_SWORD));
+  // The blade's shader looks its pictures up by the mesh's texture coordinates, which no picture of glTF's own asks for
+  const blade = back.getRoot().listMeshes().find((m) => m.getName() === 'blade').listPrimitives()[0];
+  assert.deepEqual(blade.listSemantics().sort(), ['POSITION', 'TEXCOORD_0']);
+  assert.deepEqual([...blade.getAttribute('TEXCOORD_0').getArray()], [0, 0, 1, 0, 0, 1]);
 });
 
 test('a colour picture is shrunk in linear light, a normal map\'s normals stay unit length, data as it is', () => {
