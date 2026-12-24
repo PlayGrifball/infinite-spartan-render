@@ -109,6 +109,12 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
         => GetMadeFileAsync("objects/ball", wait, cancellationToken);
 
     /// <summary>
+    /// The Thruster, the armor ability on a Grifball player's lower back, as a small textured GLB with one node named "thruster" in its own axes. Made once, like the ball. Throws RenderServiceException on failure and TimeoutException when it is not made within the time to wait.
+    /// </summary>
+    public Task<byte[]> GetThrusterAsync(TimeSpan? wait = null, CancellationToken cancellationToken = default)
+        => GetMadeFileAsync("objects/thruster", wait, cancellationToken);
+
+    /// <summary>
     /// The game's own first-person clips for a weapon class ("hammer", "sword" or "ball") as one animation-only GLB: the
     /// skeleton of the first-person arms (a set's "fp-arms" model) and one clip an action ("hold", "melee_strike_1", ...),
     /// to play on any player's arms by bone name. Made once, waited for as <see cref="GetSpartanAnimationsAsync"/> is.

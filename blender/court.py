@@ -196,7 +196,7 @@ def new_material(name, look, pictures=None, glow=1.0):
             continue
         tree.links.new(picture.outputs["Color"], shader.inputs[key])
         if key == EMISSION:
-            shader.inputs[rocks.STRENGTH].default_value = glow
+            shader.inputs[rocks.STRENGTH].default_value = forge.THRUSTER_GLOW if alone == forge.THRUSTER_NODE else glow
     return material
 
 
@@ -362,6 +362,31 @@ def read_as_stored(tree):
             node.image.colorspace_settings.name = "sRGB"
 
 
+def light_thruster(tree):
+    """Has Ekur's graph of the Thruster's material glow where its lights are (forge.lit_edges), for the bake to find."""
+    mask = bpy.data.images.load(str(forge.bitmap_file(DATA, forge.THRUSTER_MASK)))
+    mask.colorspace_settings.name = "Non-Color"
+    width, height = mask.size
+    values = numpy.empty(width * height * 4, numpy.float32)
+    mask.pixels.foreach_get(values)
+    # Blender's rows run from the bottom
+    lit = forge.lit_edges(values.reshape(height, width, 4)[::-1, :, :3].max(axis=2) > 0.5)
+    light = numpy.zeros((height, width, 4), numpy.float32)
+    light[..., 3] = 1.0
+    light[lit, :3] = forge.THRUSTER_LIGHT
+    image = bpy.data.images.new("thruster light", width, height, float_buffer=True)
+    image.colorspace_settings.name = "Non-Color"
+    image.pixels.foreach_set(light[::-1].ravel())
+    for inner, shader in rig._principled([tree]):
+        picture, coordinates = inner.nodes.new("ShaderNodeTexImage"), inner.nodes.new("ShaderNodeUVMap")
+        picture.image, coordinates.uv_map = image, infinite_coating.UV
+        inner.links.new(coordinates.outputs["UV"], picture.inputs["Vector"])
+        inner.links.new(picture.outputs["Color"], shader.inputs[EMISSION])
+        for link in list(shader.inputs[rocks.STRENGTH].links):
+            inner.links.remove(link)
+        shader.inputs[rocks.STRENGTH].default_value = 1.0
+
+
 def graph_material(graph):
     """The material Ekur builds for a graph (once): its shader graph, which is what the bake reads."""
     if graph not in graphs:
@@ -375,6 +400,8 @@ def graph_material(graph):
             run_material(definition, material.node_tree)
         if definition.get("shader_type") == "Layered":  # the list is of the layered materials' pictures
             read_as_stored(material.node_tree)
+        if alone == forge.THRUSTER_NODE:
+            light_thruster(material.node_tree)
         graphs[graph] = material
     return graphs[graph]
 
@@ -441,7 +468,8 @@ def bake(mesh, slots, side, glow, work=None):
     data = mesh.data
     if mesh.name not in unwrapped:
         unwrapped.add(mesh.name)
-        if "UV1" in data.uv_layers:  # what Ekur's Forge map import has the materials read
+        # What Ekur's Forge map import has the materials read; the Thruster is no Forge object: its own pictures lie on UV0
+        if "UV1" in data.uv_layers and alone != forge.THRUSTER_NODE:
             data.uv_layers["UV1"].active_render = True
         rig.bake_layer(data.uv_layers, BAKE_UV)
         rig.unwrap_part(mesh, BAKE_UV, bpy.data, masters.objects.link, select_only, bpy.ops)
@@ -455,16 +483,20 @@ def bake(mesh, slots, side, glow, work=None):
     pictures = {}
     uneven = any(graph.uneven for graph in slots.values())
     pictures[COLOUR] = bake_colour(mesh, side, work or side, uneven)
-    if glow:
-        emission = []
-        rig.bake_alone(bpy.data.objects, mesh, lambda: emission.append(bake_pass(mesh, "EMIT", "sRGB", side, work or side)))
-        if lit(emission[0]):
-            pictures[EMISSION] = emission[0]
-        else:
-            bpy.data.images.remove(emission[0])
+    if glow or alone == forge.THRUSTER_NODE:
+        pictures.update(bake_emission(mesh, side, work or side))
     if uneven:
         pictures[ROUGH] = bake_surface(mesh, side, work or side)
     return pictures
+
+
+def bake_emission(mesh, side, work):
+    """What a mesh gives off, by the input it feeds; nothing when that is black."""
+    image = rig.bake_alone(bpy.data.objects, mesh, lambda: bake_pass(mesh, "EMIT", "sRGB", side, work))
+    if lit(image):
+        return {EMISSION: image}
+    bpy.data.images.remove(image)
+    return {}
 
 
 def bake_colour(mesh, side, work, uneven):
@@ -604,9 +636,9 @@ def bake_rock(mesh, slot, rock, side):
 job_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
 # NOSONAR below: the job file is the service's own, written for this run and given by its path
 limits = forge.read_limits(Path(job_path).read_text())  # NOSONAR
-# The ball alone (GET /objects/ball): one object at the origin, no map, so no court around it
-ball_only = forge.read_ball(Path(job_path).read_text())  # NOSONAR
-map_path, radius, draco = ("", float("inf"), False) if ball_only else forge.read_job(Path(job_path).read_text())  # NOSONAR
+# One object alone (GET /objects/...), its node's name: at the origin, no map, so no court around it
+alone = forge.read_object(Path(job_path).read_text())  # NOSONAR
+map_path, radius, draco = ("", float("inf"), False) if alone else forge.read_job(Path(job_path).read_text())  # NOSONAR
 objects_path = Path(DATA, "forge_objects.json")
 if not objects_path.is_file():
     refuse("The data folder has no forge_objects.json: it holds no Forge data.", lasting=False)
@@ -623,7 +655,7 @@ options = importlib.import_module(src + ".ui.material_options").get_material_opt
 
 try:
     with within(forge.MAP_SECONDS):
-        level = SimpleNamespace(objects=[], materials=[]) if ball_only else reader.get_forge_map("", "", map_path)
+        level = SimpleNamespace(objects=[], materials=[]) if alone else reader.get_forge_map("", "", map_path)
 except TimeoutError:
     # Not the map's own for sure (a real one is read in about a second): a failure, which may be asked again
     refuse("The map file took too long to read as a Forge map.", lasting=False)
@@ -634,7 +666,7 @@ except Exception as e:  # Ekur's reader raises whatever the bytes made it trip o
 map_base = None
 # The objects a mode's own script owns (forge.mode_scripted): not placed
 scripted = set()
-if not ball_only:
+if not alone:
     try:
         # NOSONAR below: the job's own map file, given by the service
         with open(map_path, "rb") as map_file:  # NOSONAR
@@ -651,12 +683,12 @@ if not ball_only:
         print(f"The map's labels could not be read: {type(e).__name__}: {e}", flush=True)
 catalog = json.loads(objects_path.read_text())
 definitions = forge.with_machines(catalog["objects"], forge.read_machines())
-if ball_only:
-    ball = forge.ball_item(catalog.get("root_categories"), definitions)
-    if ball is None:
-        refuse("The data folder lists no ball.", lasting=False)
-    level.objects = [ball]
-    forge.SMALLEST_PICTURE = forge.BALL_PICTURE
+if alone:
+    only = forge.alone(alone, catalog.get("root_categories"), definitions)
+    if only is None:
+        refuse(f"The data folder lists no {alone}.", lasting=False)
+    level.objects = [only]
+    forge.SMALLEST_PICTURE = forge.OBJECT_PICTURE
 whole = radius == float("inf")
 # Before any model is read: a map with more placed around its origin than a court may have is refused at once (the
 # objects that reach in from beyond are counted as they are added, and stop the export the same way)
@@ -680,19 +712,19 @@ phase("map")
 
 materials = forge.Materials(DATA, catalog.get("root_categories"), level.materials, SimpleNamespace(
     image_mean=image_mean, new_material=new_material, new_tiled=new_tiled, tile=tile, paint=paint, areas=areas, bake=bake,
-    any_region=constants.ANY_REGION, coating=coating,
+    any_region=constants.ANY_REGION, coating=None if alone else coating,  # small, so its baked picture is enough
     rock_ready=rock_ready, rock_coordinates=rock_coordinates, bake_rock=bake_rock))
 court = forge.Court(DATA, definitions, SimpleNamespace(
     import_model=lambda path: ModelImporter().start_import(path, bones=False),
     new_object=bpy.data.objects.new, masters=masters, court=collection, box=box, measures=forge.load_measures(MEASURES),
     blockers=constants.BLOCKER_MATERIAL, incorrect=constants.INCORRECT_RTGOS,
     quaternion=lambda rows: Matrix(rows).to_quaternion(), moved=moved, size=size), materials,
-    forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY) | (set() if ball_only else forge.named_models(catalog.get("root_categories"), forge.BALL)),
+    forge.category_models(catalog.get("root_categories"), forge.BLOCKER_CATEGORY) | (set() if alone else forge.named_models(catalog.get("root_categories"), forge.BALL)),
     marks=(forge.named_models(catalog.get("root_categories"), forge.BALL), forge.category_models(catalog.get("root_categories"), forge.SPAWN_CATEGORY)),
     scripted=scripted)
 tally = court.add(level.objects, radius, limits.objects)
-for placed in collection.objects if ball_only else ():
-    placed.name = forge.BALL_NODE  # the one node a viewer looks for in the ball's file
+for placed in collection.objects if alone else ():
+    placed.name = alone  # the one node a viewer looks for in the object's file
 phase("import")
 
 # Before any refusal: what was measured is kept whatever becomes of this export
@@ -921,7 +953,7 @@ def add_light_probes(environment_of, exported):
 
 
 sky = None
-if not ball_only:
+if not alone:
     try:
         # the level the map is made on and its light probes' spacing: a map without an environment in the data folder has none in its file
         base = map_base
@@ -990,7 +1022,7 @@ def optimize(path):
         print(line, flush=True)
 
 
-if not ball_only:
+if not alone:
     optimize(out)
 phase("optimize")
 print("ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(skin.area, forge.nearest(skin.instances)) for skin in forge.baked_skins(materials.skins.values()))), flush=True)

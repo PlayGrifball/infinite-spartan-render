@@ -21,9 +21,10 @@ public interface IBlenderRunner
     Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
         => throw new NotSupportedException("This runner exports no animations.");
 
-    // Writes the ball's model (a GLB, GET /objects/ball) to outputPath. A runner that exports no ball throws.
-    Task RunBallAsync(string outputPath, CancellationToken cancellationToken)
-        => throw new NotSupportedException("This runner exports no ball.");
+    // Writes an object's model (a GLB; "ball": GET /objects/ball, "thruster": GET /objects/thruster) to outputPath. A runner
+    // that exports none throws.
+    Task RunObjectAsync(string name, string outputPath, CancellationToken cancellationToken)
+        => throw new NotSupportedException($"This runner exports no {name}.");
     // Writes the court of the job's map file to outputPath (a GLB) and answers what it placed; throws
     // CourtRefusedException when the map can never give one, and CourtFailedException when the export failed for a
     // reason the caller is told (the data folder, the time it took). A runner that exports no courts throws.
@@ -36,7 +37,7 @@ public sealed class RenderOptions
     public string BlenderPath { get; set; } = "/opt/blender/blender";
     public string ScriptPath { get; set; } = "/app/blender/spartan.py";
     // Exports the game's own clips for a weapon class (GET /spartan-animations/{weaponClass}); vecmath.py beside it joins it.
-    public string AnimationsScriptPath { get; set; } = "/app/blender/gameplay.py";
+    public string AnimationsScriptPath { get; set; } = "/app/blender/playerclips.py";
     // Exports a Forge map's court (POST /courts); forge.py and rig.py beside it join it.
     public string CourtScriptPath { get; set; } = "/app/blender/court.py";
     public string CacheDirectory { get; set; } = "/cache";
@@ -147,11 +148,9 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
     public Task RunAnimationsAsync(AnimationsJob animations, string outputPath, CancellationToken cancellationToken)
         => RunBlenderAsync(options.Value.AnimationsScriptPath, "animations.json", JsonSerializer.Serialize(animations), outputPath, null, "animations", null, options.Value.TimeoutSeconds, cancellationToken);
 
-    // The court script told to export the ball alone: its own model, at the origin
-    public Task RunBallAsync(string outputPath, CancellationToken cancellationToken)
-        => RunBlenderAsync(options.Value.CourtScriptPath, "ball.json", BallJob, outputPath, null, "ball", null, Math.Max(1, options.Value.CourtTimeoutSeconds), cancellationToken);
-
-    private const string BallJob = """{"Ball":true}""";
+    // The court script told to export one object alone: its own model, at the origin
+    public Task RunObjectAsync(string name, string outputPath, CancellationToken cancellationToken)
+        => RunBlenderAsync(options.Value.CourtScriptPath, $"{name}.json", JsonSerializer.Serialize(new { Object = name }), outputPath, null, name, null, Math.Max(1, options.Value.CourtTimeoutSeconds), cancellationToken);
 
     // One Blender run of a script: the job (a loadout, a court, or what animations to export) is written to a file in a work
     // folder of its own, and the script writes outputPath. `output` labels its phases; `said` is given every line that is not a phase.

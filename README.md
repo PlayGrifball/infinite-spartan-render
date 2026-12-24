@@ -53,7 +53,7 @@ The game's own third-person clips, for a viewer that moves many Spartans, are on
 part of every model:
 
 ```
-GET /spartan-animations/{weaponClass}          // hammer | sword | ball; ?crouch=true adds the crouched clips
+GET /spartan-animations/{weaponClass}          // hammer | sword | ball; ?crouch=true adds the crouched clips; or shared: what no weapon changes
 -> 200 model/gltf-binary
 -> 503 { "error" } with Retry-After while the file is being made (once; ask again), or when the queue is full
 -> 503 { "error" } without Retry-After when the data folder has no animations; 404 for another weapon class; 500 when making it failed
@@ -65,17 +65,21 @@ Spartan GLB, facing +X with +Y up) and one animation a clip, named as the game n
 `sprint:hammer:move_front_fast`, `turn_left`, `turn_right`, `airborne_arc`, `land_hard`, `crouch:hammer:slide`,
 `dodge_front|back|left|right` (the thruster), `combat:any:airborne_dead` and `landing_dead`, and the melee clips
 `melee_lunge`, `melee_lunge_unaimed`, `melee_lunge_airborne`, `melee_dash`, `melee_strike_dash`, `ready`, `put_away`
-(the ball has `melee_strike_1` and `throw_ball` of its own). Tracks are named by bone, so a clip plays on any Spartan
+(the ball has `melee_strike_1` and `throw_ball` of its own), `idle_reset` (settling the feet after a stop),
+`locomote_walk_inplace`, `locomote_walkslow_*`, and the aim overlays `aim_still_up`, `aim_airborne_arc_up` and
+`aim_locomote_run_front|back|left|right_up`. Tracks are named by bone, so a clip plays on any Spartan
 model: in three.js, `new AnimationMixer(spartan.scene).clipAction(clip)`. Each animation's `extras` (three.js:
 `clip.userData`) say what it is:
 
 | field | |
 |---|---|
-| `layer` | `base`: a whole-body pose. `replacement`: played over a base clip; it has tracks only for the bones it takes over, and the others go on playing the base clip |
+| `layer` | `base`: a whole-body pose. `replacement`: played over a base clip; it has tracks only for the bones it takes over, and the others go on playing the base clip. `overlay`: poses to choose among, one a key, each bone's key a turn (and a move) to put after its own in the clip under it: `rotation * key` |
 | `loop` | whether the clip repeats; its last key is its first pose again |
 | `upperBodyOnly` | a replacement that leaves the pelvis and the legs to the base clip |
 | `duration` | seconds |
 | `speed`, `direction` | the clip's travel over the ground, taken out of it (the Spartan stays over its origin; the viewer moves the model): metres a second, and degrees to the left of straight ahead (0 forward, 90 left, 180 back, -90 right; absent when it stays in place) |
+| `aims` | an overlay's keys in order: the degrees to the left and up each aims (or, for the lean, speeds up) |
+| `travels`, `ragdoll`, `drops` | a recorded death: its travel over the ground is left on the root bone `b_pedestal`; the seconds at which the game's ragdoll takes over (where the clip ends) and the weapon is let go |
 | `turn` | degrees the clip turns the Spartan to the left, taken out of it likewise (absent when it does not turn) |
 
 The scene's `extras` have `weaponClass`, `crouch`, `frameRate` (30, what the game's frames are taken to be), `lowerBodyBones`
@@ -84,8 +88,21 @@ The scene's `extras` have `weaponClass`, `crouch`, `frameRate` (30, what the gam
 clip's name (`blender/gameplay.py`). The repeated last frame of a game clip is dropped, a bone that stays at its rest pose
 has no track, a track that never changes has one key, and slow clips are keyed further apart (never more than half a
 degree from the game's pose). The file is made in the render queue (never beside a render) and kept as
-`<cache>/animations/<weaponClass>[-crouch]-<key>.glb`, the key covering the script and the game data. The game's aim
-overlays (additive poses by pitch and yaw) are not exported yet.
+`<cache>/animations/<weaponClass>[-crouch]-<key>.glb`, the key covering the script and the game data. 
+
+`/spartan-animations/shared` is one more such file, for every weapon: the sixteen recorded deaths,
+`death:<soft|hard>:<front|left|right|back>:<gut|head>` (the game's own names for them are not known; the words are what its
+animation graph plays them for), and `lean:any`, the overlay of speeding up and braking. Its scene's extras also have
+`ragdoll` (the data folder's `spartan_ragdoll.json`, absent and named in `missing` when it has none; it is part of no other key, so adding it makes no Spartan or court again: the game's own physics model of a Spartan in metres, kilograms and degrees):
+
+| field | |
+|---|---|
+| `bodies` | sixteen rigid bodies, each in its bone's own axes: `bone`, `mass`, `center` of mass, `inertia` about it, `drag` (linear, angular), and `balls`, the spheres `[x, y, z, radius]` its shape is spanned by (a capsule's two ends; a hull's outermost corners) |
+| `joints` | ball joints: `bone` hangs from `to` at the point `at` in the latter's axes, with the axes `along` and `side` in each of the two bones, and limits `twist`, `cone`, `plane` (least, most) |
+| `hinges` | knees and elbows: the same axes, `bend` (least, most) |
+| `pairs` | the bodies, by index, that stop each other |
+
+Sizes: hammer 1.87 MB, sword 1.67 MB, ball 1.56 MB, shared 0.77 MB.
 
 The ball of a ball game (Forge's Generic Ball, the Grifball ball) is a model of its own, for a viewer that draws it where the film has it:
 
@@ -100,10 +117,17 @@ The GLB is the game's own ball model (3,920 triangles, one mesh of three primiti
 256 px textures (the light model's tile size) as the courts' are, plain glTF with JPEG textures. The scene has a node `court`
 (it carries the game's unit, 3.048, and the turn into y-up) whose one child is the node `ball`: `scene.getObjectByName("ball")`.
 The ball is about 0.30 m across, centred on its origin, its band along the equator (y up). It is made by the court script told to
-export the ball alone (`blender/court.py`, a job `{ "Ball": true }`: the ball placed at the origin as a map would place it, then
+export the ball alone (`blender/court.py`, a job `{ "Object": "ball" }`: the ball placed at the origin as a map would place it, then
 the court's own materials and export), in the render queue with the animation files (first in line, as they are) and kept as
 `<cache>/objects/object-ball-<key>.glb`, the key covering the court script, `forge.py`, `rig.py` and the game data. A court
 leaves the map's ball out, as before.
+
+`GET /objects/thruster` is the game's Thruster, the armor ability on a Grifball player's lower back, answered, made and kept
+the same way (`{ "Object": "thruster" }`): 1,660 triangles in one mesh with one material, about 145 KB, its node named
+`thruster`, in its own axes (its long side across, its lights on top) and at its real size, 0.35 m wide. Its two lights are the
+material's emission (`KHR_materials_emissive_strength`): in the game an effect draws them. The game hangs it on a Spartan's
+`b_pelvis` at the body's marker `equipment`. It is not one of Forge's objects: a data folder without its model answers 503
+without Retry-After.
 
 `GET /catalog` lists what a loadout may name:
 
@@ -342,7 +366,7 @@ GET /first-person-animations/{weaponClass}     // hammer | sword | ball
 ```
 
 Made and kept like `/spartan-animations` (the render queue's first class, `<cache>/animations/fp-<weaponClass>-<key>.glb`,
-the key covering `gameplay.py`, `firstperson.py`, `vecmath.py` and the game data). Hammer 628 KB, sword 625 KB, ball 370 KB.
+the key covering `playerclips.py`, `gameplay.py`, `firstperson.py`, `vecmath.py` and the game data). Hammer 628 KB, sword 625 KB, ball 370 KB.
 
 **The skeleton.** No mesh: the node `spartan_fp_Armature` (scale 3.048, Halo units to metres) and the 80 bones of the game's
 first-person model `spartan_fp` (`b_pedestal` the root, `b_base`, the arms and fingers, `b_camera_control`, `b_aim_pitch`,
@@ -1148,7 +1172,7 @@ read leaves the court without it.
 
 ## Settings (`Render:` section / `Render__X` environment)
 
-`BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/gameplay.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
+`BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/playerclips.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
 render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMinute` (60 per address; more gets 429),
 `CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
 `BodiesPath` (`/app/blender/bodies.json`), and the courts' limits `CourtMaxRadius` (1000), `CourtMaxObjects` (10000),

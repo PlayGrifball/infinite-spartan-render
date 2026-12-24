@@ -93,6 +93,7 @@ public class HostingTests
         "get /courts/{id}/file GetCourtFile: The finished GLB; ?phone=true: its copy with pictures no larger than a phone shows (the court when it has none)",
         "get /spartan-animations/{weaponClass} GetSpartanAnimations: The game's own Spartan clips for a weapon class (hammer, sword, ball) as an animation-only GLB",
         "get /objects/ball GetBall: The ball of a ball game as a GLB: one node named ball, textured, centred on its origin",
+        "get /objects/thruster GetThruster: The Thruster armor ability as a GLB: one node named thruster, textured, its lights glowing, in its own axes",
         "get /first-person-animations/{weaponClass} GetFirstPersonAnimations: The game's own first-person clips for a weapon class (hammer, sword, ball) as an animation-only GLB of the first-person arms' skeleton",
     ];
 

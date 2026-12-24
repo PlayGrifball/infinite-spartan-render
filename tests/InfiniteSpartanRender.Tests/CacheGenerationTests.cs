@@ -68,6 +68,16 @@ public class CacheGenerationTests
     }
 
     [Test]
+    public void TheDataVersion_IgnoresTheRagdoll_WhichNoRenderHas()
+    {
+        File.WriteAllText(Path.Combine(_data, "globals.json"), "{}");
+        var before = CacheGeneration.DataVersion(_data);
+        File.WriteAllText(Path.Combine(_data, "spartan_ragdoll.json"), "{}");
+
+        Assert.That(CacheGeneration.DataVersion(_data), Is.EqualTo(before));
+    }
+
+    [Test]
     public void TheDataVersion_OfAMissingFolder_IsEmpty()
     {
         Assert.That(CacheGeneration.DataVersion(Path.Combine(_dir, "missing")), Is.Empty);
@@ -91,7 +101,7 @@ public class CacheGenerationTests
     private static readonly string[] NotACourts =
     [
         "bake.py", "bodies.json", "clip_review.py", "clips.py", "environment_dump.py", "clouds.py", "cubemap.py", "bc6h.py", "display.py", "stars.py",
-        "firstperson.py", "floss.py", "fparms.py", "gameplay.py", "lite.py", "model_view.py", "pose_sheet.py", "poses.json", "spartan.py", "vecmath.py",
+        "firstperson.py", "floss.py", "fparms.py", "gameplay.py", "lite.py", "model_view.py", "playerclips.py", "pose_sheet.py", "poses.json", "spartan.py", "vecmath.py",
         "weapon-poses.json", "weapons.json", "optimize/package.json", "optimize/pictures.mjs", "optimize/plain.mjs", "optimize/spartan.mjs",
     ];
 
