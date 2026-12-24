@@ -136,7 +136,7 @@ function packable(json, primitive) {
  *  copy may have differently), and the rest (`common`), each as the text of its row at every vertex (a key to compare by). */
 function readPrimitive(reader, primitive) {
   const own = [], common = [];
-  for (const name of Object.keys(primitive.attributes).sort()) {
+  for (const name of Object.keys(primitive.attributes).sort((a, b) => a.localeCompare(b))) {
     const rows = reader.rows(primitive.attributes[name]);
     const { accessor } = rows;
     if (name.startsWith('TEXCOORD_') && accessor.componentType === FLOAT && accessor.type === 'VEC2' && rows.filter === 'NONE') {
@@ -246,7 +246,7 @@ function packMeshes(json, reader, writer, accessors) {
   const alike = new Map(); // objects of one mesh in other materials name the same attributes: read and written once
   for (const primitive of json.meshes?.flatMap((mesh) => mesh.primitives) ?? []) {
     if (!packable(json, primitive)) continue;
-    const key = JSON.stringify([Object.entries(primitive.attributes).sort(), primitive.indices]);
+    const key = JSON.stringify([Object.entries(primitive.attributes).sort(([a], [b]) => a.localeCompare(b)), primitive.indices]);
     alike.set(key, [...(alike.get(key) ?? []), primitive]);
   }
   const uses = [...alike.values()];

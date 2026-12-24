@@ -87,27 +87,29 @@ public class CacheGenerationTests
         }
     }
 
+    // What is beside the court script and no part of a court
+    private static readonly string[] NotACourts =
+    [
+        "bake.py", "bodies.json", "clip_review.py", "clips.py", "environment_dump.py", "clouds.py", "cubemap.py", "bc6h.py", "display.py", "stars.py",
+        "firstperson.py", "floss.py", "fparms.py", "gameplay.py", "lite.py", "model_view.py", "pose_sheet.py", "poses.json", "spartan.py", "vecmath.py",
+        "weapon-poses.json", "weapons.json", "optimize/package.json", "optimize/plain.mjs", "optimize/spartan.mjs",
+    ];
+
     // Every script and list in the repository is one a court is made with or one named here: a new file fails this until
     // the court script uses it (then its changes make new courts) or it is said to be no part of one
     [Test]
     public void EveryScriptFile_ShapesTheCourts_OrIsSaidNotTo()
     {
-        string[] notACourts =
-        [
-            "bake.py", "bodies.json", "clip_review.py", "clips.py", "environment_dump.py", "clouds.py", "cubemap.py", "bc6h.py", "display.py", "stars.py",
-            "firstperson.py", "floss.py", "fparms.py", "gameplay.py", "lite.py", "model_view.py", "pose_sheet.py", "poses.json", "spartan.py", "vecmath.py",
-            "weapon-poses.json", "weapons.json", "optimize/package.json", "optimize/plain.mjs", "optimize/spartan.mjs",
-        ];
         var root = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "blender", "court.py"))) root = root.Parent;
         var blender = Path.Combine(root!.FullName, "blender");
-        var all = new[] { "", "optimize" }.SelectMany(folder => Directory.EnumerateFiles(Path.Combine(blender, folder)))
+        var all = Directory.EnumerateFiles(blender).Concat(Directory.EnumerateFiles(Path.Combine(blender, "optimize")))
             .Select(file => Path.GetRelativePath(blender, file))
             .Where(file => Path.GetExtension(file) is ".py" or ".json" or ".mjs" && !file.EndsWith(".test.mjs", StringComparison.Ordinal));
 
         var courts = CacheGeneration.ScriptFiles(Path.Combine(blender, "court.py")).Where(file => file != "ekur.version");
 
-        Assert.That(courts.Concat(notACourts), Is.EquivalentTo(all));
+        Assert.That(courts.Concat(NotACourts), Is.EquivalentTo(all));
     }
 
     [Test]
