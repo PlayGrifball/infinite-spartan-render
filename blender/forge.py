@@ -2,6 +2,7 @@
 how each is turned, the space the GLB is in, and how each material is shown: baked from the graph Ekur builds for it,
 made from the constants and pictures of a shader Ekur does not describe,
 or a flat stand-in when the data does not describe it. court.py does the Blender part."""
+import colorsys
 import json
 import math
 import struct
@@ -632,21 +633,30 @@ GRADIENT = ("top_color", "mid_color", "bot_color")
 
 
 # A map's own material in its file (the map's #8 elements): its id (#1/#0) and its layers (#3..#6). A layer stores its
-# colour as red, green and blue (#2, a zero left out) beside the palette's index (#10): the palette's own colour for an
-# index of the palette, the player's own for index 255 (a custom colour, which the palette does not hold), and nothing
-# for 254 (no colour: the swatch keeps its own, whatever colour the file stores beside it). Ekur reads the index alone.
-MATERIAL_ID, MATERIAL_LAYERS, LAYER_COLOUR = 1, (3, 4, 5, 6), 2
+# colour (#2: red, green and blue, a zero left out) beside its palette (#9, none left out) and its index there (#10, 0
+# left out; 255 is the player's own, 254 none). The game paints with the stored colour and never looks the index up:
+# Ekur reads the index alone.
+MATERIAL_ID, MATERIAL_LAYERS, LAYER_COLOUR, LAYER_PALETTE, LAYER_INDEX = 1, (3, 4, 5, 6), 2, 9, 10
+# The index of a layer that paints nothing: its swatch keeps its own colours
+NO_COLOUR = 254
+# The index of a layer that is not one of its palette's
+NOT_INDEXED = 255
 
 
 def _stored_colour(layer):
+    """The colour the game paints a layer of the map's file with, None where its swatch keeps its own: a layer whose
+    index says no colour (its file may still store one: Sigma Stadium's shore, a grass swatch with index 254 beside a
+    dark brown), and one that names no palette's colour and stores none."""
     stored = layer.get(LAYER_COLOUR) if isinstance(layer, dict) else None
-    if not isinstance(stored, dict) or not stored:
+    colour = tuple(float(stored.get(channel) or 0.0) for channel in range(3)) if isinstance(stored, dict) else (0.0, 0.0, 0.0)
+    index = (layer.get(LAYER_INDEX) or 0) if isinstance(layer, dict) else NO_COLOUR
+    if index == NO_COLOUR:
         return None
-    return tuple(float(stored.get(channel) or 0.0) for channel in range(3))
+    return colour if any(colour) or (layer.get(LAYER_PALETTE) and index != NOT_INDEXED) else None
 
 
 def stored_colours(materials, plain):
-    """{material id: its layers' colours as the map's file stores them, None for a layer that stores none}, the layers
+    """{material id: the colours the game paints its layers with, None for a layer it does not paint}, the layers
     in Ekur's order (those the file has, #3 first). `materials` are the map file's #8 elements, `plain` what makes
     plain data of one (environment.plain)."""
     found = {}
@@ -660,32 +670,42 @@ def stored_colours(materials, plain):
 
 
 def colour_layers(custom, colours):
-    """Gives each layer of the map's own materials (Ekur's ForgeMat) the colour its file stores (stored_colours), as
-    `rgb`: what forge_layer paints it with."""
+    """Gives each layer of the map's own materials (Ekur's ForgeMat) the colour the game paints it with (stored_colours),
+    or None, as `rgb`: what forge_layer paints it with."""
     for material in custom or []:
         for layer, colour in zip(material.layers, colours.get(material.name) or ()):
             layer.rgb = colour
 
 
-# The index of a layer that paints nothing: its swatch keeps its own colours
-NO_COLOUR = 254
-
-
 def layer_colour(choice, palette):
-    """The colour a map's layer paints its swatch with: the one its file stores (colour_layers), else the palette's
-    when its index is one of the palette's; None for neither, and for a layer whose index says no colour (NO_COLOUR):
-    its file may still store one (Sigma Stadium's shore: a grass swatch with index 254 beside a dark brown), which
-    the game does not paint with."""
-    if choice.color == NO_COLOUR:
-        return None
-    return getattr(choice, "rgb", None) or (palette[choice.color] if 0 <= choice.color < len(palette) else None)
+    """The colour a map's layer paints its swatch with, None for one that keeps its own: what the map's file says
+    (colour_layers), or, for a file that could not be read, the palette's when its index is one of the palette's."""
+    if hasattr(choice, "rgb"):
+        return choice.rgb
+    return palette[choice.color] if 0 <= choice.color < len(palette) else None
+
+
+def layer_ramp(colour, spread):
+    """The top, middle and bottom colours a layer paints with: its colour, turned in hue by its colour spread (degrees)
+    for the top and back by it for the bottom, as the game makes them."""
+    hue, saturation, value = colorsys.rgb_to_hsv(*colour)
+    turned = [colorsys.hsv_to_rgb((hue + sign * spread / 360) % 1.0, saturation, value) for sign in (1, -1)]
+    return dict(zip(GRADIENT, (turned[0], tuple(colour), turned[1])))
+
+
+# What the game's shader glows with for the four emissive swatches of Forge's palette (their emissive intensity), by what
+# Ekur's dump writes for them (it adds their emissive amount, which this shader does not read)
+FORGE_GLOWS = {13.0: 12.0, 15.5: 15.0, 51.0: 50.0}
+# The least a swatch's roughness is, before a layer scales it
+LEAST_ROUGH = 0.05
 
 
 def forge_layer(layer, choice, swatches, palette):
-    """A layer as a map's own material changes it. `choice` is the map's layer (Ekur's ForgeLayer): its swatch
-    replaces the layer (none chosen keeps the model's), its colour replaces the swatch's as far as its intensity says
-    (the one its file stores, colour_layers: a custom colour too; else the palette's, when it is one of the palette's),
-    its roughness scales the swatch's, and metal can be forced on or off."""
+    """A layer as a map's own material changes it, as the game fills its shader's registers. `choice` is the map's
+    layer (Ekur's ForgeLayer): its swatch replaces the layer (none chosen keeps the model's), its colours (layer_ramp)
+    replace the swatch's as far as its intensity says, its roughness scales the swatch's, and its two metal fields
+    (Ekur's force_metallic is the game's m_overrideMetallic, its force_off_metallic the game's m_metallic) say
+    whether the swatch's metal is overridden and what it is then."""
     chosen = swatches.get(choice.swatch) if choice.swatch else None
     if chosen is None and layer is None:
         return None
@@ -693,15 +713,15 @@ def forge_layer(layer, choice, swatches, palette):
     if chosen is None:
         return result
     colour = layer_colour(choice, palette)
-    for key in GRADIENT if colour is not None else ():
+    for key, painted in layer_ramp(colour, getattr(choice, "color_spread", 0.0)).items() if colour is not None else ():
         if key in result:
-            result[key] = _mix(result[key], colour, _clamp(choice.color_intensity))
+            result[key] = _mix(result[key], painted, _clamp(choice.color_intensity))
     for key in ("roughness_white", "roughness_black"):
-        result[key] = _clamp(result.get(key, 0.8) * choice.roughness)
+        result[key] = _clamp(_clamp(result.get(key, 0.8), LEAST_ROUGH) * choice.roughness)
     if choice.force_metallic:
-        result["metallic"] = 1.0
-    elif choice.force_off_metallic:
-        result["metallic"] = 0.0
+        result["metallic"] = 1.0 if choice.force_off_metallic else 0.0
+    if "emissive_amount" in result:
+        result["emissive_amount"] = FORGE_GLOWS.get(result["emissive_amount"], result["emissive_amount"])
     result["disabled"] = False
     return result
 
@@ -919,7 +939,7 @@ def nearest(instances):
 
 def glow_strength(layers):
     """How many times its own colour the brightest of a material's layers glows, 1 at least: the game's emissive
-    amounts go far above 1 (a swatch's emissive_amount: 13, 51), and the game adds a layer's colour times its amount
+    amounts go far above 1 (12 and 50 for Forge's emissive swatches), and the game adds a layer's colour times its amount
     to the light the surface gives off. A layer that is missing or disabled does not count."""
     return max([1.0] + [float(layer.get("emissive_amount") or 0.0) for layer in layers if layer and not layer.get("disabled")])
 

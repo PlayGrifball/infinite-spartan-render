@@ -565,14 +565,12 @@ says `ISR_COURT_PICTURES` (pictures by side, with their decoded size) and `ISR_C
 not; nothing is given a made-up colour. Ekur builds a shader graph for a layered material (most Forge objects: up to
 seven swatch layers spread by mask pictures), a layered level material and one of a single colour picture.
 `court.py` has Ekur build that graph in the style the object names, repainted by the map's own material for the object
-(its swatches, each layer's colour as the map's file stores it (red, green and blue beside the palette's index, in the
-material's `#3`..`#6` layers' `#2`: a custom colour, index 255, is nowhere else, and Ekur reads the index alone; index
-254 stores none and keeps the swatch's own), roughness, forced metal, grime and scratches), and bakes its colours into a picture
+(its swatches, each layer's colours, roughness, metal, grime and scratches, below), and bakes its colours into a picture
 (Cycles, one sample, no light): one for each mesh in each set of materials objects show it in, shared by all of
 them. A picture is a JPEG of 64 to 512 px a side (32 texels a meter of the largest object that shows it, at most the budget of its distance, see below), read
 through `TEXCOORD_0`, a fresh unwrap of the mesh (the game's own coordinates tile and overlap); a mesh with no baked
 material has no texture coordinates. A material that gives off light also has its emission baked
-(`emissiveTexture`). The game's emissive amounts go far above 1 (a swatch's `emissive_amount`: 13, 51), which a
+(`emissiveTexture`). The game's emissive amounts go far above 1 (12 and 50 for Forge's emissive swatches), which a
 picture could only show as white, so the picture holds each layer's colour times its amount over the material's
 largest amount, and the material multiplies that back: its `KHR_materials_emissive_strength` is the largest amount
 (none for a material whose glow stays within its colours). A coating's zones carry the game's own amounts
@@ -707,10 +705,15 @@ covers: `ISR_COURT_MATERIAL real|fallback <m2> <material> <why>`, largest first,
 - meshes without a material;
 - a material whose file, style or colour picture the data folder lacks.
 
-Two things about a map's own materials are read from the data and not proven against the game: a palette colour
-replaces a swatch's three gradient colours in proportion to the layer's colour intensity, and a colour index beyond
-the palette (254, 255) keeps the swatch's own colours (the firs and grass of maps are stored that way, so that much
-holds).
+A map's own material changes its layers as the game fills its shader with them (`forge.forge_layer`):
+
+- the colour is the one the map's file stores (red, green and blue in the material's `#3`..`#6` layers' `#2`), never the
+  palette's. A layer with index 254 (`#10`), or one that names no palette (`#9`) and stores no colour, is not painted;
+- the swatch's middle gradient colour goes to that colour, its top one to the same turned in hue by the layer's colour
+  spread (`#8`, degrees) and its bottom one to it turned back, in proportion to the layer's colour intensity (`#3`);
+- a swatch's roughness is kept to 0.05 to 1, then scaled by the layer's (`#4`);
+- `#5` says that the swatch's metal is overridden and `#6` whether it is metal then: `#6` alone changes nothing;
+- an emissive swatch glows by its palette entry's emissive intensity (12, 15, 50); Ekur's dump adds its emissive amount to it.
 
 A whole map of 2,010 placed objects is 42 MB with 177 baked pictures and takes 380 s to export; another of 1,854
 objects 35 MB with 169 and 340 s: 110 s reading the models, 205 s baking. A picture has its full 32 texels a meter within 150 m of the
