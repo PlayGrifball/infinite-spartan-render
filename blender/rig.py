@@ -1050,16 +1050,30 @@ def metal_off(trees):
     return restore
 
 
+def _cut(tree, socket):
+    # Takes away what feeds a socket; returns the function that puts it and the socket's own value back
+    value, sources = socket.default_value, [link.from_socket for link in _into(tree, socket)]
+    for link in _into(tree, socket):
+        tree.links.remove(link)
+
+    def back():
+        for link in _into(tree, socket):
+            tree.links.remove(link)
+        socket.default_value = value
+        for source in sources:
+            tree.links.new(source, socket)
+
+    return back
+
+
 def metallic_as_emission(trees):
     # Blender bakes no metallic pass: for one EMIT bake, every Principled BSDF shows its Metallic (texture or value) as
-    # its emission, at strength 1. Returns the function that puts its own emission back.
-    saved = []
+    # its emission, at strength 1, whatever feeds its strength: in Ekur's layered shader that is how much each place
+    # glows, which left the metal of all that does not glow at none. Returns the function that puts its own emission back.
+    undo = []
     for tree, node in _principled(trees):
         metallic, colour, strength = node.inputs["Metallic"], node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH]
-        colour_links = _into(tree, colour)
-        saved.append((tree, colour, colour.default_value, [link.from_socket for link in colour_links], strength, strength.default_value))
-        for link in colour_links:
-            tree.links.remove(link)
+        undo += [_cut(tree, colour), _cut(tree, strength)]
         sources = [link.from_socket for link in _into(tree, metallic)]
         if sources:
             tree.links.new(sources[0], colour)
@@ -1069,13 +1083,8 @@ def metallic_as_emission(trees):
         strength.default_value = 1.0
 
     def restore():
-        for tree, colour, value, sources, strength, strength_value in saved:
-            for link in _into(tree, colour):
-                tree.links.remove(link)
-            colour.default_value = value
-            for source in sources:
-                tree.links.new(source, colour)
-            strength.default_value = strength_value
+        for back in undo:
+            back()
 
     return restore
 

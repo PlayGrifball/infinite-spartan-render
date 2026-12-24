@@ -171,6 +171,12 @@ item: the light model's job's file with `?phone=true`, not a render of its own. 
 is kept through both. A step that fails never fails the light model: the plain file stays (`ISR_LITE_OPTIMIZE_FAILED` in
 the log) and `?phone=true` gives the light model itself.
 
+**A Spartan's PNG pictures are lossless WebP.** Last, Node runs `blender/optimize/pictures.mjs` over the models the job
+wrote (the model with its light model, or the first-person arms): each PNG becomes a lossless WebP, every channel of every
+pixel as it was, where that is smaller, under `EXT_texture_webp`, which three.js's `GLTFLoader` reads. Textures keep their
+numbers and all else is copied byte for byte; JPEG pictures, and the phone copy, stay as they are. A step that fails keeps
+the plain files (`ISR_PICTURES_OPTIMIZE_FAILED` in the log).
+
 The light model (`"output": "glb", "size": "lite"`, and a set's `glb-lite` item) is the same Spartan for a viewer that shows
 several at once, where the model's 100,000 and more triangles, dozens of skinned meshes and around a hundred textures each
 are too much: about 50,000 triangles for the Spartan (`lite.TRIANGLES`) and, for each weapon it carries, about 8,000

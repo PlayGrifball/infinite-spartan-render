@@ -104,6 +104,7 @@ public class IntegrationTests
         var arms = Path.Combine(_work, "fp-arms.glb");
         await _runner.RunAsync(new Loadout { Core = "Mark VII", Output = "glb", Size = Loadout.FirstPerson, WeaponCoatings = new() { ["Gravity Hammer"] = "1565050052" } }, arms, CancellationToken.None);
         Keep(arms);
+        Assert.That(PictureKinds(GlbJson(await File.ReadAllBytesAsync(arms))), Is.EquivalentTo(JpegAndWebp), "its PNGs are lossless WebP");
         await ModelPictures.PictureAsync(_work, arms, "fp-hammer", "Gravity Hammer");
     }
 
@@ -296,9 +297,13 @@ public class IntegrationTests
 
     // The light model's one clip: a theater shows it only until the game's Grifball clips move the Spartan
     private static readonly string[] NeutralOnly = ["neutral"];
-    private static readonly string[] MeshoptOnly = ["EXT_meshopt_compression"];
+    private static readonly string[] MeshoptAndWebp = ["EXT_meshopt_compression", "EXT_texture_webp"];
 
-    // The longer side of each picture in a GLB, from its JPEG or PNG header
+    private static readonly string[] JpegAndWebp = ["image/jpeg", "image/webp"];
+
+    private static IEnumerable<string?> PictureKinds(System.Text.Json.JsonElement gltf) => gltf.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("mimeType").GetString()).Distinct();
+
+    // The longer side of each picture in a GLB, from its JPEG, PNG or lossless WebP header
     private static List<int> PictureSides(byte[] glb)
     {
         var json = GlbJson(glb);
@@ -318,6 +323,11 @@ public class IntegrationTests
     private static int PictureSide(ReadOnlySpan<byte> bytes)
     {
         if (bytes[0] == 0x89) return Math.Max(System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes[16..]), System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes[20..]));
+        if (bytes[8..16].SequenceEqual("WEBPVP8L"u8))
+        {
+            var sides = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes[21..]);
+            return (int)Math.Max((sides & 0x3fff) + 1, ((sides >> 14) & 0x3fff) + 1);
+        }
         for (var i = 2; i + 9 < bytes.Length;)
         {
             if (bytes[i] != 0xff) { i++; continue; }
@@ -427,7 +437,10 @@ public class IntegrationTests
             AssertCoatings(lite, "the light model");
             AssertCoatings(model, "the model");
             // Compressed by the step after the export (optimize/spartan.mjs): a viewer decodes it with meshopt
-            Assert.That(lite.GetProperty("extensionsRequired").EnumerateArray().Select(e => e.GetString()), Is.EqualTo(MeshoptOnly));
+            Assert.That(lite.GetProperty("extensionsRequired").EnumerateArray().Select(e => e.GetString()), Is.EqualTo(MeshoptAndWebp));
+            // And every PNG lossless WebP, in the model too (optimize/pictures.mjs)
+            Assert.That(PictureKinds(lite), Is.EquivalentTo(JpegAndWebp));
+            Assert.That(PictureKinds(model), Is.EquivalentTo(JpegAndWebp));
             Assert.That(new FileInfo(light).Length, Is.LessThan(30_000_000), "its coatings' pictures included (a desktop's: a phone takes the copy)");
             // Its phone copy beside it: the same model, its pictures no larger than a phone shows
             Assert.That(File.Exists(RenderService.PhonePath(light)), Is.True, "the phone copy");

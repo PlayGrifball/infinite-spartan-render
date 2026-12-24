@@ -92,7 +92,7 @@ public class CacheGenerationTests
     [
         "bake.py", "bodies.json", "clip_review.py", "clips.py", "environment_dump.py", "clouds.py", "cubemap.py", "bc6h.py", "display.py", "stars.py",
         "firstperson.py", "floss.py", "fparms.py", "gameplay.py", "lite.py", "model_view.py", "pose_sheet.py", "poses.json", "spartan.py", "vecmath.py",
-        "weapon-poses.json", "weapons.json", "optimize/package.json", "optimize/plain.mjs", "optimize/spartan.mjs",
+        "weapon-poses.json", "weapons.json", "optimize/package.json", "optimize/pictures.mjs", "optimize/plain.mjs", "optimize/spartan.mjs",
     ];
 
     // Every script and list in the repository is one a court is made with or one named here: a new file fails this until
