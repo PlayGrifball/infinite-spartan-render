@@ -44,28 +44,39 @@ def test_a_face_without_area_in_its_uv_set_keeps_its_own():
     assert numpy.allclose(retile.stretch(positions, uvs, [0], (2.0, 3.0, 5.0)), [[1.0, 1.0]])
 
 
-def test_a_scaled_floor_repeats_once_a_unit_of_its_size_from_its_middle():
+def test_a_scaled_floor_repeats_once_a_unit_of_its_size_about_the_half_of_its_uv_set():
     # A 32-unit floor's quarter, one panel to a unit; scaled 0.72 by 0.97 its far corner is 11.52 and 15.52 units out
     positions = numpy.array([[0.0, 0.0, 0.0], [0.0, 16.0, 0.0], [-16.0, 0.0, 0.0]])
-    uvs = numpy.array([[20.0, 0.0], [36.0, 0.0], [20.0, 16.0]])  # u along y, v against x; the block's middle at (20, 0), as the game's floor has it
+    uvs = numpy.array([[20.0, 1.0], [36.0, 1.0], [20.0, 17.0]])  # u along y, v against x; the block's middle at (20, 1), as the game's floor has it
     out = retile.retiled(positions, uvs, [0], [3], (0.72, 0.97, 1.0))
-    assert numpy.allclose(out, [[20.0, 0.0], [20.0 + 16.0 * 0.97, 0.0], [20.0, 16.0 * 0.72]]), "the middle stays, the far corners are as many panels out as units"
+    middle = numpy.array([19.5 * 0.97 + 0.5, 0.5 * 0.72 + 0.5])
+    assert numpy.allclose(out, middle + [[0.0, 0.0], [16.0 * 0.97, 0.0], [0.0, 16.0 * 0.72]]), "the far corners are as many panels out as units"
+    # Measured in five in-game pictures, in panels: the seams lie this far from where they were counted from the middle
+    assert numpy.allclose((middle - [20.0, 1.0]) % 1.0, [0.415, 0.86]), "0.39 (scale 0.96875) and -0.14 of a panel"
 
 
-def test_the_middle_is_where_the_objects_origin_falls_in_a_faces_uv_set():
-    # A face away from the origin and off its plane: u along x from 3 at x = 2, v along y from 5 at y = 4
-    positions = numpy.array([[2.0, 4.0, 7.0], [3.0, 4.0, 7.0], [2.0, 5.0, 7.0]])
-    uvs = numpy.array([[3.0, 5.0], [4.0, 5.0], [3.0, 6.0]])
-    assert numpy.allclose(retile.middle(positions, uvs, [0]), [[1.0, 1.0]])
-    assert numpy.allclose(retile.middle(positions, numpy.full((3, 2), 0.25), [0]), [[0.25, 0.25]]), "no area in its UV set: its own"
+def test_a_materials_first_layer_can_leave_an_axis_unscaled():
+    positions, uvs = face((1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    three = numpy.vstack([positions] * 4), numpy.vstack([uvs] * 4), [0, 3, 6, 9], [3] * 4
+    out = retile.retiled(*three, (3.0, 2.0, 1.0), [retile.SCALED, retile.KEEPS_V, retile.KEEPS_U, retile.UNSCALED_LAYER])
+    u, v = [-1.0, 2.0, -1.0], [-0.5, -0.5, 1.5]
+    assert numpy.allclose(out[:3], numpy.column_stack([u, v]))
+    assert numpy.allclose(out[3:6], numpy.column_stack([u, uvs[:, 1]])) and numpy.allclose(out[6:9], numpy.column_stack([uvs[:, 0], v]))
+    assert numpy.allclose(out[9:], uvs)
+
+
+def test_a_material_is_known_by_the_id_ekur_names_it_by():
+    assert retile.option("-1685433360") == retile.option("-1685433360.004") == retile.UNSCALED_LAYER, "an open barrel's"
+    assert retile.option("85215879") == retile.KEEPS_V and retile.option("232336236") == retile.KEEPS_U
+    assert retile.option("439925141") == retile.option("Material") == retile.option(None) == retile.SCALED
 
 
 def test_each_face_is_stretched_on_its_own():
     top, top_uv = face((0.0, 1.0, 0.0), (-1.0, 0.0, 0.0))
     side, side_uv = face((1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
     out = retile.retiled(numpy.vstack([top, side]), numpy.vstack([top_uv, side_uv]), [0, 3], [3, 3], (0.5, 1.0, 4.0))
-    assert numpy.allclose(out[:3], [[0.0, 0.0], [1.0, 0.0], [0.0, 0.5]]), "the top: u along y (1), v along x (0.5)"
-    assert numpy.allclose(out[3:], [[0.0, 0.0], [0.5, 0.0], [0.0, 4.0]]), "the side: u along x (0.5), v along z (4)"
+    assert numpy.allclose(out[:3], [[0.0, 0.25], [1.0, 0.25], [0.0, 0.75]]), "the top: u along y (1), v along x (0.5)"
+    assert numpy.allclose(out[3:], [[0.25, -1.5], [0.75, -1.5], [0.25, 2.5]]), "the side: u along x (0.5), v along z (4)"
 
 
 class Items:
@@ -99,18 +110,19 @@ class Layers(dict):
 
 
 class Mesh:
-    """Two triangles sharing an edge of a floor (u along y from 20 at the middle, v against x), four vertices."""
+    """Two triangles sharing an edge of a floor (u along y from 20 at the middle, v against x), four vertices; the second
+    of the mesh's second material."""
 
     def __init__(self):
         self.vertices = Items("co", [[0.0, 0.0, 0.0], [0.0, 16.0, 0.0], [-16.0, 0.0, 0.0], [-16.0, 16.0, 0.0]])
         self.loops = Items("vertex_index", [0, 1, 2, 2, 1, 3])
-        self.polygons = SimplePolygons([0, 3], [3, 3])
+        self.polygons = SimplePolygons([0, 3], [3, 3], [0, 1])
         self.uv_layers = Layers({"UV0": Layer([[20.0, 0.0], [36.0, 0.0], [20.0, 16.0], [20.0, 16.0], [36.0, 0.0], [36.0, 16.0]]), "UV1": Layer(numpy.zeros((6, 2)))})
 
 
 class SimplePolygons:
-    def __init__(self, starts, totals):
-        self.values = {"loop_start": starts, "loop_total": totals}
+    def __init__(self, starts, totals, materials):
+        self.values = {"loop_start": starts, "loop_total": totals, "material_index": materials}
 
     def __len__(self):
         return len(self.values["loop_start"])
@@ -122,9 +134,15 @@ class SimplePolygons:
 def test_a_blender_meshs_layer_is_stretched_in_place_and_its_others_left():
     mesh = Mesh()
     retile.apply(mesh, "UV0", (0.72, 0.97, 1.0))
-    far_u, far_v = 20.0 + 16.0 * 0.97, 16.0 * 0.72
-    assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, [[20.0, 0.0], [far_u, 0.0], [20.0, far_v], [20.0, far_v], [far_u, 0.0], [far_u, far_v]], atol=1e-5)
+    u, v = 19.5 * 0.97 + 0.5, 0.5 - 0.5 * 0.72
+    far_u, far_v = u + 16.0 * 0.97, v + 16.0 * 0.72
+    whole = [[u, v], [far_u, v], [u, far_v], [u, far_v], [far_u, v], [far_u, far_v]]
+    assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, whole, atol=1e-5)
     assert not mesh.uv_layers["UV1"].data.rows.any()
+    # The second material's first layer scales neither axis
+    mesh, own = Mesh(), Mesh().uv_layers["UV0"].data.rows
+    retile.apply(mesh, "UV0", (0.72, 0.97, 1.0), options=[retile.SCALED, retile.UNSCALED_LAYER])
+    assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, numpy.vstack([whole[:3], own[3:]]), atol=1e-5)
 
 
 def test_a_scaled_objects_grime_is_read_through_its_own_set_stretched_about_the_pictures_middle():
@@ -141,13 +159,11 @@ def test_a_scaled_objects_grime_is_read_through_its_own_set_stretched_about_the_
     assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, plain.uv_layers["UV0"].data.rows) and list(plain.uv_layers) == ["UV0", "UV1"]
 
 
-def test_corners_moved_by_one_scale_are_followed_as_a_scaled_object_is_retiled():
-    positions = numpy.array([[0.0, 0.0, 0.0], [0.0, 16.0, 0.0], [-16.0, 0.0, 0.0], [-16.0, 0.0, 0.0], [0.0, 16.0, 0.0], [-16.0, 16.0, 4.0]])
-    uvs = numpy.array([[20.0, 0.0], [36.0, 0.0], [20.0, 16.0], [3.0, 1.0], [5.0, 9.0], [4.0, 2.0]])
-    scale = (0.72, 0.97, 1.0)
-    followed = retile.followed(positions, positions * scale, uvs, [0, 3], [3, 3])
-    assert numpy.allclose(followed[:3], retile.retiled(positions, uvs, [0, 3], [3, 3], scale)[:3]), "a face along the axes: the same"
-    assert numpy.allclose(followed[:3], [[20.0, 0.0], [20.0 + 16.0 * 0.97, 0.0], [20.0, 16.0 * 0.72]])
+def test_corners_moved_by_one_scale_repeat_their_swatches_as_far_as_they_moved():
+    positions = numpy.array([[0.0, 0.0, 0.0], [0.0, 16.0, 0.0], [-16.0, 0.0, 0.0]])
+    uvs = numpy.array([[20.0, 0.0], [36.0, 0.0], [20.0, 16.0]])
+    followed = retile.followed(positions, positions * (0.72, 0.97, 1.0), uvs, [0], [3])
+    assert numpy.allclose(followed, [[20.0, 0.0], [20.0 + 16.0 * 0.97, 0.0], [20.0, 16.0 * 0.72]])
 
 
 def test_a_corner_that_moves_takes_its_swatches_as_far_and_one_that_stays_keeps_them():

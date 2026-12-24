@@ -754,8 +754,8 @@ def build_telescoping(objects):
 
 def retile_scaled(objects):
     """The scaled objects that wear a coating get a mesh of their own, its UV0 stretched as their scales stretch each
-    face (retile.retiled): the game repeats a scaled block's swatches by the block's size (the court's floor: square
-    panels an engine unit a side), where a mesh scaled as it is carries them along. Its other layers (UV1, the bake's)
+    face (retile.retiled), as the game's shader reads it: a scaled block's swatches repeat by the block's size (the court's
+    floor: square panels an engine unit a side), where a mesh scaled as it is carries them along. Its other layers (UV1, the bake's)
     stay as they are: the pictures they read unwrap the object whatever its size. Where its coating shows grime, which
     the game reads through UV1 stretched so too, it gets a layer for that (retile.grimed). How many got one."""
     count = 0
@@ -770,7 +770,8 @@ def retile_scaled(objects):
         obj.data = obj.data.copy()
         mesh = obj.data
         grime = infinite_coating.GRIME_UV if any(coating["grime"] > 0 for coating in worn) else None
-        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, grime)
+        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, grime,
+                     [retile.option(own.name if own else None) for own in mesh.materials])
         if shared in coated_meshes:
             coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
         count += 1

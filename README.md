@@ -253,13 +253,12 @@ Ekur's Forge import makes the layer a material reads; its swatches name `UV0`. S
 1024 (one picture holds a whole block's trims), and so is the grime's normal map of a surface that only fills a view
 (`Table.once`), which the game reads once over all of it: a tower's engraved panels are that; its phone copy leaves the coatings out with their pictures.
 
-A scaled block repeats its swatches by its size, not by its mesh's (`blender/retile.py`): measured in the game's own
-pictures of a court's floor (a block scaled 0.72 by 0.97), its panels are square, an engine unit a side, with their
-seams on whole units from the block's middle, where the mesh scaled as it is would show them 0.72 by 0.97 of a unit.
-So each scaled object that wears a coating gets a mesh of its own, each axis of a face's `UV0` stretched by as much as
-the object's scales stretch the direction it runs along (measured, and since read: the game's vertex shader hands on the
-lengths the object's matrix gives a corner's tangent and bitangent, and the layered shader scales its coordinates by
-them about 0.5). Its grime is read through `UV1` scaled so too: where the coating shows any, the mesh keeps that as a
+A scaled block repeats its swatches by its size, not by its mesh's (`blender/retile.py`): the game's vertex shader hands
+on the lengths the object's matrix gives a corner's tangent and bitangent, and the layered shader reads its swatches at
+`(UV0 - 0.5) * lengths + 0.5` (exact). A court's floor, a block scaled 0.72 by 0.97, so has square panels an engine unit
+a side, where the mesh scaled as it is would show them 0.72 by 0.97 of a unit. A layer of an object's material can leave
+an axis unscaled (`uvScaleOption`); the file has one set of coordinates for all layers, scaled as the first layer's is
+(`retile.option`). So each scaled object that wears a coating gets a mesh of its own. Its grime is read through `UV1` scaled so too: where the coating shows any, the mesh keeps that as a
 fourth layer (`coating.GRIME_UV`, `retile.grimed`: `grimeTexCoord` 3).
 
 ## Hard light
