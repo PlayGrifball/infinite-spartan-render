@@ -1098,9 +1098,20 @@ class Coated(Paints):
         super().__init__(**kwargs)
         self.asked = []
 
-    def coating(self, mesh, graph):
+    def coating(self, mesh, graph, far):
         self.asked.append((mesh.name, graph.custom))
+        self.far = [*getattr(self, "far", []), far]
         return {900: 0, 901: -1}.get(graph.custom, 1)
+
+
+def test_a_far_surface_that_fills_a_view_is_said_to_be_far_when_its_coating_is_read(tmp_path):
+    paints = Coated(surface={"tower": [14000.0]})
+    placed, materials, _ = dressed(tmp_path, paints, [Thing("tower", materials=["5"])], [(900, 1.0)])
+    placed[0]["distance"] = 113.0
+
+    materials.bake()
+
+    assert (paints.asked, paints.far) == ([("tower", 900)], [True])
 
 
 def test_a_near_baked_surface_wears_a_material_named_for_its_coating_and_a_far_one_its_bake_alone(tmp_path):
@@ -1114,6 +1125,7 @@ def test_a_near_baked_surface_wears_a_material_named_for_its_coating_and_a_far_o
     assert baked == [(0, "court-ffffff-r40-m00-t0|coating:0"), (1, "court-ffffff-r40-m00-t1"), (2, "court-ffffff-r40-m00-t2")], \
         "a coating's material is its skin's, named for the coating; one the graph has none of, or a far one, is the bake's"
     assert paints.asked == [("wall", 900), ("wall", 901)], "a far surface's coating is not read"
+    assert paints.far == [False, False]
     assert [forge.coated(d) for d in (0.0, forge.NEAR_METERS, forge.NEAR_METERS + 0.1)] == [True, True, False]
 
 

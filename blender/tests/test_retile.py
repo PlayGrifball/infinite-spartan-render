@@ -91,6 +91,13 @@ class Layer:
         self.data = Items("uv", rows)
 
 
+class Layers(dict):
+    def new(self, name, do_init):
+        assert not do_init
+        self[name] = Layer(numpy.zeros((6, 2)))
+        return self[name]
+
+
 class Mesh:
     """Two triangles sharing an edge of a floor (u along y from 20 at the middle, v against x), four vertices."""
 
@@ -98,7 +105,7 @@ class Mesh:
         self.vertices = Items("co", [[0.0, 0.0, 0.0], [0.0, 16.0, 0.0], [-16.0, 0.0, 0.0], [-16.0, 16.0, 0.0]])
         self.loops = Items("vertex_index", [0, 1, 2, 2, 1, 3])
         self.polygons = SimplePolygons([0, 3], [3, 3])
-        self.uv_layers = {"UV0": Layer([[20.0, 0.0], [36.0, 0.0], [20.0, 16.0], [20.0, 16.0], [36.0, 0.0], [36.0, 16.0]]), "UV1": Layer(numpy.zeros((6, 2)))}
+        self.uv_layers = Layers({"UV0": Layer([[20.0, 0.0], [36.0, 0.0], [20.0, 16.0], [20.0, 16.0], [36.0, 0.0], [36.0, 16.0]]), "UV1": Layer(numpy.zeros((6, 2)))})
 
 
 class SimplePolygons:
@@ -118,6 +125,20 @@ def test_a_blender_meshs_layer_is_stretched_in_place_and_its_others_left():
     far_u, far_v = 20.0 + 16.0 * 0.97, 16.0 * 0.72
     assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, [[20.0, 0.0], [far_u, 0.0], [20.0, far_v], [20.0, far_v], [far_u, 0.0], [far_u, far_v]], atol=1e-5)
     assert not mesh.uv_layers["UV1"].data.rows.any()
+
+
+def test_a_scaled_objects_grime_is_read_through_its_own_set_stretched_about_the_pictures_middle():
+    # UV0's u runs along y (scaled 3) and its v along x (scaled 2): so do the grime's u and v, whichever way UV1 runs
+    mesh = Mesh()
+    mesh.uv_layers["UV1"] = Layer([[0.5, 0.5], [0.5, 0.75], [0.25, 0.5], [0.25, 0.5], [0.5, 0.75], [0.25, 0.75]])
+    retile.apply(mesh, "UV0", (2.0, 3.0, 1.0), "UV1", "grime")
+
+    assert list(mesh.uv_layers) == ["UV0", "UV1", "grime"], "the last: the others keep their places"
+    assert numpy.allclose(mesh.uv_layers["grime"].data.rows, [[0.5, 0.5], [0.5, 1.0], [-0.25, 0.5], [-0.25, 0.5], [0.5, 1.0], [-0.25, 1.0]], atol=1e-6)
+    assert numpy.allclose(mesh.uv_layers["UV1"].data.rows[1], [0.5, 0.75]), "its pictures' own stays"
+    plain = Mesh()
+    retile.apply(plain, "UV0", (2.0, 3.0, 1.0))
+    assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, plain.uv_layers["UV0"].data.rows) and list(plain.uv_layers) == ["UV0", "UV1"]
 
 
 def test_corners_moved_by_one_scale_are_followed_as_a_scaled_object_is_retiled():

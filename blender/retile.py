@@ -60,6 +60,17 @@ def stretch(positions, uvs, starts, scale):
     return out
 
 
+def grimed(positions, uvs, own, starts, totals, scale):
+    """What the grime of an object scaled by `scale` is read through: the set its own pictures are (`own`, a row for
+    each corner: UV1), about the picture's middle, by as much as each face is stretched along its UV0's axes (`uvs`,
+    as they were before retiled: stretch). Exact, but for one thing: the game's vertex shader hands on the length its
+    object's matrix gives the corner's tangent and bitangent, and the layered shader scales its grime's coordinates by
+    them so. Inferred: that the tangent runs along UV0's u (the swatches, scaled by the same two numbers, are measured
+    so: retiled)."""
+    factor = numpy.repeat(stretch(positions, uvs, starts, scale), numpy.asarray(totals, dtype=numpy.int64), axis=0)
+    return (numpy.asarray(own, dtype=numpy.float64) - 0.5) * factor + 0.5
+
+
 def middle(positions, uvs, starts):
     """Where the mesh's own middle (its origin) falls in each face's UV0, the face's plane carried on to it: (face, 2).
     A face without area in its UV set has its first corner's."""
@@ -113,11 +124,16 @@ def _numbers(items, name, width, kind):
     return flat.reshape(-1, width) if width > 1 else flat
 
 
-def apply(mesh, layer, scale):
-    """Stretches the UV layer `layer` of a Blender mesh in place for an object scaled by `scale` (retiled)."""
+def apply(mesh, layer, scale, own=None, grime=None):
+    """Stretches the UV layer `layer` of a Blender mesh in place for an object scaled by `scale` (retiled); with
+    `grime`, first gives it a layer of that name, the last, what its grime is read through (grimed: `own` stretched)."""
     corners = _numbers(mesh.loops, "vertex_index", 1, numpy.int32)
     positions = _numbers(mesh.vertices, "co", 3, numpy.float32)[corners]
     starts, totals = _numbers(mesh.polygons, "loop_start", 1, numpy.int32), _numbers(mesh.polygons, "loop_total", 1, numpy.int32)
     data = mesh.uv_layers[layer].data
+    if grime:
+        through = grimed(positions, _numbers(data, "uv", 2, numpy.float32), _numbers(mesh.uv_layers[own].data, "uv", 2, numpy.float32), starts, totals, scale)
+        mesh.uv_layers.new(name=grime, do_init=False).data.foreach_set("uv", numpy.asarray(through, dtype=numpy.float32).ravel())
+        data = mesh.uv_layers[layer].data  # a new layer moves the others' data
     out = retiled(positions, _numbers(data, "uv", 2, numpy.float32), starts, totals, scale)
     data.foreach_set("uv", numpy.asarray(out, dtype=numpy.float32).ravel())

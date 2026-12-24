@@ -228,6 +228,7 @@ as the game does (Grif's `infiniteCoating.ts` is a port of Ekur's Halo Infinite 
 |---|---|
 | `texCoord` | the texture coordinate set the coating is read through: the game's `UV0`, kept beside the bake unwrap. Blender's exporter writes every UV layer, layer i as `TEXCOORD_i`, so it is `UV0`'s place among the mesh's layers |
 | `swatchTexCoord` | a court's only: the set the swatches are read through when it is another than `texCoord`'s (below) |
+| `grimeTexCoord` | a court's only: the set a scaled block's grime is read through (below); a mesh without it is not scaled, its grime is read through `texCoord`'s |
 | `textures` | the part's `asg` (ambient occlusion, scratches, grime), `mask0` and `mask1` (zones 2-4, 5-7) and `normal`, as texture indices |
 | `density`, `offset` | the part's texel density (how often a swatch repeats over `UV0`) and offset |
 | `grime`, `scratch`, `ao`, `detailNormals` | the coating's grime and scratch amounts, the AO strength, and whether the swatches' normal maps are drawn |
@@ -237,7 +238,9 @@ Which coating a face wears is kept through the bake and the light model's and th
 (`isr_coating`), and each model's material is split by it before export: `<material>|coating:<n>` wears coating n.
 The pictures are Ekur's own files, scaled: masks at 512, normal maps at 1024 and swatches at 512, in every model (the
 light model is a desktop's: a phone takes its copy, which has no coating). Normal maps are JPEG; masks and swatch patterns
-stay PNG, their channels being data each of their own that JPEG's colour subsampling would blur together.
+stay PNG, their channels being data each of their own that JPEG's colour subsampling would blur together. A court's
+swatch normal maps are PNG too (`coating.COURT_JPEG_KINDS`): Blender's JPEG is 4:2:0 at any quality, which lost a third
+to two thirds of the red channel's signal in a panel's engraved lines and a floor's seams.
 
 A court carries the coatings of its baked surfaces whose nearest object stands within 60 m of the court's centre, and
 of those further out that fill a view from the court (`forge.coated`, `forge.fills_view`: a surface that earns the
@@ -247,13 +250,17 @@ meter (the floor's tiles, each with its groove), which a bake of a floor 94 m lo
 one flat grey. A Forge object's own pictures (masks, ASG, normal map) unwrap all of it once through its `UV1`, which
 Ekur's Forge import makes the layer a material reads; its swatches name `UV0`. So a coated court mesh keeps `UV0`,
 `UV1` and the bake's layer, in that order: `swatchTexCoord` 0, `texCoord` 1, the bake 2. A court's masks are kept at
-1024 (one picture holds a whole block's trims); its phone copy leaves the coatings out with their pictures.
+1024 (one picture holds a whole block's trims), and so is the grime's normal map of a surface that only fills a view
+(`Table.once`), which the game reads once over all of it: a tower's engraved panels are that; its phone copy leaves the coatings out with their pictures.
 
 A scaled block repeats its swatches by its size, not by its mesh's (`blender/retile.py`): measured in the game's own
 pictures of a court's floor (a block scaled 0.72 by 0.97), its panels are square, an engine unit a side, with their
 seams on whole units from the block's middle, where the mesh scaled as it is would show them 0.72 by 0.97 of a unit.
 So each scaled object that wears a coating gets a mesh of its own, each axis of a face's `UV0` stretched by as much as
-the object's scales stretch the direction it runs along (measured; the game's shader code for it was not read).
+the object's scales stretch the direction it runs along (measured, and since read: the game's vertex shader hands on the
+lengths the object's matrix gives a corner's tangent and bitangent, and the layered shader scales its coordinates by
+them about 0.5). Its grime is read through `UV1` scaled so too: where the coating shows any, the mesh keeps that as a
+fourth layer (`coating.GRIME_UV`, `retile.grimed`: `grimeTexCoord` 3).
 
 ## Hard light
 

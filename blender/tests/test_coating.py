@@ -302,6 +302,29 @@ def test_a_coating_whose_swatches_read_another_set_says_which():
     assert "swatchTexCoord" not in same_doc["materials"][0]["extensions"][coating.EXTENSION], "one set: a Spartan's"
 
 
+def test_a_scaled_blocks_grime_names_its_own_set_and_a_coating_that_shows_none_does_not():
+    coatings = [coating.read(material("a")), dict(coating.read(material("b")), grime=0.0)]
+    data = glb_with([{"name": "x|coating:0"}, {"name": "x|coating:1"}])
+    doc, _ = rig._glb_chunks(coating.add_coatings(data, coatings, 1, lambda *a: b"\x89PNG", rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=0, grime_set=3))
+
+    worn = [m["extensions"][coating.EXTENSION] for m in doc["materials"]]
+    assert worn[0]["grimeTexCoord"] == 3 and "grimeTexCoord" not in worn[1]
+
+
+def test_the_grime_a_far_surface_shows_once_over_all_of_it_keeps_a_larger_normal_map():
+    asked = []
+    coatings = [coating.read(material("a")), coating.read(material("b"))]
+    data = glb_with([{"name": "x|coating:0"}, {"name": "x|coating:1"}])
+    coating.add_coatings(data, coatings, 1, lambda name, kind: asked.append((name, kind)) or b"\x89PNG", rig._Embedder, rig._glb_chunks, rig._glb, once={1})
+
+    grime = coatings[1]["zones"][coating.ZONES - 1]["normal"]
+    assert [kind for name, kind in asked if name == grime] == ["swatchNormal", "once"], "the near one's as before"
+    assert [name for name, kind in asked if kind == "once"] == [grime], "its other swatches repeat"
+    assert coating.SIZES["court"]["once"] > coating.SIZES["court"]["swatchNormal"]
+    assert coating.COURT_JPEG_KINDS == {"normal"}, "a court's swatch normal maps lose no channel to JPEG"
+    assert coating.Table().once == set()
+
+
 def test_a_glb_without_coated_materials_or_the_uv_set_is_left_as_it_was():
     coatings = [coating.read(material("a"))]
     plain = glb_with([{"name": "baked"}])
