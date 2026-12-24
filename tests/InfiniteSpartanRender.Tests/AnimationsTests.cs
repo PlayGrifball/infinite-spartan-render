@@ -158,6 +158,21 @@ public class AnimationsTests
         }
     }
 
+    [Test]
+    public async Task TheSharedClips_AreAFileOfTheirOwn_WithNoCrouchedSet()
+    {
+        using var done = await Finished("/spartan-animations/shared?crouch=true");
+        using var firstPerson = await _client.GetAsync("/first-person-animations/shared");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(done.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(done.Content.Headers.ContentDisposition?.FileNameStar ?? done.Content.Headers.ContentDisposition?.FileName, Is.EqualTo("spartan-animations-shared.glb"));
+            Assert.That(_runner.Asked, Is.EqualTo(new[] { new AnimationsJob("shared", false) }));
+            Assert.That(firstPerson.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        }
+    }
+
     [TestCase("rifle")]
     [TestCase("Hammer")]
     [TestCase("hammer2")]

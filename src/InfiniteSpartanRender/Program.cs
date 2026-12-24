@@ -165,9 +165,9 @@ app.MapGet("/spartan-sets/{id}", (string id, RenderService service) =>
 // bone name. Built once (in the render queue, so never beside a render) and kept in the cache.
 app.MapGet("/spartan-animations/{weaponClass}", (string weaponClass, bool? crouch, RenderService service, HttpResponse response) =>
 {
-    if (!SpartanAnimations.WeaponClasses.Contains(weaponClass))
-        return Results.NotFound(new ErrorResponse($"No such weapon class; there are: {string.Join(", ", SpartanAnimations.WeaponClasses)}."));
-    return Exported(service.Animations(weaponClass, crouch ?? false), response, $"spartan-animations-{weaponClass}{(crouch ?? false ? "-crouch" : "")}.glb", RenderService.AnimationsFailureMessage,
+    if (!SpartanAnimations.Files.Contains(weaponClass))
+        return Results.NotFound(new ErrorResponse($"No such weapon class; there are: {string.Join(", ", SpartanAnimations.Files)}."));
+    return Exported(service.Animations(weaponClass, (crouch ?? false) && weaponClass != SpartanAnimations.Shared), response, $"spartan-animations-{weaponClass}{((crouch ?? false) && weaponClass != SpartanAnimations.Shared ? "-crouch" : "")}.glb", RenderService.AnimationsFailureMessage,
         "The data folder has no Spartan animations (anims/spartan_armor), so none can be exported.", "The animations are being made; ask again shortly.");
 })
     .WithName("GetSpartanAnimations")

@@ -11,6 +11,13 @@ public static class SpartanAnimations
 {
     // The weapon classes gameplay.py knows the clips of (its WEAPON_CLASSES; firstperson.py's GRAPHS has the same).
     public static readonly IReadOnlyList<string> WeaponClasses = ["hammer", "sword", "ball"];
+
+    // Beside them, for the third-person clips alone: what every Spartan does whatever they hold (the recorded deaths, the
+    // lean) and how their ragdoll is made (gameplay.py's SHARED).
+    public const string Shared = "shared";
+
+    // What GET /spartan-animations has a file for.
+    public static readonly IReadOnlyList<string> Files = [.. WeaponClasses, Shared];
 }
 
 public enum AnimationsState { Ready, Building, QueueFull, NoData, Failed }
