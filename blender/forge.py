@@ -1970,7 +1970,10 @@ class Materials:
 
     def shaded(self, name):
         """A material of a shader the dump does not describe, from what the dumper's research mode wrote of it; None
-        when the data folder has none of that, the shader is not one read here or something it needs is missing."""
+        when the data folder has none of that, the shader is not one read here or something it needs is missing. A few are
+        known here by what their masks show alone (ONE_LAYER)."""
+        if name in ONE_LAYER:
+            return Paint(ONE_LAYER[name], "the one layer its mask shows")
         probed = read_probed(read_json(Path(self.data, PROBE, "materials", f"{name}.json")))
         recipe, at = SHADERS.get(probed.shader, (None, None)) if probed else (None, None)
         return getattr(self, recipe)(probed, at) if recipe else None
@@ -1988,8 +1991,6 @@ class Materials:
             return self.layered(name, material, style, custom)
         if kind == "Diffuse":
             return self.diffuse(name, material)
-        if name in ONE_LAYER:
-            return Paint(ONE_LAYER[name], "the one layer its mask shows")
         if kind == "LayeredLevel":
             return Paint(Look(WHITE), "baked from its layers", True, Graph(name, style, 0))
         if kind == "SelfIllum":
