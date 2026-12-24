@@ -517,10 +517,11 @@ def layer(color=(0.2, 0.4, 0.6), **more):
             "metallic": 0.0, "emissive_amount": 0.0, **more}
 
 
-def choice(swatch=0, color=255, intensity=1.0, roughness=1.0, metal=False, no_metal=False):
-    """A layer of a map's own material, as Ekur reads it."""
-    return SimpleNamespace(swatch=swatch, color=color, color_intensity=intensity, roughness=roughness,
-                           force_metallic=metal, force_off_metallic=no_metal)
+def choice(swatch=0, color=255, intensity=1.0, roughness=1.0, override=False, metallic=False, spread=0.0):
+    """A layer of a map's own material, as Ekur reads it (its force_metallic is the game's m_overrideMetallic, its
+    force_off_metallic the game's m_metallic)."""
+    return SimpleNamespace(swatch=swatch, color=color, color_intensity=intensity, color_spread=spread, roughness=roughness,
+                           force_metallic=override, force_off_metallic=metallic)
 
 
 def test_a_look_is_named_after_what_it_looks_like():
@@ -633,6 +634,7 @@ def test_an_old_style_with_more_layers_in_the_region_than_the_material_supports_
 
 PALETTE = [(1.0, 1.0, 1.0), (0.0, 0.0, 1.0)]
 SWATCHES = {55: layer((1.0, 0.0, 0.0), metallic=0.5), 56: layer((0.0, 1.0, 0.0), emissive_amount=30.0)}
+RAMPED = {55: layer((0.5, 0.0, 0.0), top_color=[1.0, 0.0, 0.0], bot_color=[0.0, 0.0, 0.0])}
 
 
 def test_a_maps_layer_replaces_the_models_with_its_swatch():
@@ -669,8 +671,21 @@ def test_a_layers_stored_colour_paints_it_whatever_its_index():
     assert forge.forge_layer(None, half, SWATCHES, PALETTE)["mid_color"] == pytest.approx((0.5, 0.25, 0.5))
     none = SimpleNamespace(**vars(choice(55, color=254)), rgb=None)
     assert forge.forge_layer(None, none, SWATCHES, PALETTE)["mid_color"] == [1.0, 0.0, 0.0], "index 254 stores no colour"
-    indexed = SimpleNamespace(**vars(choice(55, color=1)), rgb=None)
-    assert forge.forge_layer(None, indexed, SWATCHES, PALETTE)["mid_color"] == pytest.approx((0.0, 0.0, 1.0)), "the palette's, without one stored"
+    unpainted = SimpleNamespace(**vars(choice(55, color=1)), rgb=None)
+    assert forge.forge_layer(None, unpainted, SWATCHES, PALETTE)["mid_color"] == [1.0, 0.0, 0.0], "the file read and paints nothing: never the palette's"
+
+
+def test_a_colours_spread_turns_the_ramps_top_and_bottom_apart_in_hue():
+    # The game's: the top is the colour turned by the spread in degrees, the bottom turned back by it, the middle the colour
+    spread = SimpleNamespace(**vars(choice(55, spread=30.0)), rgb=(0.133, 0.325, 1.0))
+    result = forge.forge_layer(None, spread, RAMPED, PALETTE)
+    assert result["top_color"] == pytest.approx((0.3745, 0.133, 1.0), abs=1e-3)
+    assert result["mid_color"] == pytest.approx((0.133, 0.325, 1.0))
+    assert result["bot_color"] == pytest.approx((0.133, 0.7585, 1.0), abs=1e-3)
+    half = SimpleNamespace(**vars(choice(55, spread=30.0, intensity=0.5)), rgb=(0.133, 0.325, 1.0))
+    assert forge.forge_layer(None, half, RAMPED, PALETTE)["top_color"] == pytest.approx((0.6872, 0.0665, 0.5), abs=1e-3), "over the swatch's own top"
+    gray = SimpleNamespace(**vars(choice(55, spread=30.0)), rgb=(0.2, 0.2, 0.2))
+    assert forge.forge_layer(None, gray, RAMPED, PALETTE)["top_color"] == pytest.approx((0.2, 0.2, 0.2)), "a gray has no hue to turn"
 
 
 def test_a_layer_whose_index_says_no_colour_keeps_its_swatchs_own_though_its_file_stores_one():
@@ -684,7 +699,7 @@ def test_the_maps_file_gives_each_layer_of_its_materials_its_stored_colour():
     # The map file's #8 elements as plain data: the id in #1/#0, the layers in #3..#6, a layer's colour in #2 (a zero left out)
     records = [
         {1: {0: -17}, 3: {1: {0: 55}, 2: {0: 0.25, 1: 0.5, 2: 0.75}, 10: 255}, 4: {1: {0: 56}, 2: {1: 0.5, 2: 1.0}, 10: 61},
-         5: {1: {0: 56}, 2: [], 10: 254}, 6: {1: [], 2: [], 10: 255}},
+         5: {1: {0: 56}, 2: {0: 0.1}, 10: 254}, 6: {1: [], 2: [], 10: 255}},
         {1: {0: 9}, 4: {2: {0: 1.0, 1: 1.0, 2: 1.0}}},
         {1: []}, "not a material",
     ]
@@ -699,14 +714,38 @@ def test_the_maps_file_gives_each_layer_of_its_materials_its_stored_colour():
     assert forge.stored_colours(None, lambda record: record) == {}
 
 
+@pytest.mark.parametrize("fields, painted", [
+    ({2: {0: 0.5}, 9: 1, 10: 254}, None),  # index 254: no colour, whatever is stored
+    ({3: 1.0}, None),  # no palette, no index and nothing stored: the swatch's own, not palette colour 0
+    ({9: 1, 10: 3}, (0.0, 0.0, 0.0)),  # a palette's index with nothing stored: black (the file leaves zeros out)
+    ({2: {0: 1.0, 1: 1.0, 2: 1.0}, 9: 1}, (1.0, 1.0, 1.0)),  # palette colour 0: white
+    ({9: 1, 10: 255}, None),  # a palette without an index
+    ({2: {1: 0.5}, 10: 255}, (0.0, 0.5, 0.0)),  # a custom colour
+])
+def test_a_layer_is_painted_with_its_stored_colour_where_the_game_paints_it(fields, painted):
+    assert forge.stored_colours([{1: {0: 9}, 3: {1: {0: 55}, **fields}}], lambda record: record) == {9: [painted]}
+
+
+def test_a_maps_swatch_glows_by_its_intensity_alone():
+    # Ekur's dump adds the palette entry's emissive intensity (12, 50) and amount (1): the game's shader reads the first
+    glowing = {55: layer(emissive_amount=51.0), 56: layer(emissive_amount=13.0), 57: layer(emissive_amount=30.0)}
+    assert [forge.forge_layer(None, choice(k), glowing, PALETTE)["emissive_amount"] for k in (55, 56, 57)] == pytest.approx([50.0, 12.0, 30.0])
+    assert forge.forge_layer(layer(emissive_amount=51.0), choice(0), glowing, PALETTE)["emissive_amount"] == pytest.approx(51.0), "the model's own layer"
+
+
+def test_a_maps_layers_roughness_runs_no_lower_than_the_games_floor_before_it_is_scaled():
+    smooth = {55: layer(roughness_black=0.0, roughness_white=1.4)}
+    result = forge.forge_layer(None, choice(55, roughness=0.5), smooth, PALETTE)
+    assert (result["roughness_black"], result["roughness_white"]) == pytest.approx((0.025, 0.5))
+
+
 def test_a_maps_layer_scales_the_roughness_and_can_force_metal_on_or_off():
     rough = forge.forge_layer(None, choice(55, roughness=0.5), SWATCHES, PALETTE)
 
     assert (rough["roughness_white"], rough["roughness_black"]) == pytest.approx((0.1, 0.3))
     assert forge.forge_layer(None, choice(55, roughness=9.0), SWATCHES, PALETTE)["roughness_black"] == pytest.approx(1.0)
-    assert forge.forge_layer(None, choice(55, metal=True), SWATCHES, PALETTE)["metallic"] == pytest.approx(1.0)
-    assert forge.forge_layer(None, choice(55, no_metal=True), SWATCHES, PALETTE)["metallic"] == pytest.approx(0.0)
-    assert forge.forge_layer(None, choice(55, metal=True, no_metal=True), SWATCHES, PALETTE)["metallic"] == pytest.approx(1.0)
+    metallic = [forge.forge_layer(None, choice(55, override=o, metallic=m), SWATCHES, PALETTE)["metallic"] for o, m in ((True, True), (True, False), (False, True), (False, False))]
+    assert metallic == pytest.approx([1.0, 0.0, 0.5, 0.5]), "overridden: metal or not; not overridden: the swatch's own, whatever the metal says"
 
 
 def test_a_layer_is_its_middle_colour_the_middle_of_its_roughness_and_its_metal():
