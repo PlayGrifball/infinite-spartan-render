@@ -871,7 +871,7 @@ as the game plays it, read from its tags, its particle shaders' DXIL and the exe
 | `lodDrop` | the camera distance, in units, from which the effect's last level of detail draws nothing: 160 |
 
 Not described: the tracer `-1175966207` (its spawn, size scale and start velocity are set by CPU code not found) and the
-small glows. A phone copy's environment has only what a phone reads (`PHONE_ENVIRONMENT` in `blender/optimize/extensions.mjs`): `sky`, `source`, `sun`, `ambient` and `scoreboard`.
+small glows. A phone copy's environment has only what a phone reads (`PHONE_ENVIRONMENT` in `blender/optimize/extensions.mjs`): `sky`, `source`, `sun`, `ambient`, `scoreboard`, and `dws` and `mapLighting` for the direction of the map's sun.
 `bitmap.py` reads a bitmap tag's largest mip, from the tag or its resource chunks: BC1, BC3, BC5 signed, BC7 (`bc7.py`,
 checked against an independent decoder on every mode) and r16 grey.
 

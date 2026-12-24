@@ -256,10 +256,11 @@ export async function withoutCoatings(document) {
 export const EXTENSIONS = [EnergySwordExtension, InfiniteCoatingExtension, HardLightExtension, RockExtension];
 
 /** What a phone reads of a court's environment (scenes[0].extras.environment): the level's sky colours, sun and ambient
- * light, where they came from, and which objects the scoreboard's segments are. The rest is the game's own look, which
- * only a desktop draws: its sky, display transform, water, effects, lights and reflections, megabytes of pictures between
+ * light, where they came from, which objects the scoreboard's segments are, and the level's sky settings and the map's own
+ * (dws, mapLighting: 3 KB of numbers), for the direction of the sun alone, which a map may turn. The rest is the game's own look, which
+ * only a desktop draws: its display transform, water, effects, lights and reflections, megabytes of pictures between
  * them. A list of what stays, so that what a later step adds for desktops is not sent to phones until one reads it. */
-export const PHONE_ENVIRONMENT = ['sky', 'source', 'sun', 'ambient', 'scoreboard'];
+export const PHONE_ENVIRONMENT = ['sky', 'source', 'sun', 'ambient', 'scoreboard', 'dws', 'mapLighting'];
 
 /** The court's environment with only what a phone reads; how many entries were left out. */
 export function withoutDesktopEnvironment(document) {

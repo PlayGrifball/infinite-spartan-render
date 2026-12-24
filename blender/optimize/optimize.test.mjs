@@ -193,8 +193,10 @@ test('with --phone, the court keeps its coatings and hard lights with their pict
 
 test('a phone copy keeps of the environment what a phone reads, and nothing else, whatever a later step adds', () => {
   const document = new Document();
-  const read = { sky: { zenith: [0, 0, 1] }, source: 'level', sun: { direction: [0, -1, 0] }, ambient: [1, 1, 1], scoreboard: { teams: [] } };
-  const scene = document.createScene('court').setExtras({ note: 'kept', environment: { ...read, water: { surfaces: [] }, dws: {}, lights: [], somethingNew: {} } });
+  const read = { sky: { zenith: [0, 0, 1] }, source: 'level', sun: { direction: [0, -1, 0] }, ambient: [1, 1, 1], scoreboard: { teams: [] },
+    // the map's sun stands where these two say
+    dws: { sun: { azimuth: 1 } }, mapLighting: { sunDirection: { yaw: 2 } } };
+  const scene = document.createScene('court').setExtras({ note: 'kept', environment: { ...read, water: { surfaces: [] }, display: {}, lights: [], somethingNew: {} } });
   assert.equal(withoutDesktopEnvironment(document), 4);
   assert.deepEqual(scene.getExtras(), { note: 'kept', environment: read });
   document.createScene('plain');
