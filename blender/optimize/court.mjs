@@ -9,7 +9,7 @@
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Logger, PropertyType } from '@gltf-transform/core';
-import { compactPrimitive, dedup, prune } from '@gltf-transform/functions';
+import { compactPrimitive, dedup, prune, weldPrimitive } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 import { HARD_LIGHT, INFINITE_COATING, mergePrimitives, PHONE_ENVIRONMENT, ROCK } from './extensions.mjs';
@@ -94,6 +94,8 @@ function verticesOf(primitive) {
 
 /** A primitive with as few triangles as keep its surface within the error, drawn `scale` times as large as it is. */
 function lighter(document, primitive, scale) {
+  // The export gives most triangles vertices of their own, though they are the same: apart, no triangle has a neighbour
+  weldPrimitive(primitive);
   const { places, looks, count } = verticesOf(primitive), corners = new Uint32Array(primitive.getIndices().getArray());
   const error = Math.min(1, SHAPE_ERROR / (MeshoptSimplifier.getScale(places, 3) * scale));
   const [kept] = MeshoptSimplifier.simplifyWithAttributes(corners, places, 3, looks, 5, [NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT, PICTURE_WEIGHT, PICTURE_WEIGHT], null, 0, error, []);

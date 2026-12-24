@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Document } from '@gltf-transform/core';
 import { EXTMeshGPUInstancing } from '@gltf-transform/extensions';
+import { unweldPrimitive } from '@gltf-transform/functions';
 import { PNG } from 'pngjs';
 import { coatingJpegs, courtIo, lighterShapes, phoneEnvironment } from './court.mjs';
 import { HARD_LIGHT, HardLight, HardLightExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension } from './extensions.mjs';
@@ -102,6 +103,15 @@ test('a far shape has as many triangles as it needs to stand within the error at
   for (let i = 0; i < place.getCount(); i++) heights.add(place.getElement(i, [])[1]);
   assert.deepEqual([...heights].sort(), [0, 5], 'the step is there');
   assert.ok(place.getCount() < 100, 'and only the vertices its triangles name');
+});
+
+test('a far shape whose triangles each have vertices of their own is made lighter all the same, as the export writes them', async () => {
+  const document = new Document(), far = plate(document, 1, true);
+  unweldPrimitive(far);
+
+  await lighterShapes(document);
+
+  assert.ok(trianglesOf(far) <= 40, `${trianglesOf(far)}`);
 });
 
 test('a shape smaller than the error is kept as it is', async () => {
