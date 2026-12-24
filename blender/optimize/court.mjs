@@ -167,8 +167,10 @@ async function main(argv) {
   const court = await packedOrPlain(await client.writeBinary(document));
   let small = null, said = '';
   if (phone) {
-    const coatings = await phoneMaterials(document), environment = phoneEnvironment(document), shrunk = shrinkPictures(document, PHONE_SIDE), shapes = await lighterShapes(document);
-    small = await packedOrPlain(await client.writeBinary(document));
+    const coatings = await phoneMaterials(document), environment = phoneEnvironment(document), shrunk = shrinkPictures(document, PHONE_SIDE);
+    // Its shapes are thinned as they come out of the packing, which rounds coordinates: what is the same vertex is only then the same
+    const light = await client.readBinary(new Uint8Array(await packedOrPlain(await client.writeBinary(document)))), shapes = await lighterShapes(light);
+    small = await packedOrPlain(await client.writeBinary(light));
     said = `ISR_COURT_PHONE bytes ${small.length} pictures_shrunk ${shrunk} coatings_left_out ${coatings} environment_left_out ${environment} far_triangles ${shapes.before}->${shapes.after}`;
   }
   await writeFile(target, court);
