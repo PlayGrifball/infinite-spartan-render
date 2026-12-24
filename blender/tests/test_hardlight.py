@@ -86,3 +86,19 @@ def test_without_its_sets_or_a_picture_the_panel_stays_flat():
     assert hardlight.add_hard_lights(data, [light()], {"hardLight": [0, None, 2]}, lambda *a: b"x", rig._Embedder, rig._glb_chunks, rig._glb) == data
     assert hardlight.add_hard_lights(data, [light()], {"lightBeam": [0, 0, 0]}, lambda *a: b"x", rig._Embedder, rig._glb_chunks, rig._glb) == data, "its shader's sets"
     assert hardlight.add_hard_lights(data, [light()], {"hardLight": [0, 1, 2]}, lambda *a: None, rig._Embedder, rig._glb_chunks, rig._glb) == data
+
+
+def test_a_pane_of_glass_gets_an_extension_of_its_own_with_its_opacity_picture():
+    pane = forge.HardLight((), ((forge.GLASS_OPACITY, "/p/glass.png"),), forge.GLASS_LAYER)
+    data = glb_with([{"name": forge.hard_light_name("flat", 0)}, {"name": forge.hard_light_name("glass", 1)}])
+    sets = {"hardLight": [0, 1, 2], forge.GLASS_LAYER: [0, 0, 0]}
+    doc, _ = rig._glb_chunks(hardlight.add_hard_lights(data, [light(), pane], sets, lambda path, slot: b"\x89PNG" + path.encode(), rig._Embedder, rig._glb_chunks, rig._glb))
+
+    assert set(doc["extensionsUsed"]) >= {hardlight.EXTENSION, hardlight.GLASS_EXTENSION}
+    own = doc["materials"][1]["extensions"]
+    assert list(own) == [hardlight.GLASS_EXTENSION], "a viewer of hard lights leaves it alone"
+    assert own[hardlight.GLASS_EXTENSION] == {"texCoord": 0, "textures": {forge.GLASS_OPACITY: own[hardlight.GLASS_EXTENSION]["textures"][forge.GLASS_OPACITY]}}
+    # No mesh shows the pane with its coordinates, or its picture cannot be read: the pane keeps its one opacity
+    for lacking, picture in (({"hardLight": [0, 1, 2]}, b"x"), ({**sets, forge.GLASS_LAYER: [None] * 3}, b"x"), (sets, None)):
+        doc, _ = rig._glb_chunks(hardlight.add_hard_lights(data, [light(), pane], lacking, lambda path, slot, picture=picture: picture, rig._Embedder, rig._glb_chunks, rig._glb))
+        assert "extensions" not in doc["materials"][1] and hardlight.GLASS_EXTENSION not in doc.get("extensionsUsed", [])

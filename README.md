@@ -461,7 +461,7 @@ for it); then a Spartan render a person asked for (`"priority": "asked"` in the 
 nobody is waiting for). Within a class, the one that came first; nothing that runs is interrupted. The priority is no
 part of a render's id: the same loadout asked for both ways is one render and one file, and a render waiting in the
 background that is then asked for with `"priority": "asked"` moves up to the asked ones. Any other value is a 400. The id is a hash of the map's bytes, its light probes' when it is posted with them, the radius (or that there is none), `draco`, the court scripts (`blender/court.py`,
-`blender/forge.py`, `blender/rig.py`, `blender/optimize/optimize.mjs` and its lockfile), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
+`blender/forge.py`, `blender/rig.py`, `blender/optimize/court.mjs` and its lockfile), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
 script or data folder exports it again. An export takes minutes (see below).
 
 Without a `radius` every object of the map is exported: `{ "map": "<base64>" }`. The file is then kilometres wide
@@ -586,7 +586,7 @@ and nothing is left out: every object of the map is in the file.
   `GLTFLoader`, but the viewer must call `setMeshoptDecoder(MeshoptDecoder)` on it. The environment's pictures are
   `data:` addresses of either kind of picture (`image/png`, `image/webp`). `scene.extras.environment` is kept.
 
-This is `blender/optimize/optimize.mjs`, run by `court.py` with Node in the same image after the export (Node and
+This is `blender/optimize/court.mjs` (over `optimize.mjs`), run by `court.py` with Node in the same image after the export (Node and
 `@gltf-transform` are pinned in `blender/optimize/package-lock.json` and installed at image build: nothing is fetched at
 runtime; the script and the lockfile are part of the court id). It takes a second or two. If it fails or times out (180 s),
 the plain GLB stays and the log says `ISR_COURT_OPTIMIZE_FAILED <reason>`; a Draco court is not optimized. The log also
@@ -721,6 +721,12 @@ left out:
   0.201, 0.241), where a viewer drawing it so has (0.107, 0.203, 0.230)). The pane drawn first fits those pictures best
   at 0.83, which is why this export held the stored number once. A pane is a thin closed box: its material is one-sided
   (`doubleSided` false), so a viewer draws the side toward the camera alone, one layer of that opacity, not two.
+  Near by a pane is mottled: the picture's red has five bits and is mostly two values (0.67 and 0.62 for 80%), in the
+  blocks it is compressed in, a texel of 2048 stretched over a wall 23 or 30 units long. So a pane's material carries the
+  picture too, in an extension of its own, `PLAYGRIFBALL_glass` (`blender/hardlight.py`): `textures.opacity`, the red as
+  grey, 1024 texels wide, in the sRGB curve, read through `texCoord`. It takes the place of the one opacity, which stays
+  for a viewer that does not know it and for a phone's copy, whose 256 texels show no blocks. A pane in one mesh with
+  materials that have pictures carries it with no coordinates of its own.
 - **Light bridges**: the game adds a bridge's light to what is behind it and hides nothing (its shaders write no
   alpha), which glTF cannot do, so both of its meshes are a see-through glow. The panel is its `Color_Emissive`, as
   its colour and its glow, as solid as the least density its shader gives the light (`Density_Add`); the patterns
@@ -917,7 +923,8 @@ as the game plays it, read from its tags, its particle shaders' DXIL and the exe
 | `lodDrop` | the camera distance, in units, from which the effect's last level of detail draws nothing: 160 |
 
 Not described: the tracer `-1175966207` (its spawn, size scale and start velocity are set by CPU code not found) and the
-small glows. A phone copy's environment has only what a phone reads (`PHONE_ENVIRONMENT` in `blender/optimize/extensions.mjs`): `sky`, `source`, `sun`, `ambient`, `scoreboard`, and `dws` and `mapLighting` for the direction of the map's sun.
+small glows. A phone copy's environment has only what a phone reads (`PHONE_KEEPS` in `blender/optimize/court.mjs`): `sky`, `source`, `sun`, `ambient`, `scoreboard`, `dws`, `mapLighting`, `display`
+and `reflectionVolumes`: enough to light the court as the game does. Of the materials' extensions it keeps the hard lights alone.
 `bitmap.py` reads a bitmap tag's largest mip, from the tag or its resource chunks: BC1, BC3, BC5 signed, BC7 (`bc7.py`,
 checked against an independent decoder on every mode) and r16 grey.
 

@@ -401,9 +401,10 @@ def coating(mesh, graph, far=False):
     return index
 
 
-def bake_pass(mesh, kind, space, side, work, margin=4):
+def bake_pass(mesh, kind, space, side, work, margin=16):
     """One bake of a mesh's materials into a new picture of `work` px a side, through its bake coordinates, scaled
-    down to `side`: texels no island of a small picture covers are not left black."""
+    down to `side`: texels no island of a small picture covers are not left black. The `margin` is wide for the islands
+    thinner than a texel, which cover none: at 4 a bevel beside a glowing plate read black, small triangles on a court's lines."""
     image = bpy.data.images.new(f"{mesh.name} {kind}", work, work, alpha=False)
     image.colorspace_settings.name = space
     trees = [slot.material.node_tree for slot in mesh.material_slots]
@@ -493,10 +494,9 @@ def bake_surface(mesh, side, work):
 
 # A rock baked whole (forge.Rock): the game's two sets of coordinates, which its pictures are read through; its
 # pictures are baked through the second (its own normal picture's, one place for each place on the rock), at
-# ROCK_WORK times the side they keep (a bake reads one texel a pixel: scaled down, the repeated layers are smooth),
-# with a margin wide enough for the smaller copies a viewer draws far off.
+# ROCK_WORK times the side they keep (a bake reads one texel a pixel: scaled down, the repeated layers are smooth).
 ROCK_UVS = rocks.UVS
-ROCK_WORK, ROCK_MARGIN = 2, 16
+ROCK_WORK = 2
 # A layer's pictures in the file, for a viewer that lays the layers itself: this side at most. The
 # game's are 2048 and 4096. A layer repeats once in 20 m to 95 m of a cliff: at 1024 the cliffs showed a half to four fifths
 # of the finest grain they have in the game, at 2048 three quarters to nine tenths
@@ -545,6 +545,21 @@ def rock_material(rock, work, layered=True):
     return material
 
 
+def pane_opacity(path, folder):
+    """A pane of glass's opacity picture as PNG bytes: its red alone, as stored, which is all its shader reads of it."""
+    red = channels(path, hardlight.SIZES[forge.GLASS_OPACITY])[..., :1]
+    image = bpy.data.images.new("pane opacity", red.shape[1], red.shape[0], alpha=False)
+    try:
+        image.colorspace_settings.name = "Non-Color"
+        image.pixels.foreach_set(numpy.concatenate([red, red, red, numpy.ones_like(red)], axis=2).ravel())
+        saved = Path(folder) / f"pane-{len(list(Path(folder).iterdir()))}.png"
+        image.filepath_raw, image.file_format = str(saved), "PNG"
+        image.save()
+        return saved.read_bytes()
+    finally:
+        bpy.data.images.remove(image)
+
+
 def rock_bytes(what, kind, folder):
     """A rock's picture for its extension (rocks.add_rocks), as JPEG bytes: its baked weights, or one of the game's
     pictures at ROCK_LAYER at most: a control picture's roughness, occlusion and place along its colours (red, green,
@@ -581,7 +596,7 @@ def bake_rock(mesh, slot, rock, side):
         for index, worn in enumerate(mesh.material_slots):
             worn.material = material if index == slot else blank
         for key, kind, space in passes:
-            rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({key: bake_pass(mesh, kind, space, side, side * ROCK_WORK, ROCK_MARGIN)}))
+            rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({key: bake_pass(mesh, kind, space, side, side * ROCK_WORK)}))
     rocks_baked.append((rock, pictures.pop(None)))
     return pictures
 
@@ -708,10 +723,18 @@ scene.collection.children.unlink(collection)
 baked = materials.bake()
 
 
+def as_it_is(layers, shader):
+    """Whether a mesh with these UV layers may keep its UV0 for a layer that reads it alone: not a pane of glass in a
+    mesh whose other materials have pictures, which keeps their coordinates."""
+    pictured = shader == forge.GLASS_LAYER and any(name in layers for name in (BAKE_UV, TILE_UV))
+    return hardlight.UVS[0] in layers and not pictured
+
+
 def hard_light_meshes(objects, lights):
     """The meshes of the placed objects that show a light bridge's layer (forge.hard_light_of), by its shader
-    ({shader: names}): a light beam's mesh as it is (it reads UV0 alone); a hard light's object gets a mesh of its own,
-    with the two of its scales each face spans (hardlight.face_scale) as a UV layer (hardlight.SCALE_UV)."""
+    ({shader: names}): a light beam's and a pane of glass's mesh as it is (as_it_is); a hard light's object gets a
+    mesh of its own, with the two of its scales each face spans (hardlight.face_scale) as a UV layer
+    (hardlight.SCALE_UV)."""
     made = {}
     for obj in objects:
         found = [forge.hard_light_of(slot.material.name) for slot in obj.material_slots if slot.material] if obj.type == "MESH" else []
@@ -719,8 +742,8 @@ def hard_light_meshes(objects, lights):
         if not shaders:
             continue
         shader = shaders.pop()
-        if shader == "lightBeam":
-            if hardlight.UVS[0] in obj.data.uv_layers:
+        if shader in ("lightBeam", forge.GLASS_LAYER):
+            if as_it_is(obj.data.uv_layers, shader):
                 made.setdefault(shader, set()).add(obj.data.name)
             continue
         if any(name not in obj.data.uv_layers for name in hardlight.UVS):
@@ -811,7 +834,7 @@ for mesh in bpy.data.meshes:
         # A hard light's panel keeps its own two sets and the scales, which the extension is read through
         rig.keep_only_uv(mesh.uv_layers, hardlight.UVS[0], also=(hardlight.UVS[1], hardlight.SCALE_UV))
         continue
-    if mesh.name in lit_meshes.get("lightBeam", ()):
+    if any(mesh.name in lit_meshes.get(shader, ()) for shader in ("lightBeam", forge.GLASS_LAYER)):
         rig.keep_only_uv(mesh.uv_layers, hardlight.UVS[0])
         continue
     # The file carries one set of texture coordinates: the bake's or the tiles', and none for a mesh of flat colours
@@ -860,7 +883,7 @@ if hard_meshes:
     try:
         # The sets each shader's material is read through: a beam has UV0 alone, which stands for all three
         sets = {"hardLight": [infinite_coating.place(of("hardLight"), name) for name in (*hardlight.UVS, hardlight.SCALE_UV)],
-                "lightBeam": [infinite_coating.place(of("lightBeam"), hardlight.UVS[0])] * 3}
+                **{shader: [infinite_coating.place(of(shader), hardlight.UVS[0])] * 3 for shader in ("lightBeam", forge.GLASS_LAYER)}}
     except ValueError as e:
         print(f"ISR_HARD_LIGHT_SETS {e}", flush=True)
         sets = None
@@ -868,7 +891,7 @@ if hard_meshes:
         # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
         Path(out).write_bytes(hardlight.add_hard_lights(  # NOSONAR
             Path(out).read_bytes(), list(materials.hard_lights), sets,  # NOSONAR
-            lambda path, slot: rig.scaled_picture(bpy, path, hardlight.SIZES[slot], folder),
+            lambda path, slot: pane_opacity(path, folder) if slot == forge.GLASS_OPACITY else rig.scaled_picture(bpy, path, hardlight.SIZES[slot], folder),
             rig._Embedder, rig._glb_chunks, rig._glb))
     print(f"ISR_COURT_HARD_LIGHTS {len(materials.hard_lights)} meshes {len(hard_meshes)} sets {sets}", flush=True)
 if rocks_baked:
@@ -949,12 +972,12 @@ if not ball_only:
         print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)
 print("Environment: " + ("sun " + str(sky["sun"]["direction"]) if sky and "sun" in sky else "none"), flush=True)
 phase("export")
-OPTIMIZE = Path(__file__).resolve().parent / "optimize" / "optimize.mjs"
+OPTIMIZE = Path(__file__).resolve().parent / "optimize" / "court.mjs"
 NODE = os.environ.get("ISR_NODE", "node")
 
 
 def optimize(path):
-    """The exported GLB, made lighter by Node (optimize/optimize.mjs): instances for what only stands far from the court,
+    """The exported GLB, made lighter by Node (optimize/court.mjs): instances for what only stands far from the court,
     quantized and compressed meshes; and its phone copy beside it (post.phone_path), whose pictures are small. Never
     fails the court (forge.optimize_court): the plain GLB stays when it does, with no phone copy."""
     target = path + ".optimized"
