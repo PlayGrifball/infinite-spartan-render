@@ -133,6 +133,14 @@ def test_the_birds_are_placed_white_and_their_flipbook_is_left_out_when_the_prob
     assert (newer["pictures"]["birds"]["columns"], newer["pictures"]["birds"]["rows"]) == (4, 4)
 
 
+def test_a_probe_from_before_the_birds_still_gives_the_other_flipbooks(tmp_path):
+    for tag_id in (631483598, 414382808):
+        (tmp_path / f"bitm_{tag_id}.bin").write_bytes(b"tag")
+    assert set(environment_dump.flipbook_tags(tmp_path)) == {631483598, 414382808}
+    (tmp_path / "bitm_941494087.bin").write_bytes(b"birds")
+    assert environment_dump.flipbook_tags(tmp_path)[941494087] == b"birds"
+
+
 def test_a_bird_grows_from_nothing_and_shrinks_to_nothing_over_its_life():
     scale = effects.SYSTEMS["birds"]["scale"]
     [[_, c3, c2, c1, c0]] = scale["segments"]

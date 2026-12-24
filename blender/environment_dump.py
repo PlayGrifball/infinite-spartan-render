@@ -114,6 +114,14 @@ def stream_tags(folder):
             "bitmaps": bitmap_tags(folder, [i for i in effects.stream_bitmaps() if i not in beams.BITMAPS.values()])}
 
 
+def flipbook_tags(folder):
+    """The effects' flipbooks' tags from the probe's own output folder. The birds' came later than the others: a folder
+    without it gives the effects without the birds."""
+    files = {tag_id: folder / f"bitm_{tag_id}.bin" for tag_id, _, _ in effects.BITMAPS.values()}
+    later = effects.BITMAPS["birds"][0]
+    return {tag_id: path.read_bytes() for tag_id, path in files.items() if tag_id != later or path.is_file()}  # NOSONAR
+
+
 def main(argv):
     raw = Path(argv[1]).read_bytes()  # NOSONAR
     level = argv[2]
@@ -139,11 +147,7 @@ def main(argv):
         environment["beam"] = beams.describe(beam_tags(Path(argv[at + 1])), 3.048)
     if "--effects" in argv:
         folder = Path(argv[argv.index("--effects") + 1])
-        # NOSONAR below: the probe's own output folder, given by the build
-        # The birds' flipbook came later than the others: a folder without it gives the effects without the birds
-        flipbooks = {tag_id: folder / f"bitm_{tag_id}.bin" for name, (tag_id, _, _) in effects.BITMAPS.items()
-                     if name != "birds" or (folder / f"bitm_{tag_id}.bin").is_file()}  # NOSONAR
-        environment["effects"] = effects.describe({tag_id: path.read_bytes() for tag_id, path in flipbooks.items()}, 3.048, stream_tags(folder))  # NOSONAR
+        environment["effects"] = effects.describe(flipbook_tags(folder), 3.048, stream_tags(folder))
     if "--stars" in argv:
         # The build's own probe files, like --dwsg
         environment["stars"] = stars.describe(bitmap_tags(Path(argv[argv.index("--stars") + 1]), stars.BITMAPS.values()))
