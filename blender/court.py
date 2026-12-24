@@ -484,15 +484,20 @@ def bake(mesh, slots, side, glow, work=None):
     uneven = any(graph.uneven for graph in slots.values())
     pictures[COLOUR] = bake_colour(mesh, side, work or side, uneven)
     if glow or alone == forge.THRUSTER_NODE:
-        emission = []
-        rig.bake_alone(bpy.data.objects, mesh, lambda: emission.append(bake_pass(mesh, "EMIT", "sRGB", side, work or side)))
-        if lit(emission[0]):
-            pictures[EMISSION] = emission[0]
-        else:
-            bpy.data.images.remove(emission[0])
+        pictures.update(bake_emission(mesh, side, work or side))
     if uneven:
         pictures[ROUGH] = bake_surface(mesh, side, work or side)
     return pictures
+
+
+def bake_emission(mesh, side, work):
+    """What a mesh gives off, by the input it feeds; nothing when that is black."""
+    made = []
+    rig.bake_alone(bpy.data.objects, mesh, lambda: made.append(bake_pass(mesh, "EMIT", "sRGB", side, work)))
+    if lit(made[0]):
+        return {EMISSION: made[0]}
+    bpy.data.images.remove(made[0])
+    return {}
 
 
 def bake_colour(mesh, side, work, uneven):
