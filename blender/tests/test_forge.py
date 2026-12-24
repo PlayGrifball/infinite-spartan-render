@@ -336,6 +336,16 @@ def test_a_model_is_imported_once_and_its_meshes_are_shared_by_every_object_that
     assert (tally.objects, tally.placed, tally.skipped, tally.instances, tally.models) == (2, 2, 0, 2, {"fo_wall"})
 
 
+def test_a_placed_object_says_which_shadow_mesh_is_its_own_and_one_mesh_of_a_part_casts_it(tmp_path):
+    halves = [Thing("a", region_name=5, permutation_name=-7), Thing("b", region_name=5, permutation_name=-7), Thing("c", region_name=6, permutation_name=-7)]
+    court, _, _ = court_for(tmp_path, {"12": halves}, {"1": {"representations": [rep("12")]}})
+
+    court.add([item(1), item(1, (3.0, 0.0, 0.0))], 30)
+
+    said = [(p[forge.SHADOW_MODEL], p[forge.SHADOW_PART], p[forge.CASTS]) for p in court.blender.court.objects.items]
+    assert said == [("12", "5_-7", True), ("12", "5_-7", False), ("12", "6_-7", True)] * 2
+
+
 def test_a_mesh_keeps_its_own_offset_in_the_model_scaled_with_the_object(tmp_path):
     court, _, _ = court_for(tmp_path, {"m": [Thing("a", location=(1.0, 0.0, 0.5))]}, {"1": {"representations": [rep("m")]}})
 

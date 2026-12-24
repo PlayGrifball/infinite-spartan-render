@@ -38,6 +38,7 @@ import telescope  # noqa: E402
 import water  # noqa: E402
 import rig  # noqa: E402
 import scoreboard  # noqa: E402
+import shadowmeshes  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
 MOD = "bl_ext.user_default.ekur"
@@ -788,6 +789,8 @@ def retile_scaled(objects):
     return count
 
 
+# Before the telescoping objects are built, which takes how from them: their shadow meshes are built the same way
+built = {obj.name: [tuple(obj[forge.PIECES][i:i + 4]) for i in range(0, 12, 4)] for obj in collection.all_objects if forge.PIECES in obj}
 print(f"ISR_COURT_TELESCOPING {build_telescoping(list(collection.all_objects))}", flush=True)
 print(f"ISR_COURT_RETILED {retile_scaled(list(collection.all_objects))}", flush=True)
 lit_meshes = hard_light_meshes(list(collection.all_objects), list(materials.hard_lights))
@@ -816,6 +819,9 @@ root = bpy.data.objects.new("court", None)
 root.matrix_world = Matrix(forge.ROOT).to_4x4()
 court.root_all(root)
 bpy.context.view_layer.update()
+casters, shaded = shadowmeshes.gather(((obj, built.get(obj.name)) for obj in collection.all_objects if obj.type == "MESH"),
+                                      lambda model: shadowmeshes.load(DATA, model), (forge.SHADOW_MODEL, forge.SHADOW_PART, forge.CASTS))
+print(f"ISR_COURT_SHADOW_MESHES {len(casters.meshes)} places {sum(map(len, casters.places))} triangles {casters.triangles()} seen meshes {len(shaded)}", flush=True)
 for candidate in bpy.data.objects:
     candidate.select_set(candidate.name in collection.objects)
 phase("scene")
@@ -921,6 +927,12 @@ if not ball_only:
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
             add_light_probes(sky, exported)
+            if casters.meshes:
+                # What casts the court's shadows in the game (shadowmeshes.py), and which meshes a viewer then lets cast none
+                sky["shadowMeshes"] = casters.entry()
+                document, binary = rig._glb_chunks(exported)
+                shadowmeshes.mark(document, shaded)
+                exported = rig._glb(document, binary)
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
     except Exception as e:  # the environment is a nicety: a court without it is still a court
         print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)

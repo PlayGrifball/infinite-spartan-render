@@ -2257,6 +2257,10 @@ def pieces(sides, scale, low, high, location=(0.0, 0.0, 0.0)):
     return tuple(_piece_axis(side, s, at, to, where) for side, s, at, to, where in zip(sides, scale, low, high, location))
 
 
+# The custom properties of a placed object that say what casts its shadow in the game (shadowmeshes.py): its model, and
+# what of it the mesh shows ("<region>_<permutation>"). CASTS is true on one mesh of those an object shows of the same
+SHADOW_MODEL, SHADOW_PART, CASTS = "shadowModel", "shadowPart", "casts"
+
 # How a map stores an object the game spawns as an object of its own (Ekur's ForgeObjectMode.Dynamic), which a script
 # may move, remove or spawn again while the game runs; the others are the map's fixed geometry.
 DYNAMIC = 1
@@ -2490,7 +2494,7 @@ class Court:
         """One object of the map: an instance of each of its meshes, where the map puts it. How many were placed."""
         quat = self.blender.quaternion(basis(item.rotation_forward, item.rotation_up))
         shift = self.shift(item, rep)
-        count = 0
+        count, shown = 0, set()
         for mesh in parts(meshes, item.variant, model_variant(rep), self.versions.get(str(rep["model"]))):
             if mesh.data is None or self.blocker(mesh):
                 continue
@@ -2510,6 +2514,9 @@ class Court:
             instance["distance"] = ENGINE_UNIT_METERS * ground_distance(
                 (self.blender.moved(item.position, corner, item.scale, quat, shift) for corner in corners(self.blender.box(mesh))), self.centre)
             self.mark(instance, item, rep, mesh)
+            part = f"{mesh.get('region_name')}_{mesh.get('permutation_name')}"
+            instance[SHADOW_MODEL], instance[SHADOW_PART], instance[CASTS] = str(rep["model"]), part, part not in shown
+            shown.add(part)
             if paints:
                 self.materials.dress(instance, mesh, paints, item.scale)
             self.blender.court.objects.link(instance)
