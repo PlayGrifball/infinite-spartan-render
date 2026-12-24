@@ -88,6 +88,28 @@ test('copies that differ in how often their pictures repeat share everything els
   assert.deepEqual(await drawn(bytes), await drawn(plain));
 });
 
+test('copies share the coordinate sets they have alike, whatever kind of numbers they are, and keep the ones that differ', async () => {
+  const document = scene();
+  const buffer = () => document.getRoot().listBuffers()[0];
+  for (const [name, repeats, grime] of [['a', 1, 100], ['b', 2.5, 40]]) {
+    const primitive = strip(document, name, { repeats });
+    const whole = (scale) => document.createAccessor().setType('VEC2').setNormalized(true).setBuffer(buffer())
+      .setArray(Uint16Array.from({ length: 480 }, (_, i) => Math.floor(i / 12) * scale));
+    primitive.setAttribute('TEXCOORD_1', whole(50)).setAttribute('TEXCOORD_2', whole(grime));
+  }
+  const plain = await io().writeBinary(document);
+  const { bytes, line } = await pack(plain);
+  assert.match(line, /shared_meshes 1 /);
+  const [a, b] = readGlb(bytes).json.meshes.map((mesh) => mesh.primitives[0].attributes);
+  assert.deepEqual(Object.keys(a).filter((name) => a[name] === b[name]).sort(), ['POSITION', 'TEXCOORD_1']);
+  const second = async (file) => (await io().readBinary(new Uint8Array(file))).getRoot().listMeshes().map((mesh) => {
+    const [primitive] = mesh.listPrimitives();
+    return Array.from(primitive.getIndices().getArray(), (v) => primitive.getAttribute('TEXCOORD_2').getElement(v, []));
+  });
+  assert.deepEqual(await second(bytes), await second(plain));
+  assert.deepEqual(await drawn(bytes), await drawn(plain));
+});
+
 test('a copy whose triangles come in another order shares nothing, and keeps its order', async () => {
   const document = scene();
   strip(document, 'a');

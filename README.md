@@ -552,11 +552,12 @@ and nothing is left out: every object of the map is in the file.
 - *Compressed meshes.* Positions are 16-bit quantized, the rest as meshopt's high level does, and the meshes are
   compressed (`EXT_meshopt_compression`, only its standard filters). The node transforms carry the quantization's offset and scale.
 - *Packed.* The finished file and its phone copy go through `blender/optimize/pack.mjs`, which changes nothing a viewer
-  can show: vertices that are the same in every attribute are one; the copies of a block that differ only in how often
-  its swatches repeat share their positions, normals, other coordinates and indices; float texture coordinates are
+  can show: vertices that are the same in every attribute are one; the copies of a block that differ only in texture
+  coordinates (how often its swatches and its grime repeat) share the rest, and the coordinates they have alike; float texture coordinates are
   rounded to 1/65536 (half a step off at most, 1/256 of a texel of a 512 px picture; a set that reaches past 128 repeats
-  keeps its floats); and PNG pictures are lossless WebP, in the environment too. Positions are copied as they are stored, and triangles stay in the
-  order they are drawn in (it decides which of two surfaces in one plane a pixel shows).
+  keeps its floats); and PNG pictures are lossless WebP, in the environment too. Positions are copied as
+  they are stored, and triangles stay in the order they are drawn in (it decides which of two surfaces in one plane a
+  pixel shows).
   A file it cannot pack is served as it was (`ISR_COURT_PACK_FAILED <reason>` in the log; `ISR_COURT_PACKED` says what
   it did otherwise). `node blender/optimize/pack.mjs in.glb out.glb` packs a court made earlier.
 - *What a viewer must do.* The file lists `EXT_meshopt_compression`, `KHR_mesh_quantization`,

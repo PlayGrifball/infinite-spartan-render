@@ -6,8 +6,8 @@
 //    byte for byte, become one. No position, normal or coordinate changes, and
 //    the triangles are drawn in the order they were, each from the corner it was: where two surfaces meet or lie in one
 //    plane, that decides which of them a pixel shows.
-// 2. Shares. The copies of a block that differ only in how often its swatches repeat (retile.py: one float coordinate
-//    set each) name one set of positions, normals, other coordinates and indices, and keep their own coordinates.
+// 2. Shares. The copies of a block that differ only in texture coordinates (retile.py: how often its swatches and its
+//    grime repeat) name one set of positions, normals and indices, and of the coordinates they have in common.
 // 3. Rounds the float coordinates to 1/65536 (packCoordinates), which lets meshopt's exponential filter pack them. A
 //    set with numbers too large for that keeps its floats.
 // 4. Stores PNG pictures as lossless WebP (EXT_texture_webp), every pixel's four channels as they were, also those in
@@ -132,8 +132,8 @@ function packable(json, primitive) {
   });
 }
 
-/** A primitive read: its corners, and its attributes in two parts: the float coordinate sets, rounded (`own`), and the
- *  rest (`common`), each as the text of its row at every vertex (a key to compare by). */
+/** A primitive read: its corners, and its attributes in two parts: the coordinate sets, float ones rounded (`own`: what a
+ *  copy may have differently), and the rest (`common`), each as the text of its row at every vertex (a key to compare by). */
 function readPrimitive(reader, primitive) {
   const own = [], common = [];
   for (const name of Object.keys(primitive.attributes).sort()) {
@@ -143,7 +143,7 @@ function readPrimitive(reader, primitive) {
       const floats = Float32Array.from({ length: accessor.count * 2 }, (_, i) => rows.bytes.readFloatLE(rows.offset + (i >> 1) * rows.stride + (i & 1) * 4));
       const words = packCoordinates(floats);
       own.push({ name, accessor, bytes: Buffer.from((words ?? floats).buffer), offset: 0, stride: 8, size: 8, filter: words ? 'EXPONENTIAL' : 'NONE' });
-    } else common.push({ name, ...rows });
+    } else (name.startsWith('TEXCOORD_') ? own : common).push({ name, ...rows });
   }
   const text = (list) => Array.from({ length: reader.json.accessors[primitive.attributes.POSITION].count }, (_, i) =>
     list.map(({ bytes, offset, stride, size }) => bytes.toString('latin1', offset + i * stride, offset + i * stride + size)).join(''));
@@ -153,7 +153,7 @@ function readPrimitive(reader, primitive) {
 
 /** Whether a copy draws the same triangles as `leader`, corner by corner in the same order, but for its own coordinates. */
 function alikeButOwn(leader, copy) {
-  if (leader.layout !== copy.layout || leader.own.length !== copy.own.length || leader.corners.length !== copy.corners.length) return false;
+  if (leader.layout !== copy.layout || leader.own.map(({ name }) => name).join() !== copy.own.map(({ name }) => name).join() || leader.corners.length !== copy.corners.length) return false;
   return leader.corners.every((v, c) => leader.commonText[v] === copy.commonText[copy.corners[c]]);
 }
 
@@ -184,6 +184,13 @@ export function weld(members) {
     indices[c] = number;
   }
   return { indices, source };
+}
+
+/** An attribute's rows at these vertices. */
+function rowsAt({ bytes, offset, stride, size }, vertices) {
+  const out = Buffer.alloc(vertices.length * stride);
+  vertices.forEach((v, i) => bytes.copy(out, i * stride, offset + v * stride, offset + v * stride + size));
+  return out;
 }
 
 /** The new file's buffer views and its bytes. */
@@ -221,11 +228,9 @@ class Writer {
     return this.views.length - 1;
   }
 
-  attribute(rows, vertices) {
-    const { stride, filter } = rows;
-    const out = Buffer.alloc(vertices.length * stride);
-    vertices.forEach((v, i) => rows.bytes.copy(out, i * stride, rows.offset + v * stride, rows.offset + v * stride + rows.size));
-    return this.compressed({ target: 34962, byteStride: stride }, { count: vertices.length, stride, mode: 'ATTRIBUTES', filter }, Buffer.from(MeshoptEncoder.encodeGltfBuffer(out, vertices.length, stride, 'ATTRIBUTES')));
+  attribute({ stride, filter }, out) {
+    const count = out.length / stride;
+    return this.compressed({ target: 34962, byteStride: stride }, { count, stride, mode: 'ATTRIBUTES', filter }, Buffer.from(MeshoptEncoder.encodeGltfBuffer(out, count, stride, 'ATTRIBUTES')));
   }
 
   /** Indices as meshopt's plain sequence, not its triangles: that one is smaller, but may begin a triangle at another corner. */
@@ -256,7 +261,13 @@ function packMeshes(json, reader, writer, accessors) {
     const wide = source.length > 65534;
     const triangleView = writer.triangles(indices, wide);
     const at = add({ bufferView: triangleView, byteOffset: 0, componentType: wide ? UINT32 : UINT16, count: indices.length, type: 'SCALAR' });
-    const write = ({ corners }, rows) => add({ ...rows.accessor, bufferView: writer.attribute(rows, source.map((c) => corners[c])), byteOffset: 0, count: source.length });
+    const written = new Map(); // a coordinate set that copies have alike is in the file once
+    const write = ({ corners }, rows) => {
+      const out = rowsAt(rows, source.map((c) => corners[c]));
+      const key = [rows.name, rows.accessor.componentType, rows.accessor.normalized, rows.filter, out.toString('latin1')].join();
+      if (!written.has(key)) written.set(key, add({ ...rows.accessor, bufferView: writer.attribute(rows, out), byteOffset: 0, count: source.length }));
+      return written.get(key);
+    };
     const common = members[0].common.map((rows) => [rows.name, write(members[0], rows)]);
     for (const read of members) {
       const attributes = Object.fromEntries([...common, ...read.own.map((rows) => [rows.name, write(read, rows)])]);
