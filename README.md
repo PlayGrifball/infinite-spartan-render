@@ -117,10 +117,17 @@ The GLB is the game's own ball model (3,920 triangles, one mesh of three primiti
 256 px textures (the light model's tile size) as the courts' are, plain glTF with JPEG textures. The scene has a node `court`
 (it carries the game's unit, 3.048, and the turn into y-up) whose one child is the node `ball`: `scene.getObjectByName("ball")`.
 The ball is about 0.30 m across, centred on its origin, its band along the equator (y up). It is made by the court script told to
-export the ball alone (`blender/court.py`, a job `{ "Ball": true }`: the ball placed at the origin as a map would place it, then
+export the ball alone (`blender/court.py`, a job `{ "Object": "ball" }`: the ball placed at the origin as a map would place it, then
 the court's own materials and export), in the render queue with the animation files (first in line, as they are) and kept as
 `<cache>/objects/object-ball-<key>.glb`, the key covering the court script, `forge.py`, `rig.py` and the game data. A court
 leaves the map's ball out, as before.
+
+`GET /objects/thruster` is the game's Thruster, the armor ability on a Grifball player's lower back, answered, made and kept
+the same way (`{ "Object": "thruster" }`): 1,660 triangles in one mesh with one material, about 145 KB, its node named
+`thruster`, in its own axes (its long side across, its lights on top) and at its real size, 0.35 m wide. Its two lights are the
+material's emission (`KHR_materials_emissive_strength`): in the game an effect draws them. The game hangs it on a Spartan's
+`b_pelvis` at the body's marker `equipment`. It is not one of Forge's objects: a data folder without its model answers 503
+without Retry-After.
 
 `GET /catalog` lists what a loadout may name:
 

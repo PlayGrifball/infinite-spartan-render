@@ -34,12 +34,12 @@ public class AnimationsTests
             await File.WriteAllTextAsync(outputPath, $"{(animations.FirstPerson ? "first-person " : "")}clips of {animations.WeaponClass}{(animations.Crouch ? " crouched" : "")}", cancellationToken);
         }
 
-        public async Task RunBallAsync(string outputPath, CancellationToken cancellationToken)
+        public async Task RunObjectAsync(string name, string outputPath, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref Balls);
             if (Gate is not null) await Gate.WaitAsync(cancellationToken);
             if (Fail) throw new InvalidOperationException("blender broke");
-            await File.WriteAllTextAsync(outputPath, "a ball", cancellationToken);
+            await File.WriteAllTextAsync(outputPath, $"a {name}", cancellationToken);
         }
     }
 
@@ -56,7 +56,7 @@ public class AnimationsTests
         Start(withClips: true);
     }
 
-    private void Start(bool withClips, int maxQueued = 20, bool withForge = true, bool withFirstPerson = true)
+    private void Start(bool withClips, int maxQueued = 20, bool withForge = true, bool withFirstPerson = true, bool withThruster = true)
     {
         _client?.Dispose();
         _factory?.Dispose();
@@ -65,6 +65,7 @@ public class AnimationsTests
         if (withClips) Directory.CreateDirectory(Path.Combine(data, "anims", "spartan_armor", "base"));
         if (withForge) File.WriteAllText(Path.Combine(data, "forge_objects.json"), "{}");
         if (withFirstPerson) Directory.CreateDirectory(Path.Combine(data, "anims", "spartan_fp", "base"));
+        if (withThruster) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(data, "models")).FullName, "1896936491.ekur"), "");
         _runner = new FakeRunner();
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
@@ -329,6 +330,40 @@ public class AnimationsTests
     }
 
     [Test]
+    public async Task TheThruster_IsAnObjectLikeTheBall_WithAFileOfItsOwn()
+    {
+        using var ball = await Finished("/objects/ball");
+        using var done = await Finished("/objects/thruster");
+
+        var files = Directory.GetFiles(Path.Combine(_cache, "objects")).Select(Path.GetFileName).Order().ToList();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(done.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(done.Content.Headers.ContentDisposition?.FileNameStar ?? done.Content.Headers.ContentDisposition?.FileName, Is.EqualTo("thruster.glb"));
+            Assert.That(await done.Content.ReadAsStringAsync(), Is.EqualTo("a thruster"));
+            Assert.That(await ball.Content.ReadAsStringAsync(), Is.EqualTo("a ball"));
+            Assert.That(files, Has.Count.EqualTo(2));
+            Assert.That(files[1], Does.Match("^object-thruster-[0-9A-F]{12}\\.glb$"));
+        }
+    }
+
+    [Test]
+    public async Task WithoutTheThrustersModelInTheDataFolder_ItIsUnavailable()
+    {
+        Start(withClips: true, withThruster: false);
+
+        using var response = await _client.GetAsync("/objects/thruster");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(response.Headers.RetryAfter, Is.Null);
+            Assert.That(await Error(response), Does.Contain("1896936491.ekur"));
+            Assert.That(_runner.Balls, Is.Zero);
+        }
+    }
+
+    [Test]
     public async Task AsksWhileTheBallIsBeingMade_JoinTheOneRun_AndAFailedRunIsAnsweredAsAnError()
     {
         var gate = new TaskCompletionSource();
@@ -346,7 +381,7 @@ public class AnimationsTests
         {
             Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
             Assert.That(failed.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
-            Assert.That(await Error(failed), Is.EqualTo(RenderService.BallFailureMessage));
+            Assert.That(await Error(failed), Is.EqualTo(RenderService.ObjectFailureMessage(RenderService.BallObject)));
             Assert.That(again.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
             Assert.That(_runner.Balls, Is.EqualTo(1));
             Assert.That(Directory.GetFiles(Path.Combine(_cache, "objects")), Is.Empty);
@@ -376,15 +411,15 @@ public class AnimationsTests
     }
 
     [Test]
-    public void ARunnerThatExportsNoBall_SaysSo()
+    public void ARunnerThatExportsNoObject_SaysSo()
     {
         IBlenderRunner runner = new RendersOnly();
 
-        Assert.That(() => runner.RunBallAsync("out.glb", CancellationToken.None), Throws.TypeOf<NotSupportedException>());
+        Assert.That(() => runner.RunObjectAsync("thruster", "out.glb", CancellationToken.None), Throws.TypeOf<NotSupportedException>().With.Message.Contains("thruster"));
     }
 
     [Test]
-    public async Task Blender_RunsTheCourtScript_ToldToExportTheBallAlone()
+    public async Task Blender_RunsTheCourtScript_ToldToExportOneObjectAlone([Values("ball", "thruster")] string name)
     {
         var blender = Path.Combine(_dir, "blender");
         await File.WriteAllTextAsync(blender, "#!/bin/sh\nfor last; do :; done\necho \"$5\" > \"$last\"\ncat \"$7\" >> \"$last\"\n");
@@ -398,15 +433,15 @@ public class AnimationsTests
             DataDirectory = Directory.CreateDirectory(Path.Combine(_dir, "empty")).FullName,
             WorkDirectory = Path.Combine(_dir, "work"),
         });
-        var output = Path.Combine(_dir, "ball.glb");
+        var output = Path.Combine(_dir, name + ".glb");
 
-        await new BlenderRunner(options, new GameData(options)).RunBallAsync(output, CancellationToken.None);
+        await new BlenderRunner(options, new GameData(options)).RunObjectAsync(name, output, CancellationToken.None);
 
         var lines = await File.ReadAllLinesAsync(output);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(lines[0], Is.EqualTo("/scripts/court.py"));
-            Assert.That(lines[1], Is.EqualTo("""{"Ball":true}"""));
+            Assert.That(lines[1], Is.EqualTo($$"""{"Object":"{{name}}"}"""));
             Assert.That(Directory.GetDirectories(Path.Combine(_dir, "work")), Is.Empty);
         }
     }

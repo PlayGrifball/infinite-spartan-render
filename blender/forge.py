@@ -5,6 +5,7 @@ or a flat stand-in when the data does not describe it. court.py does the Blender
 import colorsys
 import json
 import math
+import numpy
 import struct
 from pathlib import Path
 from types import SimpleNamespace
@@ -40,16 +41,65 @@ def read_light_probes(text):
     return str(path) if path else None
 
 
-def read_ball(text):
-    """Whether the job asks for the ball alone (the model GET /objects/ball serves) instead of a map's court."""
-    return bool(json.loads(text).get("Ball"))
+# What is made alone, without a map (GET /objects/...), by the node it is in its own file: the ball of a ball game, and the
+# armor ability on a Spartan's lower back that Grifball gives its players
+BALL_NODE, THRUSTER_NODE = "ball", "thruster"
+# The game's Thruster as its ability stands on a pad or hangs on a body (eqip 1124981320, hlmt -1718272584): its render
+# model, and the id its entry has among the objects here, which no map's object has
+THRUSTER_MODEL = 1896936491
+# Its two lights are no part of its material: an effect at its `fx_glow` markers draws them, along the edge of the plate each
+# marker stands on. Here the material glows there. The plates are blue in the material's mask picture (columns and rows
+# from..to, of 512), each in two halves whose cut (a column) is no edge. MEASURED on one picture of the game (a Spartan from
+# behind, by the light of day): where the light is, and its colour; FITTED to it: how strong it is
+THRUSTER_MASK = -133897343
+THRUSTER_PLATES = (((0, 27), (126, 164), 0), ((373, 405), (254, 294), 405))
+THRUSTER_LIGHT, THRUSTER_GLOW, THRUSTER_EDGE = (0.12, 0.82, 1.0), 4.0, 3
+# The side of such an object's picture: the light model's tile (lite.TILE), as the ball is carried a hand's length from a
+# first-person view
+OBJECT_PICTURE = 512
 
 
-# The node the ball is in its own file
-BALL_NODE = "ball"
-# The side of the ball's picture: the light model's tile (lite.TILE), as it is carried a hand's length from a first-person
-# eye (the court's own rule would give a surface that small 64 px)
-BALL_PICTURE = 512
+def read_object(text):
+    """The node of the one object the job asks for (BALL_NODE, THRUSTER_NODE) instead of a map's court, or None.
+    ValueError for one not known here."""
+    name = json.loads(text).get("Object")
+    if name not in (None, BALL_NODE, THRUSTER_NODE):
+        raise ValueError(f"no object {name!r} is made alone")
+    return name
+
+
+def lit_edges(plates, cut_plates=THRUSTER_PLATES, width=THRUSTER_EDGE):
+    """Where the Thruster glows, True or False for each pixel of its mask picture: `plates` is True where that is not black
+    (rows from the top), the edge `width` pixels wide, inside the plate."""
+    lit = numpy.zeros_like(plates)
+    for (left, right), (top, bottom), cut in cut_plates:
+        inside = numpy.pad(plates[top:bottom + 1, left:right + 1], width)
+        # Past the cut the plate goes on, in its other half
+        if cut == left:
+            inside[:, :width] = inside[:, width:width + 1]
+        else:
+            inside[:, -width:] = inside[:, -width - 1:-width]
+        core = inside.copy()
+        for axis in (0, 1):
+            for step in range(-width, width + 1):
+                core &= numpy.roll(inside, step, axis)
+        lit[top:bottom + 1, left:right + 1] |= (inside & ~core)[width:-width, width:-width]
+    return lit
+
+
+def at_origin(key, variant=0):
+    """An object as a map places it, standing at the origin, upright at its own size."""
+    return SimpleNamespace(global_id=int(key), variant=variant, position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0),
+                           rotation_forward=(1.0, 0.0, 0.0), rotation_up=(0.0, 0.0, 1.0))
+
+
+def alone(name, categories, definitions):
+    """The object the job asks for as a map object, None when the data folder has none; the Thruster, no object of
+    Forge's, is put among the `definitions`."""
+    if name == BALL_NODE:
+        return ball_item(categories, definitions)
+    definitions[str(THRUSTER_MODEL)] = {"representations": [{"name": THRUSTER_NODE, "name_int": 0, "is_rtgo": False, "model": THRUSTER_MODEL, "style": 0}]}
+    return at_origin(THRUSTER_MODEL)
 
 
 def ball_item(categories, definitions, name=None):
@@ -60,8 +110,7 @@ def ball_item(categories, definitions, name=None):
     for key in sorted(definitions or {}, key=int):
         entry = definitions[key]
         if any(not rep.get("is_rtgo") and str(rep.get("model")) in models for rep in entry.get("representations") or []):
-            return SimpleNamespace(global_id=int(key), variant=entry.get("default_variant", 0), position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0),
-                                   rotation_forward=(1.0, 0.0, 0.0), rotation_up=(0.0, 0.0, 1.0))
+            return at_origin(key, entry.get("default_variant", 0))
     return None
 
 

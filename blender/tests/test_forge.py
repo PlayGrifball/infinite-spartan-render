@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy
 import pytest
 
 import forge
@@ -1532,10 +1533,36 @@ BALL_DEFINITIONS = {
 }
 
 
-def test_a_ball_job_asks_for_the_ball_alone():
-    assert forge.read_ball(json.dumps({"Ball": True})) is True
-    assert forge.read_ball(json.dumps({"Map": "m", "Radius": 30})) is False
-    assert forge.read_ball(json.dumps({"Ball": None})) is False
+def test_a_job_asks_for_one_object_alone_or_for_a_map():
+    assert forge.read_object(json.dumps({"Object": "ball"})) == forge.BALL_NODE
+    assert forge.read_object(json.dumps({"Object": "thruster"})) == forge.THRUSTER_NODE
+    assert forge.read_object(json.dumps({"Map": "m", "Radius": 30})) is None
+    with pytest.raises(ValueError, match="hammer"):
+        forge.read_object(json.dumps({"Object": "hammer"}))
+
+
+def test_the_thruster_is_put_among_the_objects_at_its_style_lists_default_style():
+    definitions = dict(BALL_DEFINITIONS)
+    item = forge.alone("thruster", None, definitions)
+
+    assert forge.usable(item) and item.position == (0.0, 0.0, 0.0)
+    rep = forge.representation(definitions[str(item.global_id)], item.variant, False)
+    assert (rep["model"], rep["style"], rep["name"]) == (forge.THRUSTER_MODEL, 0, "thruster")
+    assert str(item.global_id) not in BALL_DEFINITIONS
+    assert forge.alone("ball", BALL_CATEGORIES, definitions).global_id == -2013147197
+
+
+def test_the_thruster_glows_along_the_edge_of_its_plates_but_not_where_a_plate_is_cut_in_two():
+    plates = numpy.zeros((12, 20), bool)
+    plates[2:10, 0:8] = True  # goes on past column 0
+    plates[2:10, 12:20] = True  # and past column 19
+    lit = forge.lit_edges(plates, (((0, 7), (2, 9), 0), ((12, 19), (2, 9), 19)), width=1)
+
+    assert not lit[~plates].any()
+    assert lit[2, 0:8].all() and lit[9, 0:8].all() and lit[2:10, 7].all(), "three edges of the left half"
+    assert not lit[3:9, 0:7].any(), "nor its inside, nor the cut"
+    assert lit[2:10, 12].all() and not lit[3:9, 13:20].any()
+    assert not forge.lit_edges(numpy.zeros((512, 512), bool)).any()
 
 
 def test_the_ball_is_the_first_object_a_map_can_place_that_shows_the_model_forge_lists_under_its_name_standing_at_the_origin():
@@ -1559,7 +1586,7 @@ def test_an_entry_of_the_name_with_no_model_is_not_the_ball_and_no_entry_is_no_b
 def test_the_ball_is_baked_as_large_as_a_tile_of_the_light_model():
     import lite
 
-    assert forge.BALL_PICTURE == lite.TILE
+    assert forge.OBJECT_PICTURE == lite.TILE
 
 
 def test_water_carries_every_field_of_its_shader_and_its_pictures_for_a_viewer_that_draws_it_per_pixel(tmp_path):

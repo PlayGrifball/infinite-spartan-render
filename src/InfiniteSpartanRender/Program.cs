@@ -92,9 +92,18 @@ app.MapPost("/spartans", (Loadout loadout, RenderService service, IOptions<Rende
 
 // The ball of a ball game (the Grifball ball): its model as a small textured GLB, built once like the animation files.
 app.MapGet("/objects/ball", (RenderService service, HttpResponse response)
-    => Exported(service.Ball(), response, "ball.glb", RenderService.BallFailureMessage, "The data folder has no Forge object list (forge_objects.json), so the ball cannot be found.", "The ball is being made; ask again shortly."))
+    => Exported(service.Ball(), response, "ball.glb", RenderService.ObjectFailureMessage(RenderService.BallObject), "The data folder has no Forge object list (forge_objects.json), so the ball cannot be found.", "The ball is being made; ask again shortly."))
     .WithName("GetBall")
     .WithSummary("The ball of a ball game as a GLB: one node named ball, textured, centred on its origin")
+    .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
+    .Produces<ErrorResponse>(StatusCodes.Status500InternalServerError)
+    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+// The game's Thruster, the armor ability on a Grifball player's lower back: the same way.
+app.MapGet("/objects/thruster", (RenderService service, HttpResponse response)
+    => Exported(service.Thruster(), response, "thruster.glb", RenderService.ObjectFailureMessage(RenderService.ThrusterObject), "The data folder has no Thruster (models/1896936491.ekur).", "The Thruster is being made; ask again shortly."))
+    .WithName("GetThruster")
+    .WithSummary("The Thruster armor ability as a GLB: one node named thruster, textured, its lights glowing, in its own axes")
     .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
     .Produces<ErrorResponse>(StatusCodes.Status500InternalServerError)
     .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
@@ -257,7 +266,7 @@ app.MapGet("/courts/{id}/file", (string id, bool? phone, RenderService service) 
     .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
     .Produces(StatusCodes.Status404NotFound);
 
-// A file made once in the render queue (animations, the ball): the file, or why it is not there yet and when to ask again.
+// A file made once in the render queue (animations, an object): the file, or why it is not there yet and when to ask again.
 static IResult Exported(AnimationsAnswer answer, HttpResponse response, string fileName, string failed, string noData, string building)
 {
     if (answer.State == AnimationsState.Ready) return Results.File(answer.Path!, "model/gltf-binary", fileName);

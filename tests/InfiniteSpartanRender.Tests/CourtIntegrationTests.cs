@@ -86,11 +86,27 @@ public class CourtIntegrationTests
             Assert.Ignore("Needs the Forge data (forge_objects.json) in the data folder.");
         var output = Path.Combine(_work, "ball.glb");
 
-        await RunnerFor(data).RunBallAsync(output, CancellationToken.None);
+        await RunnerFor(data).RunObjectAsync(RenderService.BallObject, output, CancellationToken.None);
 
         Assert.That(System.Text.Encoding.ASCII.GetString((await File.ReadAllBytesAsync(output))[..4]), Is.EqualTo("glTF"));
         ModelPictures.Keep(output);
         await ModelPictures.PictureAsync(_work, output, "ball");
+    }
+
+    // The Thruster (GET /objects/thruster), where the data folder has it
+    [Test]
+    public async Task TheThruster_IsExportedAndPictured()
+    {
+        var data = new RenderOptions().DataDirectory;
+        if (!File.Exists(Path.Combine(data, "models", "1896936491.ekur")))
+            Assert.Ignore("Needs the Thruster's model (models/1896936491.ekur) in the data folder.");
+        var output = Path.Combine(_work, "thruster.glb");
+
+        await RunnerFor(data).RunObjectAsync(RenderService.ThrusterObject, output, CancellationToken.None);
+
+        Assert.That(System.Text.Encoding.ASCII.GetString((await File.ReadAllBytesAsync(output))[..4]), Is.EqualTo("glTF"));
+        ModelPictures.Keep(output);
+        await ModelPictures.PictureAsync(_work, output, "thruster");
     }
 
     // The data folder and the map of a whole export, where the runner has them.
