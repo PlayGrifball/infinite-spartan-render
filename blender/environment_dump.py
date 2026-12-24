@@ -140,8 +140,10 @@ def main(argv):
     if "--effects" in argv:
         folder = Path(argv[argv.index("--effects") + 1])
         # NOSONAR below: the probe's own output folder, given by the build
-        environment["effects"] = effects.describe({tag_id: (folder / f"bitm_{tag_id}.bin").read_bytes()  # NOSONAR
-                                                   for tag_id, _, _ in effects.BITMAPS.values()}, 3.048, stream_tags(folder))
+        # The birds' flipbook came later than the others: a folder without it gives the effects without the birds
+        flipbooks = {tag_id: folder / f"bitm_{tag_id}.bin" for name, (tag_id, _, _) in effects.BITMAPS.items()
+                     if name != "birds" or (folder / f"bitm_{tag_id}.bin").is_file()}  # NOSONAR
+        environment["effects"] = effects.describe({tag_id: path.read_bytes() for tag_id, path in flipbooks.items()}, 3.048, stream_tags(folder))  # NOSONAR
     if "--stars" in argv:
         # The build's own probe files, like --dwsg
         environment["stars"] = stars.describe(bitmap_tags(Path(argv[argv.index("--stars") + 1]), stars.BITMAPS.values()))

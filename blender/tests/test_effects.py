@@ -119,7 +119,27 @@ def test_describe_gives_each_flipbook_as_a_grid_and_the_systems(monkeypatch):
     assert (described["pictures"]["splash"]["columns"], described["pictures"]["splash"]["rows"]) == (2, 1)
     png = base64.b64decode(described["pictures"]["steam"]["uri"].split(",", 1)[1])
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert set(described["systems"]) == {"steamFalling", "splashes"} and described["unitMeters"] == pytest.approx(3.048)
+    assert set(described["systems"]) == {"steamFalling", "splashes", "birds"} and described["unitMeters"] == pytest.approx(3.048)
+
+
+def test_the_birds_are_placed_white_and_their_flipbook_is_left_out_when_the_probe_has_none(monkeypatch):
+    [flock] = effects.placed([placed(0, global_id=-1542820153, position=(35.0, -20.0, 71.9))], {0: {0: 1, 3: 1}}, forge.to_viewer, forge.usable)
+    assert (flock["effect"], flock["fxScale"], flock["primary"]) == ("birds", 1.0, effects.FORGE_COLORS[0])
+
+    monkeypatch.setattr(bitmap, "decode_layers", lambda data: [numpy.zeros((256, 256, 4), numpy.uint8)] * 16)
+    older = effects.describe({631483598: b"steam", 414382808: b"splash"}, 3.048)
+    assert set(older["pictures"]) == {"steam", "splash"}
+    newer = effects.describe({631483598: b"steam", 414382808: b"splash", 941494087: b"birds"}, 3.048)
+    assert (newer["pictures"]["birds"]["columns"], newer["pictures"]["birds"]["rows"]) == (4, 4)
+
+
+def test_a_bird_grows_from_nothing_and_shrinks_to_nothing_over_its_life():
+    scale = effects.SYSTEMS["birds"]["scale"]
+    [[_, c3, c2, c1, c0]] = scale["segments"]
+    at = lambda age: c3 * age ** 3 + c2 * age ** 2 + c1 * age + c0
+
+    assert at(0.0) == pytest.approx(0.0) and at(1.0) == pytest.approx(0.0, abs=1e-4) and at(0.5) == pytest.approx(3.0614, abs=1e-3)
+    assert scale["clamp"] is False, "the function's flag does not clamp it: a bird is three times its scale's end half way"
 
 
 def tag_file(blocks, structs, body, data_size):

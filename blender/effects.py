@@ -1,5 +1,5 @@
 """Forge effect objects a viewer draws as the game plays them: the waterfall a map builds from "Steam Falling Large Unlit"
-and "Water Tubulent Splashes 4x16". Pure: court.py gives the map's placed effects (`placed`), environment_dump.py the
+and "Water Tubulent Splashes 4x16", and the flocks of "Birds Distant". Pure: court.py gives the map's placed effects (`placed`), environment_dump.py the
 level environment's "effects" entry (`describe`): each effect's particle system as read from its tags (prt3, effe, the
 particle shaders' DXIL; render README, "Waterfall") and its flipbook as one picture.
 
@@ -20,22 +20,25 @@ from beams import PICTURE_SIDE, constant, cubic, function, ranged
 from dws import TagFile
 
 # The Forge objects that are these effects (forge_objects.json: global id -> its name in the Forge menu), and the
-# effect each plays (its bloc's effect, marker 0x991df5a2: 0.2 units up the object's up, its x along that up)
-PLACED = {1694480405: "steamFalling", -106979345: "splashes", -735518571: "energyStream"}
+# effect each plays (its bloc's effect, marker 0x991df5a2: 0.2 units up the object's up; EXACT, from the marker in each one's
+# render model: its x runs along the object's up, its y along its left and its z against its forward)
+PLACED = {1694480405: "steamFalling", -106979345: "splashes", -735518571: "energyStream", -1542820153: "birds"}
 MARKER_UP = 0.2
 
 # The colours the map's effects pick (property block #25 keys 4 and 6): indexes into forg 81 "forge colors". The energy
 # stream's own defaults (its bloc's 0x5f61bb75) are not an index this table names: none (a colour it has no entry for is
 # given as None, not as another colour)
 FORGE_COLORS = palettes.BASIC
-DEFAULT_COLORS = {"steamFalling": (55, 55), "splashes": (0, 0), "energyStream": (None, None)}
+DEFAULT_COLORS = {"steamFalling": (55, 55), "splashes": (0, 0), "energyStream": (None, None), "birds": (0, 0)}
 
 # The gravity the particle simulation's multiplier scales (units/s^2; the sim adds -0.5 x multiplier x this x dt each
 # step). INFERRED: the constant buffer's writer was not found and no other value is in the executable; 9.80665 m/s^2
 # in units of 3.048 m
 GRAVITY = 3.2174
 
-# Each effect's particle system: the waterfall's prt3s, effe -590121296 (steam) and 807061757 (splashes)
+# Each effect's particle system: the waterfall's prt3s, effe -590121296 (steam) and 807061757 (splashes); and the birds'
+# (effe -1324560775), a white dove flying in 16 frames. EXACT (its acceleration's wander function: the particle update
+# shader, shbc -2016091880).
 SYSTEMS = {
     "steamFalling": {
         "effect": -590121296, "prt3": 208083685, "loop": 2.0, "color": "secondary",
@@ -66,6 +69,25 @@ SYSTEMS = {
                                  cubic(1e30, 16.212, -36.9453, 25.2546, -4.52128)]),
         "fades": {"nearCutoff": 1.0, "nearRange": 1.5, "farRange": 50.0, "farCutoff": 55.0}, "lodDropDistance": 57.0,
         "picture": "splash", "frames": 2, "frameIndex": 0.75, "animationRate": 0, "blend": "additive",
+    },
+    "birds": {
+        "effect": -1324560775, "prt3": 1325925273, "color": "primary",
+        # A flock, over and over (the effect is forced to loop): a wait, then birds for a while; then three times in four
+        # a second wait and a while without any (an event that emits nothing)
+        "bursts": {"wait": [0.0, 2.5], "emit": [1.0, 2.0], "rest": {"skip": 0.25, "wait": [3.0, 8.0], "last": [7.5, 15.0]}},
+        "emitters": [{"shape": "cube", "radius": ranged(2.0, 4.0), "angle": 0, "rate": 6.5, "leastRate": 3.0}],
+        "lifespan": ranged(10.0, 20.0), "speed": ranged(2.0, 5.0), "gravity": 0, "drag": constant(0.0),
+        # In the game's axes (z up), as the update shader adds it, beside its gravity: a + (b - a) x a wander function of the
+        # bird's age, mixed between its two phases by a number of the bird's own (the shader's function 10, up to 1.75: past b)
+        "acceleration": {"a": [0.0, -1.0, 1.25], "b": [0.25, -0.25, 0.0], "phases": [0.5, 0.75]},
+        "size": ranged(1.0, 0.5), "scale": function(0, 0.2, [cubic(1e30, -1.44393, -10.079879, 11.523809, 0)], clamp=False),
+        # The sprite stands along its way ("parallel to direction"): a bird level in the picture flies level when it climbs
+        # (MEASURED: thirteen birds in three in-game pictures)
+        "billboard": "velocity",
+        "intensity": ranged(1.5, 0.5), "tint": {"a": [1.0, 1.0, 1.0], "b": [0.226966, 0.226966, 0.226966]},
+        "alpha": constant(1.0), "alphaWhite": ranged(1.0, 0.25),
+        "fades": {"nearCutoff": 10.0, "nearRange": 20.0, "farRange": 200.0, "farCutoff": 250.0}, "lodDropDistance": 150.0,
+        "picture": "birds", "frames": 16, "frameIndex": ranged(0.0, 1.0), "animationRate": ranged(1.1, 2.4), "blend": "alpha",
     },
 }
 
@@ -110,7 +132,7 @@ MODELS = {
 }
 
 # The flipbooks: bitm id, and the atlas they are laid out in (cell side in pixels, columns)
-BITMAPS = {"steam": (631483598, 256, 4), "splash": (414382808, 256, 2)}
+BITMAPS = {"steam": (631483598, 256, 4), "splash": (414382808, 256, 2), "birds": (941494087, 256, 4)}
 
 # The energy stream's material: shdv 106108867's `$Globals` as each layer's prt3 holds it ("material constants": 16-byte
 # rows in the tag's resource section, byte offset = row x 16; the names are the DXIL reflection's, pixel shader shbc
@@ -275,11 +297,14 @@ def settings_of(elements, plain):
 
 def describe(tags, meters, stream=None):
     """The environment's "effects" entry: the systems (SYSTEMS), the gravity they fall by, and each flipbook as a PNG data
-    URI (its frames in a grid: `columns` of `cell` pixels), from `tags`: {bitmap id: tag bytes}. With `stream` (see
+    URI (its frames in a grid: `columns` of `cell` pixels), from `tags`: {bitmap id: tag bytes} (a flipbook without its tag is
+    left out). With `stream` (see
     describe_stream) the energy stream's model, materials and pictures ("modelPictures", by bitmap id) too; without, its
     numbers only."""
     pictures = {}
     for name, (tag_id, cell, columns) in BITMAPS.items():
+        if tag_id not in tags:
+            continue  # a probe older than the effect: a viewer leaves out a system without its picture
         frames = bitmap.decode_layers(tags[tag_id])
         png = bitmap.encode_png(bitmap.atlas(frames, cell, columns))
         pictures[name] = {"uri": "data:image/png;base64," + base64.b64encode(png).decode(), "columns": columns,
@@ -290,4 +315,4 @@ def describe(tags, meters, stream=None):
         models = dict(MODELS, energyStream=entry)
     return {"unitMeters": meters, "gravity": GRAVITY, "systems": SYSTEMS, "models": models, "pictures": pictures,
             "modelPictures": model_pictures,
-            "source": "effe -590121296 and 807061757 (Forge objects 1694480405, -106979345); see the render README, \"Waterfall\""}
+            "source": "effe -590121296, 807061757 and -1324560775 (Forge objects 1694480405, -106979345, -1542820153); see the render README, \"Waterfall\" and \"Birds\""}
