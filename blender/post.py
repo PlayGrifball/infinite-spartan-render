@@ -1,7 +1,9 @@
 # A model's step after the export, run by Node in the same image (optimize/): the court's optimize.mjs and the light
-# Spartan's spartan.mjs. Each makes the exported GLB lighter and writes its phone copy beside it; neither ever fails the
-# model it is given: whatever goes wrong, the plain GLB stays (and no phone copy).
+# Spartan's spartan.mjs, each making the exported GLB lighter and writing its phone copy beside it; and pictures.mjs over
+# every Spartan model of a run. None ever fails the model it is given: whatever goes wrong, the plain GLB stays (and no
+# phone copy).
 from pathlib import Path
+from types import SimpleNamespace
 
 # What a step may take
 SECONDS = 180
@@ -41,3 +43,22 @@ def run_step(run, command, target, files, prefix, skip=None, phone=None):
             except Exception:  # noqa: BLE001 nothing half-written to remove
                 pass
         return [failed(prefix, f"{type(e).__name__}: {e}")]
+
+
+def pack_pictures(run, command, paths, files):
+    """The pictures step (optimize/pictures.mjs, `command`) over the models of one run that were written: together, as
+    they mostly hold the same pictures. Each packed file takes its plain one's place (`files`: exists, replace(from, to),
+    remove), all or none: whatever goes wrong, every plain GLB stays (run_step). Returns the lines for the export's log."""
+    written = [path for path in paths if path and files.exists(path)]
+    packed = {path: path + ".pictures" for path in written}
+
+    def replace(_):
+        for path, made in packed.items():
+            files.replace(made, path)
+
+    def remove(_):
+        for made in packed.values():
+            files.remove(made)
+
+    each = SimpleNamespace(exists=lambda _: all(files.exists(made) for made in packed.values()), replace=replace, remove=remove)
+    return run_step(run, [*command, *written], None, each, "ISR_PICTURES")

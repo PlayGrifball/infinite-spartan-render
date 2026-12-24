@@ -45,7 +45,7 @@ export function readGlb(bytes) {
 }
 
 /** `bytes` with as many `fill` after them as make their length a multiple of 4. */
-const padded = (bytes, fill = 0) => (bytes.length % 4 ? Buffer.concat([bytes, Buffer.alloc(4 - (bytes.length % 4), fill)]) : bytes);
+export const padded = (bytes, fill = 0) => (bytes.length % 4 ? Buffer.concat([bytes, Buffer.alloc(4 - (bytes.length % 4), fill)]) : bytes);
 
 export function writeGlb(json, bin) {
   const text = padded(Buffer.from(JSON.stringify(json)), 0x20), data = padded(bin);
@@ -66,10 +66,10 @@ export function packCoordinates(floats) {
 
 /** A PNG as lossless WebP, the colour under see-through pixels kept too; null when that is no smaller, when WebP
  *  would not hold all of it (it has 8 bits a channel), or when it cannot be read (it then stays as it is). */
-export async function losslessWebp(png) {
+export async function losslessWebp(png, effort = EFFORT) {
   const BITS_AT = 24; // in a PNG's header
   if (png[BITS_AT] > 8) return null;
-  const webp = await sharp(png).webp({ lossless: true, exact: true, effort: EFFORT }).toBuffer().catch(() => null);
+  const webp = await sharp(png).webp({ lossless: true, exact: true, effort }).toBuffer().catch(() => null);
   return webp && webp.length < png.length ? webp : null;
 }
 
@@ -278,7 +278,7 @@ function packMeshes(json, reader, writer, accessors) {
 }
 
 /** `work` done on each of the `list`, AT_ONCE at a time; what each gave, in order. */
-async function mapSome(list, work) {
+export async function mapSome(list, work) {
   const out = new Array(list.length), left = list.entries();
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (const [i, item] of left) out[i] = await work(item, i);
@@ -304,13 +304,8 @@ async function packAddresses(value, made = new Map()) {
 }
 const PNG_ADDRESS = 'data:image/png;base64,';
 
-/** Puts the pictures in the writer, a PNG as WebP when smaller. Two alike stay two: a viewer may let go of one (its
- *  swatches, once they are stacked) while it still shows the other. */
-async function packImages(json, reader, writer) {
-  if (!json.images) return 0;
-  const stored = json.images.map(({ bufferView }) => (bufferView === undefined ? null : reader.stored(bufferView)));
-  const smaller = await mapSome(stored, (bytes, i) => (bytes && json.images[i].mimeType === 'image/png' ? losslessWebp(bytes) : null));
-  json.images = json.images.map((image, i) => (stored[i] ? { ...image, mimeType: smaller[i] ? 'image/webp' : image.mimeType, bufferView: writer.plain({}, smaller[i] ?? stored[i]) } : image));
+/** The textures whose picture `smaller` holds as WebP say so, and the file that a viewer must know it. How many pictures. */
+export function webpTextures(json, smaller) {
   for (const texture of json.textures ?? []) {
     if (!smaller[texture.source]) continue;
     texture.extensions = { ...texture.extensions, [WEBP]: { source: texture.source } };
@@ -319,6 +314,16 @@ async function packImages(json, reader, writer) {
   const webps = smaller.filter(Boolean).length;
   if (webps) for (const key of ['extensionsUsed', 'extensionsRequired']) json[key] = [...new Set([...(json[key] ?? []), WEBP])];
   return webps;
+}
+
+/** Puts the pictures in the writer, a PNG as WebP when smaller. Two alike stay two: a viewer may let go of one (its
+ *  swatches, once they are stacked) while it still shows the other. */
+async function packImages(json, reader, writer) {
+  if (!json.images) return 0;
+  const stored = json.images.map(({ bufferView }) => (bufferView === undefined ? null : reader.stored(bufferView)));
+  const smaller = await mapSome(stored, (bytes, i) => (bytes && json.images[i].mimeType === 'image/png' ? losslessWebp(bytes) : null));
+  json.images = json.images.map((image, i) => (stored[i] ? { ...image, mimeType: smaller[i] ? 'image/webp' : image.mimeType, bufferView: writer.plain({}, smaller[i] ?? stored[i]) } : image));
+  return webpTextures(json, smaller);
 }
 
 /** The accessors nothing packed names any more left out, and the others' views copied as they are stored. */
