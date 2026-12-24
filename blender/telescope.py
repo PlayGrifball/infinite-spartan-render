@@ -134,8 +134,12 @@ def coated(bpy, mesh, axes, layer, own, grime):
         return _shared(shares, values[source]).reshape(-1, values.shape[-1])
 
     found, corners = numpy.unique(numpy.round(remapped(carried(places), axes), 6), axis=0, return_inverse=True)
+    corners = corners.reshape(-1, 3)
+    # A triangle with two corners on one place covers nothing, and Blender 5.0.1 crashes when a mesh with one is given normals
+    whole = (corners != numpy.roll(corners, 1, axis=1)).all(axis=1)
+    corners, source, shares, long = corners[whole], source[whole], shares[whole], long[whole]
     made = bpy.data.meshes.new(mesh.name)
-    made.from_pydata(found.tolist(), [], corners.reshape(-1, 3).tolist())
+    made.from_pydata(found.tolist(), [], corners.tolist())
     for material in mesh.materials:
         made.materials.append(material)
     made.polygons.foreach_set("material_index", retile._numbers(mesh.polygons, "material_index", 1, numpy.int32)[polygons][source])
