@@ -158,22 +158,3 @@ def test_a_scaled_objects_grime_is_read_through_its_own_set_stretched_about_the_
     retile.apply(plain, "UV0", (2.0, 3.0, 1.0))
     assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, plain.uv_layers["UV0"].data.rows) and list(plain.uv_layers) == ["UV0", "UV1"]
 
-
-def test_corners_moved_by_one_scale_repeat_their_swatches_as_far_as_they_moved():
-    positions = numpy.array([[0.0, 0.0, 0.0], [0.0, 16.0, 0.0], [-16.0, 0.0, 0.0]])
-    uvs = numpy.array([[20.0, 0.0], [36.0, 0.0], [20.0, 16.0]])
-    followed = retile.followed(positions, positions * (0.72, 0.97, 1.0), uvs, [0], [3])
-    assert numpy.allclose(followed, [[20.0, 0.0], [20.0 + 16.0 * 0.97, 0.0], [20.0, 16.0 * 0.72]])
-
-
-def test_a_corner_that_moves_takes_its_swatches_as_far_and_one_that_stays_keeps_them():
-    # u along x, two repeats to a unit: the far corner moved 3 units on is 6 repeats on; a move off the face changes nothing
-    positions, uvs = face((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), repeats=2.0)
-    moved = positions + numpy.array([[0.0, 0.0, 0.0], [3.0, 0.0, 5.0], [0.0, 0.0, 0.0]])
-    assert numpy.allclose(retile.followed(positions, moved, uvs, [0], [3]), uvs + [[0.0, 0.0], [6.0, 0.0], [0.0, 0.0]])
-
-
-def test_a_face_without_area_in_its_uv_set_is_not_followed():
-    positions = numpy.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-    uvs = numpy.full((3, 2), 0.25)
-    assert numpy.allclose(retile.followed(positions, positions * 3.0, uvs, [0], [3]), uvs)

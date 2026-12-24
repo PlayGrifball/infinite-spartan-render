@@ -748,9 +748,9 @@ def coatings_worn(obj):
 def build_telescoping(objects):
     """The telescoping objects (forge.PIECES) get a mesh of their own, built as the game builds them: the corner
     pieces at the model's size, what lies between stretched (telescope.apply), and the object itself no longer
-    scaled. One that wears a coating has its UV0 carried along, as a scaled object's is, and its layer for the
-    grime (retile_scaled, which then leaves it alone: it has no scale). Objects of one mesh and one build share the
-    new mesh. How many were built."""
+    scaled. One that wears a coating is cut where the pieces meet, its UV0 read as the game reads it on each, with
+    its layer for the grime (telescope.coated; retile_scaled then leaves it alone: it has no scale). Objects of one mesh
+    and one build share the new mesh. How many were built."""
     made = {}
     for obj in objects:
         axes = obj.get(forge.PIECES) if obj.type == "MESH" else None
@@ -758,12 +758,16 @@ def build_telescoping(objects):
             continue
         axes = tuple(float(value) for value in axes)
         worn = coatings_worn(obj)
-        grime = infinite_coating.GRIME_UV if worn else None
         key = (obj.data.name, axes, bool(worn))
         if key not in made:
             shared = obj.data.name
-            mesh = made[key] = obj.data.copy()
-            telescope.apply(mesh, [axes[i:i + 4] for i in range(0, 12, 4)], infinite_coating.UV if worn else None, infinite_coating.FORGE_UV, grime)
+            sizes = [axes[i:i + 4] for i in range(0, 12, 4)]
+            if worn:
+                mesh = telescope.coated(bpy, obj.data, sizes, infinite_coating.UV, infinite_coating.FORGE_UV, infinite_coating.GRIME_UV)
+            else:
+                mesh = obj.data.copy()
+                telescope.apply(mesh, sizes)
+            made[key] = mesh
             if shared in coated_meshes:
                 coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
         obj.data = made[key]

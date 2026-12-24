@@ -531,8 +531,10 @@ whose tag has a flat face to read it from; other axes and objects stay about the
 give the band between the corner pieces, the object gets a mesh of its own, built as the game builds it
 (`forge.pieces`, `blender/telescope.py`): along each axis, what lies below the band moves with the low corners and
 what lies above it with the high ones, both at the model's size, and only the band stretches, so a trim along an edge
-keeps its width; a coated one's UV0 is carried along (`retile.followed`), repeating its swatches as a scaled
-object's are. An object shows its model in the version its variant names, region by
+keeps its width. A coated one is cut where the pieces meet, and its swatches and grime are read on each piece by
+that piece's own scale (`telescope.coated`), with the rounding of the game's stored tangents copied on purpose: on the
+edge pieces of the blocks under a court's walls it repeats the panels about twice as densely upward as they were made
+to, the fine grain one sees there in the game. An object shows its model in the version its variant names, region by
 region, as the game's model tags have it (`blender/versions.json`, `forge.parts`): a model holds all of them (a rock's every
 biome, a truck whole and wrecked, a lamp in three dresses), one inside another. Blockers (invisible walls: the meshes whose materials are all Ekur's blocker materials, and every object of
 Forge's Blockers category) are left out; a mesh with a blocker material beside others is placed with that part
