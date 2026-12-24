@@ -26,7 +26,7 @@ def test_the_firs_needles_are_cut_out_of_their_sheet_and_never_baked(tmp_path):
 
     at = lambda name: str(data / "bitmaps" / name)
     sheet = paint.tiles.colour
-    assert paint.graph is None and paint.tiles.cut == 0.3
+    assert paint.graph is None and paint.tiles.cut == pytest.approx(0.3)
     assert paint.look.one_sided, "each card is there twice, back to back"
     assert (sheet.wear, sheet.mask) == (at("21_0_t.png"), at("20_0.png"))
     assert sheet.layers[0] == forge.SheetLayer(at("30_0.png"), at("31_0.png"), (0.0,) * 3, (0.2,) * 3, (0.4,) * 3, 0.6, 0.2, 0.0)

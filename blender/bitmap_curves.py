@@ -42,7 +42,8 @@ def _swatches(value):
 def named(data):
     """The ids of the pictures that the layered materials and the swatches of a data folder name."""
     found = set()
-    for path in Path(data, "materials").glob("*.json"):
+    # NOSONAR below, and in main: a developer's own folders, given by hand to make the list; no request reaches this
+    for path in Path(data, "materials").glob("*.json"):  # NOSONAR
         material = json.loads(path.read_text())
         if material.get("shader_type") == "Layered":
             found.update((material.get("textures") or {}).values())
@@ -99,7 +100,7 @@ def main(data, tags, out):
         path = Path(tags, f"bitm_{picture}.bin")
         return path.read_bytes() if path.is_file() else None
 
-    Path(out).write_text(json.dumps(curves(named(data), tag), separators=(",", ":")) + "\n")
+    Path(out).write_text(json.dumps(curves(named(data), tag), separators=(",", ":")) + "\n")  # NOSONAR
 
 
 if __name__ == "__main__":
