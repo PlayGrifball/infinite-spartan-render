@@ -1677,7 +1677,7 @@ public class WorkQueueTests
         queue.TryAdd(Court("c1"), WorkClass.Court);
         queue.TryAdd(Job("a1"), WorkClass.Asked);
         queue.TryAdd(Job("b2"), WorkClass.Background);
-        queue.TryAdd(new QueuedAnimations("n1", new AnimationsJob("hammer", false), default, null), WorkClass.Animations);
+        queue.TryAdd(new QueuedAnimations("n1", new AnimationsJob("hammer", false), null, default, null), WorkClass.Animations);
         queue.TryAdd(Job("a2"), WorkClass.Asked);
 
         var taken = Enumerable.Range(0, 7).Select(_ => queue.Take()?.Id).ToList();
