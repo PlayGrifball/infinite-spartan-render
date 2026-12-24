@@ -78,34 +78,42 @@ function largestScale(node) {
   return most * Math.max(...node.getWorldScale().map(Math.abs));
 }
 
+/** Where a primitive's vertices are, and beside each what a turned surface shows: its normal and its picture's place. */
+function verticesOf(primitive) {
+  const position = primitive.getAttribute('POSITION'), count = position.getCount(), element = [];
+  const places = new Float32Array(count * 3), looks = new Float32Array(count * 5);
+  const read = (attribute, size, into, stride, at) => {
+    if (attribute) for (let i = 0; i < count; i++) into.set(attribute.getElement(i, element).slice(0, size), i * stride + at);
+  };
+  read(position, 3, places, 3, 0);
+  read(primitive.getAttribute('NORMAL'), 3, looks, 5, 0);
+  read(primitive.getAttribute('TEXCOORD_0'), 2, looks, 5, 3);
+  return { places, looks, count };
+}
+
+/** A primitive with as few triangles as keep its surface within the error, drawn `scale` times as large as it is. */
+function lighter(document, primitive, scale) {
+  const { places, looks, count } = verticesOf(primitive), corners = new Uint32Array(primitive.getIndices().getArray());
+  const error = Math.min(1, SHAPE_ERROR / (MeshoptSimplifier.getScale(places, 3) * scale));
+  const [kept] = MeshoptSimplifier.simplifyWithAttributes(corners, places, 3, looks, 5, [NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT, PICTURE_WEIGHT, PICTURE_WEIGHT], null, 0, error, []);
+  // A shape smaller than the error would be gone
+  if (!kept.length || kept.length === corners.length) return;
+  primitive.setIndices(document.createAccessor().setType('SCALAR').setBuffer(document.getRoot().listBuffers()[0]).setArray(count > 65535 ? kept : new Uint16Array(kept)));
+  compactPrimitive(primitive);
+}
+
 /** Fewer triangles for a phone in the shapes that stand only far from the court (the instanced ones): none of their
  *  surface moves more than SHAPE_ERROR, their normals and pictures weighed too. Sigma Stadium's 10.9 million triangles
  *  become 5.3 million. Returns the triangles of those shapes, before and after. */
 export async function lighterShapes(document) {
   await MeshoptSimplifier.ready;
-  const sizes = new Map(), buffer = document.getRoot().listBuffers()[0];
-  let before = 0, after = 0;
-  for (const node of document.getRoot().listNodes())
-    if (node.getMesh() && node.getExtension('EXT_mesh_gpu_instancing')) sizes.set(node.getMesh(), Math.max(sizes.get(node.getMesh()) ?? 0, largestScale(node)));
-  for (const [mesh, scale] of sizes)
-    for (const primitive of mesh.listPrimitives()) {
-      const position = primitive.getAttribute('POSITION'), normal = primitive.getAttribute('NORMAL'), uv = primitive.getAttribute('TEXCOORD_0'), count = position.getCount();
-      const places = new Float32Array(count * 3), looks = new Float32Array(count * 5), element = [];
-      for (let i = 0; i < count; i++) {
-        places.set(position.getElement(i, element).slice(0, 3), i * 3);
-        if (normal) looks.set(normal.getElement(i, element).slice(0, 3), i * 5);
-        if (uv) looks.set(uv.getElement(i, element).slice(0, 2), i * 5 + 3);
-      }
-      const corners = new Uint32Array(primitive.getIndices().getArray()), size = MeshoptSimplifier.getScale(places, 3) * scale;
-      const [kept] = MeshoptSimplifier.simplifyWithAttributes(corners, places, 3, looks, 5, [NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT, PICTURE_WEIGHT, PICTURE_WEIGHT], null, 0, Math.min(1, SHAPE_ERROR / size), []);
-      before += corners.length / 3;
-      after += (kept.length || corners.length) / 3;
-      // A shape smaller than the error would be gone
-      if (!kept.length || kept.length === corners.length) continue;
-      primitive.setIndices(document.createAccessor().setType('SCALAR').setBuffer(buffer).setArray(count > 65535 ? kept : new Uint16Array(kept)));
-      compactPrimitive(primitive);
-    }
-  return { before, after };
+  const sizes = new Map();
+  for (const node of document.getRoot().listNodes().filter((n) => n.getMesh() && n.getExtension('EXT_mesh_gpu_instancing')))
+    sizes.set(node.getMesh(), Math.max(sizes.get(node.getMesh()) ?? 0, largestScale(node)));
+  const triangles = () => [...sizes.keys()].flatMap((mesh) => mesh.listPrimitives()).reduce((sum, p) => sum + p.getIndices().getCount() / 3, 0);
+  const before = triangles();
+  for (const [mesh, scale] of sizes) for (const primitive of mesh.listPrimitives()) lighter(document, primitive, scale);
+  return { before, after: triangles() };
 }
 
 /** Of 100. Sigma Stadium's floor from 2 m with its coating's pictures so: the frame changes by 0.9 of 255, no pixel by 24. */
