@@ -434,7 +434,8 @@ def lit(image):
 
 def bake(mesh, slots, side, glow, work=None):
     """The pictures of a mesh whose slots {slot: forge.Graph} show Ekur's graphs: its colours, when it gives off light its
-    emission, and when it is metal in some places only its occlusion, roughness and metal, by the Principled input each feeds. The mesh gets its bake coordinates the first time."""
+    emission, and when it is metal in some places only its occlusion, roughness and metal, by the Principled input each
+    feeds. The mesh gets its bake coordinates the first time."""
     data = mesh.data
     if mesh.name not in unwrapped:
         unwrapped.add(mesh.name)
@@ -451,13 +452,7 @@ def bake(mesh, slots, side, glow, work=None):
     select_only(mesh)
     pictures = {}
     uneven = any(graph.uneven for graph in slots.values())
-    # Ekur darkens the colours by the wear picture's occlusion. Where that has a picture of its own, it is the lights' alone,
-    # as in the game: under the thickest grime it is none at all, and the grime's colour would be black
-    restore = rig.occlusion_off([slot.material.node_tree for slot in mesh.material_slots]) if uneven else (lambda: None)
-    try:
-        rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({COLOUR: bake_pass(mesh, "DIFFUSE", "sRGB", side, work or side)}))
-    finally:
-        restore()
+    pictures[COLOUR] = bake_colour(mesh, side, work or side, uneven)
     if glow:
         emission = []
         rig.bake_alone(bpy.data.objects, mesh, lambda: emission.append(bake_pass(mesh, "EMIT", "sRGB", side, work or side)))
@@ -468,6 +463,19 @@ def bake(mesh, slots, side, glow, work=None):
     if uneven:
         pictures[ROUGH] = bake_surface(mesh, side, work or side)
     return pictures
+
+
+def bake_colour(mesh, side, work, uneven):
+    """A mesh's colours. Ekur darkens them by the wear picture's occlusion. Where that has a picture of its own (`uneven`:
+    bake_surface), it is the lights' alone, as in the game: under the thickest grime it is none at all, and the grime's
+    colour would be black."""
+    made = []
+    restore = rig.occlusion_off([slot.material.node_tree for slot in mesh.material_slots]) if uneven else (lambda: None)
+    try:
+        rig.bake_alone(bpy.data.objects, mesh, lambda: made.append(bake_pass(mesh, "DIFFUSE", "sRGB", side, work)))
+    finally:
+        restore()
+    return made[0]
 
 
 def bake_surface(mesh, side, work):

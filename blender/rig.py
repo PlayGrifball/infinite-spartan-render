@@ -12,6 +12,9 @@ from pathlib import Path
 
 import numpy
 
+# The Principled inputs of a material's own light
+EMISSION_COLOUR, EMISSION_STRENGTH = "Emission Color", "Emission Strength"
+
 # Pieces the game's data does not give a permutation of their own: shoulder pads are attachments linked into their
 # region's collection, and chest, wrist, hip and helmet attachments sit in the core's [ATTACHMENTS] collection. All of
 # them carry the same placeholder ids, so what tells them apart is the object's name.
@@ -987,8 +990,8 @@ def plain_blade_material(material):
     out_node = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
     bsdf.inputs["Base Color"].default_value = (0.0, 0.0, 0.0, 1.0)
-    bsdf.inputs["Emission Color"].default_value = (0.55, 0.8, 1.0, 1.0)
-    bsdf.inputs["Emission Strength"].default_value = 1.0
+    bsdf.inputs[EMISSION_COLOUR].default_value = (0.55, 0.8, 1.0, 1.0)
+    bsdf.inputs[EMISSION_STRENGTH].default_value = 1.0
     bsdf.inputs["Alpha"].default_value = 0.6
     nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
     material.surface_render_method = "BLENDED"
@@ -1052,7 +1055,7 @@ def metallic_as_emission(trees):
     # its emission, at strength 1. Returns the function that puts its own emission back.
     saved = []
     for tree, node in _principled(trees):
-        metallic, colour, strength = node.inputs["Metallic"], node.inputs["Emission Color"], node.inputs["Emission Strength"]
+        metallic, colour, strength = node.inputs["Metallic"], node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH]
         colour_links = _into(tree, colour)
         saved.append((tree, colour, colour.default_value, [link.from_socket for link in colour_links], strength, strength.default_value))
         for link in colour_links:
@@ -1081,38 +1084,53 @@ def surface_as_emission(trees):
     """For one EMIT bake, every Principled BSDF of a court's materials shows as its emission, at strength 1 whatever feeds
     that: red the occlusion of its wear picture (the "ASG Texture" its group is given; none without one), green its
     roughness, blue its metal. Returns the function that puts all of it back."""
-    undo = []
-    for tree, node in _principled(trees):
-        colour, strength = node.inputs["Emission Color"], node.inputs["Emission Strength"]
-        fed = [(socket, link.from_socket) for socket in (colour, strength) for link in _into(tree, socket)]
-        for socket in (colour, strength):
-            for link in _into(tree, socket):
-                tree.links.remove(link)
-        made = [tree.nodes.new("ShaderNodeCombineColor")]
-        undo.append((tree, strength, strength.default_value, fed, made))
-        strength.default_value = 1.0
-        shown = made[0].inputs
-        shown["Red"].default_value = 1.0
-        wear = next((out for source in tree.nodes if source.type == "GROUP_INPUT" for out in source.outputs if out.name == "ASG Texture"), None)
-        if wear is not None:
-            made.append(tree.nodes.new("ShaderNodeSeparateColor"))
-            tree.links.new(wear, made[1].inputs["Color"])
-            tree.links.new(made[1].outputs["Red"], shown["Red"])
-        for channel, name in (("Green", "Roughness"), ("Blue", "Metallic")):
-            shown[channel].default_value = node.inputs[name].default_value
-            for link in _into(tree, node.inputs[name]):
-                tree.links.new(link.from_socket, shown[channel])
-        tree.links.new(made[0].outputs["Color"], colour)
+    undo = [_show_surface(tree, node) for tree, node in _principled(trees)]
 
     def restore():
-        for tree, strength, value, fed, made in undo:
-            for node in made:
-                tree.nodes.remove(node)
-            strength.default_value = value
-            for socket, source in fed:
-                tree.links.new(source, socket)
+        for back in undo:
+            back()
 
     return restore
+
+
+def _show_surface(tree, node):
+    """surface_as_emission for one Principled BSDF."""
+    colour, strength = node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH]
+    fed = [(link, socket, link.from_socket) for socket in (colour, strength) for link in _into(tree, socket)]
+    value = strength.default_value
+    sources = [source for _, _, source in fed]
+    targets = [socket for _, socket, _ in fed]
+    for link, _, _ in fed:
+        tree.links.remove(link)
+    strength.default_value = 1.0
+    made = [tree.nodes.new("ShaderNodeCombineColor")]
+    shown = made[0].inputs
+    shown["Red"].default_value = 1.0
+    wear = _wear(tree)
+    if wear is not None:
+        made.append(tree.nodes.new("ShaderNodeSeparateColor"))
+        tree.links.new(wear, made[1].inputs["Color"])
+        tree.links.new(made[1].outputs["Red"], shown["Red"])
+    for channel, name in (("Green", "Roughness"), ("Blue", "Metallic")):
+        shown[channel].default_value = node.inputs[name].default_value
+        for link in _into(tree, node.inputs[name]):
+            tree.links.new(link.from_socket, shown[channel])
+    tree.links.new(made[0].outputs["Color"], colour)
+
+    def back():
+        for extra in made:
+            tree.nodes.remove(extra)
+        strength.default_value = value
+        for source, socket in zip(sources, targets):
+            tree.links.new(source, socket)
+
+    return back
+
+
+def _wear(tree):
+    """The wear picture a group of Ekur's layered shader is given, as its own nodes read it; None in another tree."""
+    given = [out for source in tree.nodes if source.type == "GROUP_INPUT" for out in source.outputs]
+    return next((out for out in given if out.name == "ASG Texture"), None)
 
 
 def occlusion_off(trees):
