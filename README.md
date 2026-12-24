@@ -1020,6 +1020,20 @@ court's extras `environment.teamBanners` (each banner's place, team, marker and 
 `#8/#0` field 8) and, with `environment_dump.py --banner <probe tags folder>`, the level environment's `teamBanner`: the
 sprites' sizes, light and pixel shaders' numbers, and their pictures. The module says what of it is read and what is inferred.
 
+**Birds.** The Forge object "Birds Distant" (`-1542820153`) plays one particle system (effe `-1324560775`, prt3
+`1325925273`): flocks of white doves that rise from it, a few to a dozen at a time every quarter of a minute or so, each
+flying for 10 to 20 seconds through a flipbook of 16 frames (bitm `941494087`). `effects.py` gives it beside the waterfall's
+(`placedEffects`, and `effects.systems.birds` with `bursts`, when the `--effects` folder holds the flipbook's tag). Their push
+(`acceleration`) is in the game's axes and follows the game's wander function, read from the particle update shader: with
+`p = frac(phase + age)`, `1 + 0.5 (sin(pi p) cos(2 pi p) + 0.5 (cos(2 pi p / 7) cos(8 pi p) + sin(pi p / 2) cos(14 pi p)))`.
+A bird's sprite lies along its velocity, the picture's left ahead (the particle vertex shader's billboard 2, and the
+material's texture transform of -1, -1), and takes 0.3 of the camera's exposure (`exposureAmount`). Left out: the
+optical-flow map its frames blend by (`-1278115711`).
+
+**Soft edges.** These particles fade out where something solid stands close behind them: alpha x saturate((the depth behind -
+their own) / (`depthFade` x the FX scale)), the material's `DepthFadeRange` in game units (the streaks' is `depthFadeRange`
+among their material's constants).
+
 **Waterfall.** A map's waterfall is Forge effect objects: "Steam Falling Large Unlit" (`1694480405`, effect
 `-590121296`, prt3 `208083685`) stacked down a cliff, and "Water Tubulent Splashes 4x16" (`-106979345`, effect
 `807061757`, prt3 `-1301286196`) at its foot. `effects.py` gives the court's extras `environment.placedEffects`: each
