@@ -23,6 +23,17 @@ def test_a_job_without_a_radius_is_the_whole_map():
     assert forge.near((1e5, -1e5, 0.0), math.inf)
 
 
+def test_the_light_probes_file_is_read_from_the_job_when_it_has_one():
+    assert forge.read_light_probes(json.dumps({"Map": "m", "LightProbes": "maps/a.mvar.lightprobes"})) == "maps/a.mvar.lightprobes"
+    assert forge.read_light_probes(json.dumps({"Map": "m", "LightProbes": None})) is None
+    assert forge.read_light_probes(json.dumps({"Map": "m"})) is None
+
+
+def test_a_place_in_the_file_is_taken_back_to_engine_units():
+    place = forge.to_viewer((12.5, -30.0, 50.0))
+    assert [sum(a * b for a, b in zip(row, place)) for row in forge.from_viewer()] == pytest.approx([12.5, -30.0, 50.0])
+
+
 @pytest.mark.parametrize("job", [{"Radius": 30}, {"Map": "", "Radius": 30}, {"Map": "m", "Radius": 0}, {"Map": "m", "Radius": -1}])
 def test_a_job_without_a_map_or_with_a_radius_not_above_zero_is_refused(job):
     with pytest.raises(ValueError):

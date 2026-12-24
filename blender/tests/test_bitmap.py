@@ -169,3 +169,35 @@ def test_a_smaller_mip_is_read_from_the_resource_chunk_of_its_size():
     assert picture[0, 0].tolist() == [0, 0, 255, 255]
     with pytest.raises(ValueError):
         bitmap.decode(tag, [big], mip=1)
+
+
+def with_pixel_section(tag, size):
+    """A tag whose header says how big its pixel section is, as the game's own do (the last of its four section sizes)."""
+    raw = bytearray(tag)
+    struct.pack_into("<I", raw, 24 + 11 * 4, size)
+    return bytes(raw)
+
+
+def test_the_pixels_start_where_the_tags_pixel_section_does_not_by_counting_mips_back_from_its_end():
+    # 8 x 4: two blocks, white then black, and the smaller mips: the game stores one more than its count says
+    white, black = struct.pack("<HHI", 0xFFFF, 0xFFFF, 0), struct.pack("<HHI", 0, 0, 0)
+    pixels = white + black + black * 3
+    tag = with_pixel_section(bitmap_tag(8, 4, bitmap.BC1, 3, pixels), len(pixels))
+
+    picture = bitmap.decode(tag)
+
+    assert picture[0, :, 0].tolist() == [255] * 4 + [0] * 4
+
+
+def test_an_arrays_layers_start_with_its_pixel_section_too(monkeypatch):
+    monkeypatch.setattr(bitmap.bc7, "decode", lambda data, width, height: data)
+    layers = [bytes([n]) * 16 for n in (1, 2, 3)]
+    pixels = b"".join(layers) + bytes([9]) * 16 * 6
+    tag = with_pixel_section(bitmap_tag(4, 4, bitmap.BC7, 2, pixels, depth=3, kind=3), len(pixels))
+
+    assert bitmap.decode_layers(tag) == layers
+
+
+def test_a_pixel_section_too_small_for_its_mips_is_refused():
+    with pytest.raises(ValueError):
+        bitmap.decode(with_pixel_section(bitmap_tag(8, 4, bitmap.BC1, 1, bytes(64)), 8))

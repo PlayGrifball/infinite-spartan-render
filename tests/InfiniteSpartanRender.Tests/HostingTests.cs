@@ -106,7 +106,7 @@ public class HostingTests
         ["CatalogPose"] = "name:string stance:integer weapon:string?",
         ["CatalogRegion"] = "key:string kind:string pieces:CatalogPiece[] region:integer",
         ["CatalogWeapon"] = "coatings:string[] coreType:string? name:string tags:integer[]",
-        ["CourtRequest"] = "draco:boolean map:string? radius:number?",
+        ["CourtRequest"] = "draco:boolean lightProbes:string? map:string? radius:number?",
         ["CourtResponse"] = "error:string? id:string models:integer? objects:integer? placed:integer? skipped:integer? state:string",
         ["ErrorResponse"] = "error:string",
         ["JobResponse"] = "id:string output:string state:string",

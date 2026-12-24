@@ -2,9 +2,11 @@
 as the dump tool's probe writes it (header included). Pure; environment_dump.py calls it.
 
 The tag's layout is TheHaloArchive/TagStructs' Structs/bitm.xml (BitmapGroup, its "bitmaps" block at 0xD4 of
-BitmapData elements: width @0, height @2, format @8, mipmap count @0xC). The pixels are the tag's last bytes, every
-mip of the first bitmap from the largest down (checked on the beam's picture, bitm -1520873208: read the other way
-round its rows break apart at the mip edges). A bigger bitmap keeps its pixels in resource chunks of its own instead
+BitmapData elements: width @0, height @2, format @8, mipmap count @0xC). The pixels are the tag's last section, whose
+size its header gives: every mip of the first bitmap from the largest down, often one more of them than its count says
+(counted back from the tag's end by that count, such a picture began one smallest mip too early: 36 pixels of 512
+sideways in an array of nine, and a round glow of the beam a tenth of its height off its middle). Largest first is checked on the beam's picture, bitm -1520873208: read the other way
+round its rows break apart at the mip edges. A bigger bitmap keeps its pixels in resource chunks of its own instead
 (the dump tool's probe writes them beside the tag as <tag>_resource_<n>.bin): one chunk a mip from the mip tail up, so
 the largest mip is the chunk of exactly its size.
 
@@ -19,6 +21,8 @@ import bc7
 from dws import TagFile
 
 BITMAPS = 0xD4
+# The header's word with the size of the tag's last section, its pixels (0 in a tag without them)
+PIXEL_SECTION = 0x44
 BC1, BC3, R16_UNORM_RRR0, BC5_SNORM, BC7 = 14, 16, 32, 39, 49  # BitmapFormat: bc1_unorm (dxt1), bc3_unorm (dxt5), r16_unorm_rrr0 (L16), bc5_snorm (dxn), bc7_unorm
 BYTES_PER_BLOCK = {BC1: 8, BC3: 16, BC5_SNORM: 16, BC7: 16}
 BYTES_PER_PIXEL = {R16_UNORM_RRR0: 2}
@@ -137,6 +141,17 @@ def decode_bc5_snorm(block_bytes, width, height):
     return picture[:height, :width]
 
 
+def pixels_at(data, total):
+    """Where the pixels start, for a bitmap whose mips by its count take `total` bytes: at the tag's pixel section (the
+    last of the four section sizes in its header), else, for a tag that says no size, that far from its end.
+    ValueError when what there is does not hold them."""
+    section = struct.unpack_from("<I", data, PIXEL_SECTION)[0]
+    start = len(data) - (section or total)
+    if start < 0 or 0 < section < total:
+        raise ValueError("the tag does not hold every mip")
+    return start
+
+
 def layers(data):
     """How many pictures the first bitmap holds: a 2D array's layers (its depth byte @4, type 3 @6), else 1."""
     tag = TagFile(data)
@@ -149,7 +164,7 @@ def layers(data):
 
 def decode_layers(data):
     """Every layer of a 2D array bitmap (a flipbook's frames) at its largest mip, as uint8 RGBA (height, width, 4) each.
-    The pixels are the tag's last bytes, mip by mip from the largest, each mip every layer in turn (checked on the
+    The pixels are the tag's last section, mip by mip from the largest, each mip every layer in turn (checked on the
     steam's flipbook, bitm 631483598: read layer by layer its frames break into pieces). BC7 only."""
     width, height, fmt, mips = describe(data)
     count = layers(data)
@@ -157,9 +172,7 @@ def decode_layers(data):
         raise ValueError(f"array bitmap format {fmt} is not read here")
     sizes = [mip_bytes(fmt, max(1, width >> m), max(1, height >> m)) for m in range(mips)]
     total = sum(sizes) * count
-    if total > len(data):
-        raise ValueError("the tag does not hold every layer")
-    tail = data[len(data) - total:]
+    tail = data[pixels_at(data, total):]
     return [bc7.decode(tail[i * sizes[0]:(i + 1) * sizes[0]], width, height) for i in range(count)]
 
 
@@ -193,9 +206,9 @@ def largest_mip(data, fmt, width, height, mips, resources=()):
         if len(chunk) == size:
             return chunk
     total = sum(mip_bytes(fmt, max(1, width >> m), max(1, height >> m)) for m in range(mips))
-    if resources or total > len(data):
+    if resources:
         raise ValueError("neither the tag nor its resource chunks hold the largest mip")
-    return data[len(data) - total:][:size]
+    return data[pixels_at(data, total):][:size]
 
 
 def decode(data, resources=(), mip=0):
