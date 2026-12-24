@@ -401,9 +401,10 @@ def coating(mesh, graph, far=False):
     return index
 
 
-def bake_pass(mesh, kind, space, side, work, margin=4):
+def bake_pass(mesh, kind, space, side, work, margin=16):
     """One bake of a mesh's materials into a new picture of `work` px a side, through its bake coordinates, scaled
-    down to `side`: texels no island of a small picture covers are not left black."""
+    down to `side`: texels no island of a small picture covers are not left black. The `margin` is wide for the islands
+    thinner than a texel, which cover none: at 4 a bevel beside a glowing plate read black, small triangles on a court's lines."""
     image = bpy.data.images.new(f"{mesh.name} {kind}", work, work, alpha=False)
     image.colorspace_settings.name = space
     trees = [slot.material.node_tree for slot in mesh.material_slots]
@@ -493,10 +494,9 @@ def bake_surface(mesh, side, work):
 
 # A rock baked whole (forge.Rock): the game's two sets of coordinates, which its pictures are read through; its
 # pictures are baked through the second (its own normal picture's, one place for each place on the rock), at
-# ROCK_WORK times the side they keep (a bake reads one texel a pixel: scaled down, the repeated layers are smooth),
-# with a margin wide enough for the smaller copies a viewer draws far off.
+# ROCK_WORK times the side they keep (a bake reads one texel a pixel: scaled down, the repeated layers are smooth).
 ROCK_UVS = rocks.UVS
-ROCK_WORK, ROCK_MARGIN = 2, 16
+ROCK_WORK = 2
 # A layer's pictures in the file, for a viewer that lays the layers itself: this side at most. The
 # game's are 2048 and 4096. A layer repeats once in 20 m to 95 m of a cliff: at 1024 the cliffs showed a half to four fifths
 # of the finest grain they have in the game, at 2048 three quarters to nine tenths
@@ -581,7 +581,7 @@ def bake_rock(mesh, slot, rock, side):
         for index, worn in enumerate(mesh.material_slots):
             worn.material = material if index == slot else blank
         for key, kind, space in passes:
-            rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({key: bake_pass(mesh, kind, space, side, side * ROCK_WORK, ROCK_MARGIN)}))
+            rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({key: bake_pass(mesh, kind, space, side, side * ROCK_WORK)}))
     rocks_baked.append((rock, pictures.pop(None)))
     return pictures
 
@@ -949,12 +949,12 @@ if not ball_only:
         print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)
 print("Environment: " + ("sun " + str(sky["sun"]["direction"]) if sky and "sun" in sky else "none"), flush=True)
 phase("export")
-OPTIMIZE = Path(__file__).resolve().parent / "optimize" / "optimize.mjs"
+OPTIMIZE = Path(__file__).resolve().parent / "optimize" / "court.mjs"
 NODE = os.environ.get("ISR_NODE", "node")
 
 
 def optimize(path):
-    """The exported GLB, made lighter by Node (optimize/optimize.mjs): instances for what only stands far from the court,
+    """The exported GLB, made lighter by Node (optimize/court.mjs): instances for what only stands far from the court,
     quantized and compressed meshes; and its phone copy beside it (post.phone_path), whose pictures are small. Never
     fails the court (forge.optimize_court): the plain GLB stays when it does, with no phone copy."""
     target = path + ".optimized"
