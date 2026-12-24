@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Document, Logger } from '@gltf-transform/core';
 import { PNG } from 'pngjs';
-import { DESKTOP_ONLY_ENVIRONMENT, HARD_LIGHT, HardLight, HardLightExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension, ROCK, Rock, RockExtension, withoutDesktopEnvironment } from './extensions.mjs';
+import { HARD_LIGHT, HardLight, HardLightExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension, ROCK, Rock, RockExtension, withoutDesktopEnvironment } from './extensions.mjs';
 import { decompose, drawCalls, farGroups, groundDistance, instanceFar, io, optimize, PHONE_SIDE, pictureSize } from './optimize.mjs';
 
 const SCRIPT = new URL('./optimize.mjs', import.meta.url).pathname;
@@ -191,17 +191,12 @@ test('with --phone, the court keeps its coatings and hard lights with their pict
   assert.ok(!(await names(phone)).some((n) => ['mask0', 'tile', 'glyphs', 'weights', 'control'].includes(n)), 'the phone copy has none of their pictures');
 });
 
-test('a phone copy leaves out the game sky, display transform, beacon effect, waterfall and stars, and keeps the rest of the environment', () => {
+test('a phone copy keeps of the environment what a phone reads, and nothing else, whatever a later step adds', () => {
   const document = new Document();
-  const scene = document.createScene('court');
-  scene.setExtras({ environment: { sun: { direction: [0, 0, 1] }, dws: {}, display: {}, beam: {}, effects: {}, stars: {}, globalCubemap: {}, nebula: {}, cloudShadows: {}, mapLighting: {} }, other: 1 });
-
-  assert.equal(withoutDesktopEnvironment(document), 8);
-
-  assert.deepEqual(scene.getExtras(), { environment: { sun: { direction: [0, 0, 1] }, mapLighting: {} }, other: 1 });
-  assert.deepEqual(DESKTOP_ONLY_ENVIRONMENT, ['dws', 'display', 'beam', 'effects', 'stars', 'globalCubemap', 'nebula', 'cloudShadows']);
-  // A scene with no environment is left as it is
-  const plain = document.createScene('plain');
-  assert.equal(withoutDesktopEnvironment(document), 0);
-  assert.deepEqual(plain.getExtras(), {});
+  const read = { sky: { zenith: [0, 0, 1] }, source: 'level', sun: { direction: [0, -1, 0] }, ambient: [1, 1, 1], scoreboard: { teams: [] } };
+  const scene = document.createScene('court').setExtras({ note: 'kept', environment: { ...read, water: { surfaces: [] }, dws: {}, lights: [], somethingNew: {} } });
+  assert.equal(withoutDesktopEnvironment(document), 4);
+  assert.deepEqual(scene.getExtras(), { note: 'kept', environment: read });
+  document.createScene('plain');
+  assert.equal(withoutDesktopEnvironment(document), 0, 'nothing more to leave out, and a scene without one is left alone');
 });

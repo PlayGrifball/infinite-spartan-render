@@ -8,7 +8,7 @@ namespace InfiniteSpartanRender;
 // What the cache's files were made with: the renderer (the Blender scripts and the Ekur commit) and the game data.
 // Render ids and the import and bake keys cover both, so files made with another renderer or other data are never
 // served again; at startup they are deleted at once instead of waiting CacheDays.
-public static class CacheGeneration
+public static partial class CacheGeneration
 {
     public const string MarkerName = "generation.json";
 
@@ -34,6 +34,47 @@ public static class CacheGeneration
 
     // The renderer part of every render id and catalog name: the scripts and the data together.
     public static string RendererKey(string scripts, string data) => Hash(scripts + "\n" + data)[..12];
+
+    // Every file that shapes what a script makes: the script, the modules beside it that it imports, theirs in turn, and
+    // the scripts and lists they name (a name in quotes: "optimize.mjs", "machines.json"), the optimisation step's pinned
+    // modules when one of its scripts is among them, and the Ekur commit. Found by reading the files, so a new module is
+    // covered once it is used. Their paths from the script's folder, in order.
+    public static IReadOnlyList<string> ScriptFiles(string script)
+    {
+        const string optimize = "optimize";
+        if (!File.Exists(script)) return [];
+        var folder = Path.GetDirectoryName(Path.GetFullPath(script))!;
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        var left = new Queue<string>([Path.GetFileName(script), "ekur.version"]);
+        while (left.TryDequeue(out var file))
+        {
+            var path = Path.Combine(folder, file);
+            if (!File.Exists(path) || !found.Add(file)) continue;
+            var python = file.EndsWith(".py", StringComparison.Ordinal);
+            if (!python && !file.EndsWith(".mjs", StringComparison.Ordinal)) continue;
+            var text = File.ReadAllText(path);
+            var names = QuotedFile().Matches(text).Select(m => m.Groups["name"].Value);
+            if (python) names = names.Concat(PythonImport().Matches(text).SelectMany(m => ModulesOf(m.Groups["names"].Value)));
+            else left.Enqueue(Path.Combine(optimize, "package-lock.json"));
+            foreach (var name in names)
+            {
+                left.Enqueue(name);
+                left.Enqueue(Path.Combine(optimize, name));
+            }
+        }
+        return [.. found];
+    }
+
+    // "a, b as c" -> a.py, b.py
+    private static IEnumerable<string> ModulesOf(string names) => names.Split(',').Select(n => n.Trim().Split(' ')[0] + ".py");
+
+    // import a, b as c    from a import b
+    [GeneratedRegex(@"^[ \t]*(?:from[ \t]+(?<names>\w+)[ \t]+import\b|import[ \t]+(?<names>\w[\w \t,]*))", RegexOptions.Multiline | RegexOptions.ExplicitCapture, 1000)]
+    private static partial Regex PythonImport();
+
+    // "machines.json"    './pack.mjs'
+    [GeneratedRegex("""["'](?:\./)?(?<name>[\w-]+\.(?:py|mjs|json))["']""", RegexOptions.ExplicitCapture, 1000)]
+    private static partial Regex QuotedFile();
 
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 

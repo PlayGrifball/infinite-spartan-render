@@ -3,7 +3,9 @@
 // (optimize.mjs packs a court and its phone copy with this before it writes them.) It works on the file itself, not
 // through gltf-transform, so what it does not name stays byte for byte as it was. It does four things:
 // 1. Welds. The export gives nearly every triangle its own three vertices; the ones that are the same in every attribute,
-//    byte for byte, become one. No position, normal or coordinate changes.
+//    byte for byte, become one. No position, normal or coordinate changes, and
+//    the triangles are drawn in the order they were, each from the corner it was: where two surfaces meet or lie in one
+//    plane, that decides which of them a pixel shows.
 // 2. Shares. The copies of a block that differ only in how often its swatches repeat (retile.py: one float coordinate
 //    set each) name one set of positions, normals, other coordinates and indices, and keep their own coordinates.
 // 3. Rounds the float coordinates to 1/65536 (packCoordinates), which lets meshopt's exponential filter pack them. A
@@ -149,51 +151,19 @@ function readPrimitive(reader, primitive) {
   return { primitive, corners: reader.indices(primitive), own, common, ownText: text(own), commonText: text(common), layout };
 }
 
-/** Each triangle of a read primitive by what its corners share with a copy's: [key, first corner turned to the front]. */
-function triangles({ corners, commonText }) {
-  const out = [];
-  for (let t = 0; t < corners.length; t += 3) {
-    const key = [0, 1, 2].map((k) => commonText[corners[t + k]]);
-    let first = 0;
-    for (const k of [1, 2]) if (key[k] < key[first]) first = k;
-    out.push([key[first] + key[(first + 1) % 3] + key[(first + 2) % 3], first]);
-  }
-  return out;
+/** Whether a copy draws the same triangles as `leader`, corner by corner in the same order, but for its own coordinates. */
+function alikeButOwn(leader, copy) {
+  if (leader.layout !== copy.layout || leader.own.length !== copy.own.length || leader.corners.length !== copy.corners.length) return false;
+  return leader.corners.every((v, c) => leader.commonText[v] === copy.commonText[copy.corners[c]]);
 }
 
-/** `copy`'s corners in the order of `leader`'s, triangle by triangle, or null when they are not the same triangles (or
- *  two of them are alike, so that which is which cannot be told). */
-export function inOrderOf(leader, copy) {
-  if (leader.layout !== copy.layout || leader.corners.length !== copy.corners.length) return null;
-  const places = new Map();
-  for (const [t, [key, first]] of triangles(copy).entries()) {
-    if (places.has(key)) return null;
-    places.set(key, [t, first]);
-  }
-  const corners = new Uint32Array(copy.corners.length);
-  for (const [t, [key, first]] of triangles(leader).entries()) {
-    const found = places.get(key);
-    if (!found) return null;
-    for (let k = 0; k < 3; k++) corners[t * 3 + ((first + k) % 3)] = copy.corners[found[0] * 3 + ((found[1] + k) % 3)];
-  }
-  return corners;
-}
-
-/** The read primitives in groups that can share: each a list of {read, corners}, corners in its first one's order. */
+/** The read primitives in groups that can share: those that differ only in their own coordinates. */
 function groupsOf(reads) {
   const groups = [];
   for (const read of reads) {
-    let joined = false;
-    if (read.own.length) {
-      for (const group of groups) {
-        const corners = group[0].read.own.length === read.own.length ? inOrderOf(group[0].read, read) : null;
-        if (!corners) continue;
-        group.push({ read, corners });
-        joined = true;
-        break;
-      }
-    }
-    if (!joined) groups.push([{ read, corners: read.corners }]);
+    const group = read.own.length ? groups.find(([first]) => alikeButOwn(first, read)) : undefined;
+    if (group) group.push(read);
+    else groups.push([read]);
   }
   return groups;
 }
@@ -201,10 +171,10 @@ function groupsOf(reads) {
 /** A group's corners as one list of vertices: those alike in every attribute of every member are one, numbered in the
  *  order they are first drawn. `source` is, for each vertex, a corner that has it. */
 export function weld(members) {
-  const numbers = new Map(), source = [];
-  const indices = new Uint32Array(members[0].corners.length);
+  const numbers = new Map(), source = [], [first] = members;
+  const indices = new Uint32Array(first.corners.length);
   for (let c = 0; c < indices.length; c++) {
-    const key = members[0].read.commonText[members[0].corners[c]] + members.map(({ read, corners }) => read.ownText[corners[c]]).join('');
+    const key = first.commonText[first.corners[c]] + members.map(({ corners, ownText }) => ownText[corners[c]]).join('');
     let number = numbers.get(key);
     if (number === undefined) {
       number = source.length;
@@ -214,15 +184,6 @@ export function weld(members) {
     indices[c] = number;
   }
   return { indices, source };
-}
-
-/** Welded triangles in the order that packs smallest, and their vertices in the order those first draw them. */
-export function ordered({ indices, source }) {
-  const list = indices.slice();
-  const [remap, count] = MeshoptEncoder.reorderMesh(list, true, true);
-  const moved = new Array(count);
-  source.forEach((corner, i) => { if (remap[i] !== 0xffffffff) moved[remap[i]] = corner; });
-  return { indices: list, source: moved };
 }
 
 /** The new file's buffer views and its bytes. */
@@ -267,18 +228,13 @@ class Writer {
     return this.compressed({ target: 34962, byteStride: stride }, { count: vertices.length, stride, mode: 'ATTRIBUTES', filter }, Buffer.from(MeshoptEncoder.encodeGltfBuffer(out, vertices.length, stride, 'ATTRIBUTES')));
   }
 
+  /** Indices as meshopt's plain sequence, not its triangles: that one is smaller, but may begin a triangle at another corner. */
   triangles(indices, wide) {
     const list = wide ? indices : Uint16Array.from(indices), stride = wide ? 4 : 2;
     const bytes = new Uint8Array(list.buffer, list.byteOffset, list.byteLength);
-    return this.compressed({ target: 34963 }, { count: list.length, stride, mode: 'TRIANGLES', filter: 'NONE' }, Buffer.from(MeshoptEncoder.encodeGltfBuffer(bytes, list.length, stride, 'TRIANGLES')));
+    return this.compressed({ target: 34963 }, { count: list.length, stride, mode: 'INDICES', filter: 'NONE' }, Buffer.from(MeshoptEncoder.encodeGltfBuffer(bytes, list.length, stride, 'INDICES')));
   }
 }
-
-/** Whether any of these primitives is see-through: what it shows depends on the order its triangles are drawn in. */
-const blended = (json, primitives) => primitives.some(({ material }) => {
-  const { alphaMode, extensions } = json.materials?.[material] ?? {};
-  return alphaMode === 'BLEND' || Boolean(extensions?.PLAYGRIFBALL_hard_light);
-});
 
 /** Puts the primitives' vertices and indices in the writer, welded and shared. How many vertices there were and are. */
 function packMeshes(json, reader, writer, accessors) {
@@ -294,16 +250,16 @@ function packMeshes(json, reader, writer, accessors) {
   let after = 0, shared = 0;
   const add = (accessor) => accessors.push(accessor) - 1;
   for (const members of groupsOf(reads)) {
-    const { indices, source } = members.some(({ read }) => blended(json, uses[reads.indexOf(read)])) ? weld(members) : ordered(weld(members));
+    const { indices, source } = weld(members);
     after += source.length;
     shared += members.length - 1;
     const wide = source.length > 65534;
     const triangleView = writer.triangles(indices, wide);
     const at = add({ bufferView: triangleView, byteOffset: 0, componentType: wide ? UINT32 : UINT16, count: indices.length, type: 'SCALAR' });
-    const write = (rows, corners) => add({ ...rows.accessor, bufferView: writer.attribute(rows, source.map((c) => corners[c])), byteOffset: 0, count: source.length });
-    const common = members[0].read.common.map((rows) => [rows.name, write(rows, members[0].corners)]);
-    for (const { read, corners } of members) {
-      const attributes = Object.fromEntries([...common, ...read.own.map((rows) => [rows.name, write(rows, corners)])]);
+    const write = ({ corners }, rows) => add({ ...rows.accessor, bufferView: writer.attribute(rows, source.map((c) => corners[c])), byteOffset: 0, count: source.length });
+    const common = members[0].common.map((rows) => [rows.name, write(members[0], rows)]);
+    for (const read of members) {
+      const attributes = Object.fromEntries([...common, ...read.own.map((rows) => [rows.name, write(read, rows)])]);
       for (const primitive of uses[reads.indexOf(read)]) Object.assign(primitive, { attributes: { ...attributes }, indices: at });
     }
   }

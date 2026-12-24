@@ -555,7 +555,8 @@ and nothing is left out: every object of the map is in the file.
   can show: vertices that are the same in every attribute are one; the copies of a block that differ only in how often
   its swatches repeat share their positions, normals, other coordinates and indices; float texture coordinates are
   rounded to 1/65536 (half a step off at most, 1/256 of a texel of a 512 px picture; a set that reaches past 128 repeats
-  keeps its floats); and PNG pictures are lossless WebP, in the environment too. Positions are copied as they are stored.
+  keeps its floats); and PNG pictures are lossless WebP, in the environment too. Positions are copied as they are stored, and triangles stay in the
+  order they are drawn in (it decides which of two surfaces in one plane a pixel shows).
   A file it cannot pack is served as it was (`ISR_COURT_PACK_FAILED <reason>` in the log; `ISR_COURT_PACKED` says what
   it did otherwise). `node blender/optimize/pack.mjs in.glb out.glb` packs a court made earlier.
 - *What a viewer must do.* The file lists `EXT_meshopt_compression`, `KHR_mesh_quantization`,
@@ -860,7 +861,7 @@ as the game plays it, read from its tags, its particle shaders' DXIL and the exe
 | `lodDrop` | the camera distance, in units, from which the effect's last level of detail draws nothing: 160 |
 
 Not described: the tracer `-1175966207` (its spawn, size scale and start velocity are set by CPU code not found) and the
-small glows. A phone copy leaves `dws`, `display`, `beam`, `effects`, `stars`, `nebula`, `globalCubemap` and `cloudShadows` out of its environment (a phone draws none of them).
+small glows. A phone copy's environment has only what a phone reads (`PHONE_ENVIRONMENT` in `blender/optimize/extensions.mjs`): `sky`, `source`, `sun`, `ambient` and `scoreboard`.
 `bitmap.py` reads a bitmap tag's largest mip, from the tag or its resource chunks: BC1, BC3, BC5 signed, BC7 (`bc7.py`,
 checked against an independent decoder on every mode) and r16 grey.
 

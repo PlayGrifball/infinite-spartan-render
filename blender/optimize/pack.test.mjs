@@ -51,38 +51,30 @@ function scene() {
   return document;
 }
 
-/** Each triangle of each mesh as its corners' values, as a viewer decodes them, begun at its lowest corner. */
+/** Each mesh's corners in the order they are drawn, as a viewer decodes them. */
 async function drawn(bytes, digits = 4) {
   const document = await io().readBinary(new Uint8Array(bytes));
   return Object.fromEntries(document.getRoot().listMeshes().map((mesh) => {
     const [primitive] = mesh.listPrimitives();
     const index = primitive.getIndices().getArray(), of = (name, v) => primitive.getAttribute(name).getElement(v, []);
-    const corner = (v) => [...of('POSITION', v), ...of('TEXCOORD_0', v).map((n) => (n + 0).toFixed(digits))].join();
-    const out = [];
-    for (let t = 0; t < index.length; t += 3) {
-      const list = [0, 1, 2].map((k) => corner(index[t + k]));
-      const first = list.indexOf([...list].sort()[0]);
-      out.push([0, 1, 2].map((k) => list[(first + k) % 3]).join(' '));
-    }
-    return [mesh.getName(), out];
+    return [mesh.getName(), Array.from(index, (v) => [...of('POSITION', v), ...of('TEXCOORD_0', v).map((n) => (n + 0).toFixed(digits))].join())];
   }));
 }
 
-test('vertices alike in everything are one, and every triangle is where it was', async () => {
+test('vertices alike in everything are one, and every triangle is where it was, in the order it was drawn in', async () => {
   const document = scene();
   strip(document, 'floor');
   const plain = await io().writeBinary(document);
   const { bytes, line } = await pack(plain);
   assert.match(line, /^ISR_COURT_PACKED bytes \d+->\d+ vertices 240->82 shared_meshes 0 /);
   assert.ok(bytes.length < plain.length);
-  const [before, after] = [await drawn(plain), await drawn(bytes)];
-  assert.deepEqual(after.floor.sort(), before.floor.sort());
+  assert.deepEqual(await drawn(bytes), await drawn(plain));
 });
 
 test('copies that differ in how often their pictures repeat share everything else, and keep their own coordinates', async () => {
   const document = scene();
   strip(document, 'small');
-  strip(document, 'large', { repeats: 2.7, turned: true });
+  strip(document, 'large', { repeats: 2.7 });
   strip(document, 'other', { squares: 39, repeats: 2 });
   const plain = await io().writeBinary(document);
   const { bytes, line } = await pack(plain);
@@ -93,26 +85,17 @@ test('copies that differ in how often their pictures repeat share everything els
   assert.equal(large.indices, small.indices);
   assert.notEqual(large.attributes.TEXCOORD_0, small.attributes.TEXCOORD_0);
   assert.notEqual(other.attributes.POSITION, small.attributes.POSITION, 'not the same triangles');
-  const [before, after] = [await drawn(plain), await drawn(bytes)];
-  for (const name of ['small', 'large', 'other']) assert.deepEqual(after[name].sort(), before[name].sort(), name);
+  assert.deepEqual(await drawn(bytes), await drawn(plain));
 });
 
-test('two triangles in one place are never matched up with a copy\'s: which is which cannot be told', async () => {
+test('a copy whose triangles come in another order shares nothing, and keeps its order', async () => {
   const document = scene();
-  for (const [name, repeats] of [['a', 1], ['b', 2]]) {
-    const primitive = strip(document, name, { squares: 2, repeats });
-    const index = primitive.getIndices();
-    index.setArray(Uint16Array.from([...index.getArray(), 0, 1, 2]));
-  }
-  assert.match((await pack(await io().writeBinary(document))).line, /shared_meshes 0 /);
-});
-
-test('a see-through surface keeps the order its triangles are drawn in', async () => {
-  const document = scene();
-  strip(document, 'glass', { alphaMode: 'BLEND', turned: true });
+  strip(document, 'a');
+  strip(document, 'b', { repeats: 2, turned: true });
   const plain = await io().writeBinary(document);
-  const [before, after] = [await drawn(plain), await drawn((await pack(plain)).bytes)];
-  assert.deepEqual(after.glass, before.glass);
+  const { bytes, line } = await pack(plain);
+  assert.match(line, /shared_meshes 0 /);
+  assert.deepEqual(await drawn(bytes), await drawn(plain));
 });
 
 test('float coordinates are off by half a step of 1/65536 at most; a set with one too large keeps its floats', async () => {
@@ -127,8 +110,7 @@ test('float coordinates are off by half a step of 1/65536 at most; a set with on
   const document = scene();
   strip(document, 'ring', { repeats: 400 / 3 });
   const plain = await io().writeBinary(document);
-  const [before, after] = [await drawn(plain, 12), await drawn((await pack(plain)).bytes, 12)];
-  assert.deepEqual(after.ring.sort(), before.ring.sort(), 'to the last bit');
+  assert.deepEqual(await drawn((await pack(plain)).bytes, 12), await drawn(plain, 12), 'to the last bit');
 });
 
 test('a PNG is kept as lossless WebP, every channel of every pixel as it was; two alike stay two, since a viewer may let go of one', async () => {
