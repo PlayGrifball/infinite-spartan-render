@@ -494,10 +494,13 @@ def bake_emission(mesh, side, work):
     """What a mesh gives off, by the input it feeds; nothing when that is black."""
     made = []
     rig.bake_alone(bpy.data.objects, mesh, lambda: made.append(bake_pass(mesh, "EMIT", "sRGB", side, work)))
-    if lit(made[0]):
-        return {EMISSION: made[0]}
-    bpy.data.images.remove(made[0])
-    return {}
+    pictures = {}
+    for image in made:
+        if lit(image):
+            pictures[EMISSION] = image
+        else:
+            bpy.data.images.remove(image)
+    return pictures
 
 
 def bake_colour(mesh, side, work, uneven):
