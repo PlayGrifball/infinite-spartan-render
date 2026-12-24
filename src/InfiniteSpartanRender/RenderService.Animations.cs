@@ -22,12 +22,12 @@ public sealed partial class RenderService
 
     private readonly ConcurrentDictionary<string, JobStatus> _animations = new();
 
-    // The export script, vecmath.py and firstperson.py beside it and the game data: a change to any makes every file again.
+    // The export script, gameplay.py, vecmath.py and firstperson.py beside it, the ragdoll and the game data: a change to any makes every file again.
     private readonly Lazy<string> _animationsRenderer = new(() =>
     {
         var script = options.Value.AnimationsScriptPath;
         var folder = Path.GetDirectoryName(script) ?? "";
-        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "firstperson.py")), data.Version);
+        return CacheGeneration.RendererKey(FilesHash(script, Path.Combine(folder, "gameplay.py"), Path.Combine(folder, "vecmath.py"), Path.Combine(folder, "firstperson.py"), Path.Combine(options.Value.DataDirectory, CacheGeneration.RagdollFile)), data.Version);
     }, LazyThreadSafetyMode.PublicationOnly);
 
     // The ball is made by the court script (court.py, with forge.py, rig.py, coating.py and hardlight.py beside it) and the game data.

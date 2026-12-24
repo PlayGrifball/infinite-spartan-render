@@ -18,6 +18,10 @@ public static partial class CacheGeneration
 
     public sealed record Generation(string Renderer, string Data);
 
+    // The Spartans' ragdoll in the data folder. Only the clip files have it (RenderService.Animations), so it is no part of
+    // the data's identity below: adding or changing it makes those files again and no render.
+    public const string RagdollFile = "spartan_ragdoll.json";
+
     // The game data's identity: every file's path, size and modification time, hashed together, so a rebuild, a copy
     // or an edit changes it without reading any file's contents. Empty for a missing folder.
     public static string DataVersion(string dataDirectory)
@@ -27,6 +31,7 @@ public static partial class CacheGeneration
             .EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = true })
             .Select(f => (Path: Path.GetRelativePath(dataDirectory, f.FullName), f.Length, f.LastWriteTimeUtc.Ticks))
             .Where(f => !f.Path.StartsWith("lost+found" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            .Where(f => f.Path != RagdollFile)
             .OrderBy(f => f.Path, StringComparer.Ordinal)
             .Select(f => $"{f.Path}\t{f.Length}\t{f.Ticks}\n");
         return Hash(string.Concat(lines))[..16];

@@ -93,7 +93,7 @@ degree from the game's pose). The file is made in the render queue (never beside
 `/spartan-animations/shared` is one more such file, for every weapon: the sixteen recorded deaths,
 `death:<soft|hard>:<front|left|right|back>:<gut|head>` (the game's own names for them are not known; the words are what its
 animation graph plays them for), and `lean:any`, the overlay of speeding up and braking. Its scene's extras also have
-`ragdoll` (the data folder's `spartan_ragdoll.json`, absent and named in `missing` when it has none: the game's own physics model of a Spartan in metres, kilograms and degrees):
+`ragdoll` (the data folder's `spartan_ragdoll.json`, absent and named in `missing` when it has none; it is part of no other key, so adding it makes no Spartan or court again: the game's own physics model of a Spartan in metres, kilograms and degrees):
 
 | field | |
 |---|---|
@@ -359,7 +359,7 @@ GET /first-person-animations/{weaponClass}     // hammer | sword | ball
 ```
 
 Made and kept like `/spartan-animations` (the render queue's first class, `<cache>/animations/fp-<weaponClass>-<key>.glb`,
-the key covering `gameplay.py`, `firstperson.py`, `vecmath.py` and the game data). Hammer 628 KB, sword 625 KB, ball 370 KB.
+the key covering `playerclips.py`, `gameplay.py`, `firstperson.py`, `vecmath.py` and the game data). Hammer 628 KB, sword 625 KB, ball 370 KB.
 
 **The skeleton.** No mesh: the node `spartan_fp_Armature` (scale 3.048, Halo units to metres) and the 80 bones of the game's
 first-person model `spartan_fp` (`b_pedestal` the root, `b_base`, the arms and fingers, `b_camera_control`, `b_aim_pitch`,
@@ -1165,7 +1165,7 @@ read leaves the court without it.
 
 ## Settings (`Render:` section / `Render__X` environment)
 
-`BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/gameplay.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
+`BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/playerclips.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
 render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMinute` (60 per address; more gets 429),
 `CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
 `BodiesPath` (`/app/blender/bodies.json`), and the courts' limits `CourtMaxRadius` (1000), `CourtMaxObjects` (10000),
