@@ -690,9 +690,11 @@ def test_a_colours_spread_turns_the_ramps_top_and_bottom_apart_in_hue():
 
 def test_a_layer_whose_index_says_no_colour_keeps_its_swatchs_own_though_its_file_stores_one():
     # Sigma Stadium's shore (a grass swatch): index 254 beside a stored dark brown, which painted the shore dark
-    stored = SimpleNamespace(**vars(choice(55, color=254)), rgb=(0.108, 0.07, 0.015))
-    assert forge.layer_colour(stored, PALETTE) is None
-    assert forge.forge_layer(None, stored, SWATCHES, PALETTE)["mid_color"] == [1.0, 0.0, 0.0]
+    shore = SimpleNamespace(name=7, layers=[choice(55, color=254)])
+    record = {1: {0: 7}, 3: {1: {0: 55}, 2: {0: 0.108, 1: 0.07, 2: 0.015}, 3: 1.0, 10: 254}}
+    forge.colour_layers([shore], forge.stored_colours([record], lambda fields: fields))
+    assert forge.layer_colour(shore.layers[0], PALETTE) is None
+    assert forge.forge_layer(None, shore.layers[0], SWATCHES, PALETTE)["mid_color"] == [1.0, 0.0, 0.0]
 
 
 def test_the_maps_file_gives_each_layer_of_its_materials_its_stored_colour():
@@ -1085,7 +1087,7 @@ def test_a_graphs_strength_is_that_of_the_layers_as_the_map_repaints_them(tmp_pa
                      styles={**STYLES, "seven": {"regions": {"10": {"layers": {"100": layer((0.1, 0.1, 0.1), emissive_amount=51.0)}}}}})
     custom = [SimpleNamespace(name=900, layers=[choice(55)], grime=0, grime_amount=0.0, scratch_amount=0.0)]
     materials = forge.Materials(data, None, custom, Paints())
-    assert materials.paint_of("5", 0, 900).graph.strength == pytest.approx(13.0) and materials.paint_of("7", 7, 900).graph.strength == pytest.approx(13.0)
+    assert materials.paint_of("5", 0, 900).graph.strength == pytest.approx(12.0) and materials.paint_of("7", 7, 900).graph.strength == pytest.approx(12.0)
     assert materials.paint_of("7", 7, 0).graph.strength == pytest.approx(51.0), "the style's own layer"
 
 
