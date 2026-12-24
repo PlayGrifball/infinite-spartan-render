@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { Logger, PropertyType } from '@gltf-transform/core';
 import { dedup, prune } from '@gltf-transform/functions';
 import { HARD_LIGHT, INFINITE_COATING, mergePrimitives, PHONE_ENVIRONMENT, ROCK } from './extensions.mjs';
+import { GLASS, GlassExtension } from './glass.mjs';
 import { FAR_METERS, io, optimize, PHONE_SIDE } from './optimize.mjs';
 import { pack } from './pack.mjs';
 import { shrinkPictures } from './phone.mjs';
@@ -30,10 +31,14 @@ export function phoneEnvironment(document) {
   return removed;
 }
 
-/** The coatings and rock layers left out of a phone's copy (it draws the bake), with the pictures only they held. The hard
- *  lights stay: a court has a few panes of them, of a few triangles. How many were left out. */
+/** What reads and writes a court's GLB, its panes of glass too. */
+export const courtIo = () => io().registerExtensions([GlassExtension]);
+
+/** The coatings and rock layers left out of a phone's copy (it draws the bake) and the panes' mottles (at its 256 texels
+ *  they are gone: a pane's one opacity stays), with the pictures only they held. The hard lights stay: a court has a few
+ *  panes of them, of a few triangles. How many were left out. */
 export async function phoneMaterials(document) {
-  const left = [INFINITE_COATING, ROCK], root = document.getRoot();
+  const left = [INFINITE_COATING, GLASS, ROCK], root = document.getRoot();
   let removed = 0;
   for (const material of root.listMaterials())
     for (const name of left) {
@@ -74,7 +79,7 @@ async function main(argv) {
   const phone = after('--phone'), far = Number(after('--far') ?? FAR_METERS), centre = [Number(argv[at + 1]), Number(argv[at + 2])];
   if (!source || !target || at < 0 || (argv.includes('--phone') && !phone)) throw new Error('usage: court.mjs in.glb out.glb --centre <x> <z> [--far <meters>] [--phone phone.glb]');
   if (![...centre, far].every(Number.isFinite)) throw new Error('--centre needs two numbers, --far one');
-  const client = io(), document = await client.read(source);
+  const client = courtIo(), document = await client.read(source);
   document.setLogger(new Logger(Logger.Verbosity.ERROR));
   const result = await optimize(document, { centre, far });
   // Both made before either is written: a failure leaves neither

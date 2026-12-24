@@ -12,6 +12,9 @@ panel that carries it has its own mesh, with the two scales in a UV layer of the
 forge.py decides which panels have one (forge.HardLight: the shader's fields and pictures); court.py makes their meshes
 and writes the extension (add_hard_lights)."""
 EXTENSION = "PLAYGRIFBALL_hard_light"
+# A pane of glass's own: {"texCoord", "textures": {"opacity"}}, its opacity as grey in the sRGB curve. A name of its
+# own, since a viewer that knows only the hard lights would take one with neither their fields nor pictures for broken
+GLASS_EXTENSION = "PLAYGRIFBALL_glass"
 # The layers a panel's mesh keeps, in this order: its own two and the scales
 UVS = ("UV0", "UV1")
 SCALE_UV = "hardlight_scale"
@@ -19,7 +22,9 @@ _REPEAT = 10497
 # The largest side of each of its pictures in the file: the glyph pattern is 2048 x 1024 in the game
 SIZES = {"pattern": 1024, "circuits": 512, "energy": 512, "uvd": 256, "edgeNoise": 512, "border": 512,
          # the light beam's
-         "diffuse1": 512, "diffuse2": 512, "mask": 512, "alpha": 512}
+         "diffuse1": 512, "diffuse2": 512, "mask": 512, "alpha": 512,
+         # a pane of glass's, 2048 in the game: its blocks are four texels there, two here
+         "opacity": 1024}
 
 
 def face_scale(normal, scale):
@@ -48,7 +53,7 @@ def add_hard_lights(data, lights, uv_sets, image_bytes, embedder, glb_chunks, gl
         return data
     doc, binary = glb_chunks(data)
     embed = embedder(doc, bytearray(binary), lambda key: image_bytes(*key))
-    used = False
+    used = set()
     for material in doc.get("materials", []):
         k = forge.hard_light_of(material.get("name"))
         if k is None or k >= len(lights):
@@ -61,17 +66,21 @@ def add_hard_lights(data, lights, uv_sets, image_bytes, embedder, glb_chunks, gl
         if None in textures.values():
             print(f"ISR_HARD_LIGHT_PICTURE_MISSING {material.get('name')}", flush=True)
             continue
-        material.setdefault("extensions", {})[EXTENSION] = {
-            "shader": light.shader, "texCoord": sets[0], "texCoord1": sets[1], "scaleTexCoord": sets[2],
-            "values": {name: list(values) for name, values in light.values},
-            "textures": textures,
-        }
-        used = True
+        if light.shader == forge.GLASS_LAYER:
+            name, own = GLASS_EXTENSION, {"texCoord": sets[0], "textures": textures}
+        else:
+            name, own = EXTENSION, {
+                "shader": light.shader, "texCoord": sets[0], "texCoord1": sets[1], "scaleTexCoord": sets[2],
+                "values": {field: list(values) for field, values in light.values},
+                "textures": textures,
+            }
+        material.setdefault("extensions", {})[name] = own
+        used.add(name)
     if not used:
         return data
     out = embed.binary + b"\0" * (-len(embed.binary) % 4)
     doc["buffers"] = doc.get("buffers") or [{}]
     doc["buffers"][0]["byteLength"] = len(out)
-    if EXTENSION not in doc.setdefault("extensionsUsed", []):
-        doc["extensionsUsed"].append(EXTENSION)
+    named = doc.setdefault("extensionsUsed", [])
+    named.extend(sorted(used - set(named)))
     return glb(doc, bytes(out))

@@ -545,6 +545,21 @@ def rock_material(rock, work, layered=True):
     return material
 
 
+def pane_opacity(path, folder):
+    """A pane of glass's opacity picture as PNG bytes: its red alone, as stored, which is all its shader reads of it."""
+    red = channels(path, hardlight.SIZES[forge.GLASS_OPACITY])[..., :1]
+    image = bpy.data.images.new("pane opacity", red.shape[1], red.shape[0], alpha=False)
+    try:
+        image.colorspace_settings.name = "Non-Color"
+        image.pixels.foreach_set(numpy.concatenate([red, red, red, numpy.ones_like(red)], axis=2).ravel())
+        saved = Path(folder) / f"pane-{len(list(Path(folder).iterdir()))}.png"
+        image.filepath_raw, image.file_format = str(saved), "PNG"
+        image.save()
+        return saved.read_bytes()
+    finally:
+        bpy.data.images.remove(image)
+
+
 def rock_bytes(what, kind, folder):
     """A rock's picture for its extension (rocks.add_rocks), as JPEG bytes: its baked weights, or one of the game's
     pictures at ROCK_LAYER at most: a control picture's roughness, occlusion and place along its colours (red, green,
@@ -710,7 +725,8 @@ baked = materials.bake()
 
 def hard_light_meshes(objects, lights):
     """The meshes of the placed objects that show a light bridge's layer (forge.hard_light_of), by its shader
-    ({shader: names}): a light beam's mesh as it is (it reads UV0 alone); a hard light's object gets a mesh of its own,
+    ({shader: names}): a light beam's and a pane of glass's mesh as it is (they read UV0 alone; not glass in a mesh
+    whose other materials have pictures, which keeps their coordinates); a hard light's object gets a mesh of its own,
     with the two of its scales each face spans (hardlight.face_scale) as a UV layer (hardlight.SCALE_UV)."""
     made = {}
     for obj in objects:
@@ -719,8 +735,9 @@ def hard_light_meshes(objects, lights):
         if not shaders:
             continue
         shader = shaders.pop()
-        if shader == "lightBeam":
-            if hardlight.UVS[0] in obj.data.uv_layers:
+        if shader in ("lightBeam", forge.GLASS_LAYER):
+            pictured = shader == forge.GLASS_LAYER and any(name in obj.data.uv_layers for name in (BAKE_UV, TILE_UV))
+            if hardlight.UVS[0] in obj.data.uv_layers and not pictured:
                 made.setdefault(shader, set()).add(obj.data.name)
             continue
         if any(name not in obj.data.uv_layers for name in hardlight.UVS):
@@ -811,7 +828,7 @@ for mesh in bpy.data.meshes:
         # A hard light's panel keeps its own two sets and the scales, which the extension is read through
         rig.keep_only_uv(mesh.uv_layers, hardlight.UVS[0], also=(hardlight.UVS[1], hardlight.SCALE_UV))
         continue
-    if mesh.name in lit_meshes.get("lightBeam", ()):
+    if any(mesh.name in lit_meshes.get(shader, ()) for shader in ("lightBeam", forge.GLASS_LAYER)):
         rig.keep_only_uv(mesh.uv_layers, hardlight.UVS[0])
         continue
     # The file carries one set of texture coordinates: the bake's or the tiles', and none for a mesh of flat colours
@@ -860,7 +877,7 @@ if hard_meshes:
     try:
         # The sets each shader's material is read through: a beam has UV0 alone, which stands for all three
         sets = {"hardLight": [infinite_coating.place(of("hardLight"), name) for name in (*hardlight.UVS, hardlight.SCALE_UV)],
-                "lightBeam": [infinite_coating.place(of("lightBeam"), hardlight.UVS[0])] * 3}
+                **{shader: [infinite_coating.place(of(shader), hardlight.UVS[0])] * 3 for shader in ("lightBeam", forge.GLASS_LAYER)}}
     except ValueError as e:
         print(f"ISR_HARD_LIGHT_SETS {e}", flush=True)
         sets = None
@@ -868,7 +885,7 @@ if hard_meshes:
         # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
         Path(out).write_bytes(hardlight.add_hard_lights(  # NOSONAR
             Path(out).read_bytes(), list(materials.hard_lights), sets,  # NOSONAR
-            lambda path, slot: rig.scaled_picture(bpy, path, hardlight.SIZES[slot], folder),
+            lambda path, slot: pane_opacity(path, folder) if slot == forge.GLASS_OPACITY else rig.scaled_picture(bpy, path, hardlight.SIZES[slot], folder),
             rig._Embedder, rig._glb_chunks, rig._glb))
     print(f"ISR_COURT_HARD_LIGHTS {len(materials.hard_lights)} meshes {len(hard_meshes)} sets {sets}", flush=True)
 if rocks_baked:

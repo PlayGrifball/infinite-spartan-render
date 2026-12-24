@@ -1157,9 +1157,14 @@ def hard_light_of(name):
     return int(tail) if head and tail.isdigit() else None
 
 
+# A pane of glass among the hard lights (HardLight.shader), and the slot of the one picture it has
+GLASS_LAYER, GLASS_OPACITY = "glass", "opacity"
+
+
 class HardLight(NamedTuple):
     """A light bridge layer's fields ((name, numbers)...) and pictures ((slot, picture path)...), as its shader reads
-    them: `shader` is "hardLight" (the panel) or "lightBeam" (the glow over it)."""
+    them: `shader` is "hardLight" (the panel), "lightBeam" (the glow over it) or GLASS_LAYER (a pane of glass, which is
+    no light: it is carried the same way, for the one picture its opacity varies by)."""
     values: tuple
     textures: tuple
     shader: str = "hardLight"
@@ -1943,7 +1948,9 @@ class Materials:
             return None
         look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2),
                     round(_clamp(metallic), 2), alpha=round(linear(_clamp(solid[0])), 2), one_sided=True)
-        return Paint(look, "its glass shader's colour, roughness and metal, as solid as its alpha picture says")
+        # The picture's five-bit red is two values, a dark and a light one, in blocks: what mottles a pane near by
+        pane = HardLight((), ((GLASS_OPACITY, str(self.picture(probed.textures.get(at.alpha)))),), GLASS_LAYER)
+        return Paint(look, "its glass shader's colour, roughness and metal, as solid as its alpha picture says", hard_light=pane)
 
     def bridge_look(self, probed, at):
         """A light bridge's panel: hard light of one colour, which is all it shows, as dense as its shader makes it

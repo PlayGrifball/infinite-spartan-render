@@ -721,6 +721,12 @@ left out:
   0.201, 0.241), where a viewer drawing it so has (0.107, 0.203, 0.230)). The pane drawn first fits those pictures best
   at 0.83, which is why this export held the stored number once. A pane is a thin closed box: its material is one-sided
   (`doubleSided` false), so a viewer draws the side toward the camera alone, one layer of that opacity, not two.
+  Near by a pane is mottled: the picture's red has five bits and is mostly two values (0.67 and 0.62 for 80%), in the
+  blocks it is compressed in, a texel of 2048 stretched over a wall 23 or 30 units long. So a pane's material carries the
+  picture too, in an extension of its own, `PLAYGRIFBALL_glass` (`blender/hardlight.py`): `textures.opacity`, the red as
+  grey, 1024 texels wide, in the sRGB curve, read through `texCoord`. It takes the place of the one opacity, which stays
+  for a viewer that does not know it and for a phone's copy, whose 256 texels show no blocks. A pane in one mesh with
+  materials that have pictures carries it with no coordinates of its own.
 - **Light bridges**: the game adds a bridge's light to what is behind it and hides nothing (its shaders write no
   alpha), which glTF cannot do, so both of its meshes are a see-through glow. The panel is its `Color_Emissive`, as
   its colour and its glow, as solid as the least density its shader gives the light (`Density_Add`); the patterns

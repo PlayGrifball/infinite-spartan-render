@@ -1384,6 +1384,11 @@ def test_glass_is_one_colour_as_solid_as_its_alpha_picture_says_and_one_layer(tm
     assert paint.look == forge.Look((0.04, 0.06, 0.05), 0.3, 1.0, alpha=0.6, one_sided=True) and paint.real and paint.tiles is None
     assert paint.look.name() == "court-0a0f0d-r30-m100-a60-1s", "a one-sided look is a material of its own"
     assert "as solid as its alpha picture says" in paint.why
+    # The picture itself goes with it: its opacity varies by it
+    assert paint.hard_light.shader == forge.GLASS_LAYER and paint.hard_light.values == ()
+    assert [(slot, Path(path).name) for slot, path in paint.hard_light.textures] == [(forge.GLASS_OPACITY, "61_0.png")]
+    name = materials.material(paint.look, hard_light=paint.hard_light).name
+    assert forge.hard_light_of(name) == 0 and name.startswith(paint.look.name())
     assert not materials.paint_of("91", 0, 0).real, "without its alpha picture it is not read"
 
 
