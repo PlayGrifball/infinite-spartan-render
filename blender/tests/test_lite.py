@@ -458,9 +458,17 @@ class Faces(list):
         self.set = (attribute, list(values))
 
 
+class Uvs(dict):
+    """A mesh's UV layers, by name; Blender's join makes the first of them the active one."""
+
+    def __init__(self, *names):
+        super().__init__({name: SimpleNamespace(name=name) for name in names})
+        self.active = self[names[-1]]
+
+
 def _joinable(name):
     # A mesh never marked with coatings (coating.ATTRIBUTE): the join leaves its one material
-    return SimpleNamespace(name=name, data=SimpleNamespace(materials=["old"], polygons=Faces([1, 2]), attributes={}))
+    return SimpleNamespace(name=name, data=SimpleNamespace(materials=["old"], polygons=Faces([1, 2]), attributes={}, uv_layers=Uvs("UV0", "bake")))
 
 
 def test_joined_parts_are_one_object_with_the_one_material():
@@ -476,7 +484,11 @@ def test_joined_parts_are_one_object_with_the_one_material():
         def __exit__(self, *error):
             return False
 
-    blender = SimpleNamespace(context=SimpleNamespace(temp_override=Override), ops=SimpleNamespace(object=SimpleNamespace(join=lambda: joined.append("join"))))
+    def join():
+        joined.append("join")
+        first.data.uv_layers.active = first.data.uv_layers["UV0"]
+
+    blender = SimpleNamespace(context=SimpleNamespace(temp_override=Override), ops=SimpleNamespace(object=SimpleNamespace(join=join)))
     first, second = _joinable("helmet"), _joinable("chest")
 
     made = lite.join(blender, [first, second], "Spartan", "atlas")
@@ -485,6 +497,9 @@ def test_joined_parts_are_one_object_with_the_one_material():
     assert made is first and first.name == "Spartan" and first.data.materials == ["atlas"] and first.data.polygons.set == ("material_index", [0, 0])
     assert joined == [{"active_object": first, "object": first, "selected_objects": [first, second], "selected_editable_objects": [first, second]}, "join"]
     assert alone is second and second.name == "weapon", "one part needs no join"
+    assert [x.data.uv_layers.active.name for x in (first, second)] == ["bake", "bake"], \
+        "the exporter works the tangents out in the active layer: the normal picture's, not the one the join left active"
+
 
 class Matrix:
     # What a transform needs here: composed with @ and undone with inverted()

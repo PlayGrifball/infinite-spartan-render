@@ -6,6 +6,8 @@
 //    and a player, by mesh.
 // 2. Meshes are quantized (KHR_mesh_quantization) and compressed (EXT_meshopt_compression).
 // 3. With --phone, a copy whose pictures are PHONE_SIDE at most (phone.mjs) is written there too.
+// 4. Both are packed (pack.mjs): vertices that are the same are one, copies of a block share what they have in common,
+//    and pictures are stored as lossless WebP. A file that cannot be packed is written as it is ("ISR_COURT_PACK_FAILED").
 // The near surfaces' PLAYGRIFBALL_infinite_coating (coating.py) is kept, with its textures; the phone copy leaves it out
 // (a phone draws the bake) with its pictures (extensions.mjs), and the environment's game sky, display transform and
 // beacon effect, which a phone does not draw either.
@@ -18,6 +20,7 @@ import { meshopt } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import { mat3, mat4, quat } from 'gl-matrix';
 import { EXTENSIONS, withoutCoatings, withoutDesktopEnvironment } from './extensions.mjs';
+import { pack } from './pack.mjs';
 import { pictureSize, shrinkPictures } from './phone.mjs';
 
 export { pictureSize };
@@ -183,6 +186,18 @@ export async function optimize(document, { centre, far = FAR_METERS }) {
   return { before, after: drawCalls(document), pictures: pictures(document), ...instanced };
 }
 
+/** The file packed, or as it is when that fails: a court that is only larger is still the court. */
+async function packedOrPlain(bytes) {
+  try {
+    const packed = await pack(bytes);
+    console.log(packed.line);
+    return packed.bytes;
+  } catch (error) {
+    console.log(`ISR_COURT_PACK_FAILED ${String(error?.message ?? error).split('\n')[0]}`);
+    return bytes;
+  }
+}
+
 async function main(argv) {
   const [source, target] = argv;
   const at = argv.indexOf('--centre');
@@ -199,14 +214,14 @@ async function main(argv) {
   const result = await optimize(document, { centre, far });
   // always a GLB, whatever the target's name: NodeIO writes a .gltf and its files beside it for any other extension.
   // Both made before either is written: a failure leaves neither
-  const court = await client.writeBinary(document);
+  const court = await packedOrPlain(await client.writeBinary(document));
   let small = null, shrunk = 0;
   let coatings = 0, environment = 0;
   if (phone) {
     coatings = await withoutCoatings(document);
     environment = withoutDesktopEnvironment(document);
     shrunk = shrinkPictures(document, PHONE_SIDE);
-    small = await client.writeBinary(document);
+    small = await packedOrPlain(await client.writeBinary(document));
   }
   await writeFile(target, court);
   if (small) await writeFile(phone, small);

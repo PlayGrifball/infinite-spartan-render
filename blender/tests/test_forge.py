@@ -1098,9 +1098,20 @@ class Coated(Paints):
         super().__init__(**kwargs)
         self.asked = []
 
-    def coating(self, mesh, graph):
+    def coating(self, mesh, graph, far):
         self.asked.append((mesh.name, graph.custom))
+        self.far = [*getattr(self, "far", []), far]
         return {900: 0, 901: -1}.get(graph.custom, 1)
+
+
+def test_a_far_surface_that_fills_a_view_is_said_to_be_far_when_its_coating_is_read(tmp_path):
+    paints = Coated(surface={"tower": [14000.0]})
+    placed, materials, _ = dressed(tmp_path, paints, [Thing("tower", materials=["5"])], [(900, 1.0)])
+    placed[0]["distance"] = 113.0
+
+    materials.bake()
+
+    assert (paints.asked, paints.far) == ([("tower", 900)], [True])
 
 
 def test_a_near_baked_surface_wears_a_material_named_for_its_coating_and_a_far_one_its_bake_alone(tmp_path):
@@ -1114,6 +1125,7 @@ def test_a_near_baked_surface_wears_a_material_named_for_its_coating_and_a_far_o
     assert baked == [(0, "court-ffffff-r40-m00-t0|coating:0"), (1, "court-ffffff-r40-m00-t1"), (2, "court-ffffff-r40-m00-t2")], \
         "a coating's material is its skin's, named for the coating; one the graph has none of, or a far one, is the bake's"
     assert paints.asked == [("wall", 900), ("wall", 901)], "a far surface's coating is not read"
+    assert paints.far == [False, False]
     assert [forge.coated(d) for d in (0.0, forge.NEAR_METERS, forge.NEAR_METERS + 0.1)] == [True, True, False]
 
 
@@ -1301,8 +1313,9 @@ def test_glass_is_one_colour_as_solid_as_its_alpha_picture_says_and_one_layer(tm
 
     paint = materials.paint_of("90", 0, 0)
 
-    assert paint.look == forge.Look((0.04, 0.06, 0.05), 0.3, 1.0, alpha=0.8, one_sided=True) and paint.real and paint.tiles is None
-    assert paint.look.name() == "court-0a0f0d-r30-m100-a80-1s", "a one-sided look is a material of its own"
+    # The picture stores 0.8 in the sRGB curve: the shader samples 0.6
+    assert paint.look == forge.Look((0.04, 0.06, 0.05), 0.3, 1.0, alpha=0.6, one_sided=True) and paint.real and paint.tiles is None
+    assert paint.look.name() == "court-0a0f0d-r30-m100-a60-1s", "a one-sided look is a material of its own"
     assert "as solid as its alpha picture says" in paint.why
     assert not materials.paint_of("91", 0, 0).real, "without its alpha picture it is not read"
 

@@ -228,6 +228,7 @@ as the game does (Grif's `infiniteCoating.ts` is a port of Ekur's Halo Infinite 
 |---|---|
 | `texCoord` | the texture coordinate set the coating is read through: the game's `UV0`, kept beside the bake unwrap. Blender's exporter writes every UV layer, layer i as `TEXCOORD_i`, so it is `UV0`'s place among the mesh's layers |
 | `swatchTexCoord` | a court's only: the set the swatches are read through when it is another than `texCoord`'s (below) |
+| `grimeTexCoord` | a court's only: the set a scaled block's grime is read through (below); a mesh without it is not scaled, its grime is read through `texCoord`'s |
 | `textures` | the part's `asg` (ambient occlusion, scratches, grime), `mask0` and `mask1` (zones 2-4, 5-7) and `normal`, as texture indices |
 | `density`, `offset` | the part's texel density (how often a swatch repeats over `UV0`) and offset |
 | `grime`, `scratch`, `ao`, `detailNormals` | the coating's grime and scratch amounts, the AO strength, and whether the swatches' normal maps are drawn |
@@ -237,7 +238,9 @@ Which coating a face wears is kept through the bake and the light model's and th
 (`isr_coating`), and each model's material is split by it before export: `<material>|coating:<n>` wears coating n.
 The pictures are Ekur's own files, scaled: masks at 512, normal maps at 1024 and swatches at 512, in every model (the
 light model is a desktop's: a phone takes its copy, which has no coating). Normal maps are JPEG; masks and swatch patterns
-stay PNG, their channels being data each of their own that JPEG's colour subsampling would blur together.
+stay PNG, their channels being data each of their own that JPEG's colour subsampling would blur together. A court's
+swatch normal maps are PNG too (`coating.COURT_JPEG_KINDS`): Blender's JPEG is 4:2:0 at any quality, which lost a third
+to two thirds of the red channel's signal in a panel's engraved lines and a floor's seams.
 
 A court carries the coatings of its baked surfaces whose nearest object stands within 60 m of the court's centre, and
 of those further out that fill a view from the court (`forge.coated`, `forge.fills_view`: a surface that earns the
@@ -247,13 +250,17 @@ meter (the floor's tiles, each with its groove), which a bake of a floor 94 m lo
 one flat grey. A Forge object's own pictures (masks, ASG, normal map) unwrap all of it once through its `UV1`, which
 Ekur's Forge import makes the layer a material reads; its swatches name `UV0`. So a coated court mesh keeps `UV0`,
 `UV1` and the bake's layer, in that order: `swatchTexCoord` 0, `texCoord` 1, the bake 2. A court's masks are kept at
-1024 (one picture holds a whole block's trims); its phone copy leaves the coatings out with their pictures.
+1024 (one picture holds a whole block's trims), and so is the grime's normal map of a surface that only fills a view
+(`Table.once`), which the game reads once over all of it: a tower's engraved panels are that; its phone copy leaves the coatings out with their pictures.
 
 A scaled block repeats its swatches by its size, not by its mesh's (`blender/retile.py`): measured in the game's own
 pictures of a court's floor (a block scaled 0.72 by 0.97), its panels are square, an engine unit a side, with their
 seams on whole units from the block's middle, where the mesh scaled as it is would show them 0.72 by 0.97 of a unit.
 So each scaled object that wears a coating gets a mesh of its own, each axis of a face's `UV0` stretched by as much as
-the object's scales stretch the direction it runs along (measured; the game's shader code for it was not read).
+the object's scales stretch the direction it runs along (measured, and since read: the game's vertex shader hands on the
+lengths the object's matrix gives a corner's tangent and bitangent, and the layered shader scales its coordinates by
+them about 0.5). Its grime is read through `UV1` scaled so too: where the coating shows any, the mesh keeps that as a
+fourth layer (`coating.GRIME_UV`, `retile.grimed`: `grimeTexCoord` 3).
 
 ## Hard light
 
@@ -551,9 +558,19 @@ and nothing is left out: every object of the map is in the file.
   walls and pieces between the camera and a player. A mirrored object (negative scale) is never instanced.
 - *Compressed meshes.* Positions are 16-bit quantized, the rest as meshopt's high level does, and the meshes are
   compressed (`EXT_meshopt_compression`, only its standard filters). The node transforms carry the quantization's offset and scale.
-- *What a viewer must do.* The file lists `EXT_meshopt_compression`, `KHR_mesh_quantization` and
-  `EXT_mesh_gpu_instancing` as used and required: all three are built into three.js's `GLTFLoader`, but the viewer
-  must call `setMeshoptDecoder(MeshoptDecoder)` on it. `scene.extras.environment` is kept.
+- *Packed.* The finished file and its phone copy go through `blender/optimize/pack.mjs`, which changes nothing a viewer
+  can show: vertices that are the same in every attribute are one; the copies of a block that differ only in texture
+  coordinates (how often its swatches and its grime repeat) share the rest, and the coordinates they have alike; float texture coordinates are
+  rounded to 1/65536 (half a step off at most, 1/256 of a texel of a 512 px picture; a set that reaches past 128 repeats
+  keeps its floats); and PNG pictures are lossless WebP, in the environment too. Positions are copied as
+  they are stored, and triangles stay in the order they are drawn in (it decides which of two surfaces in one plane a
+  pixel shows).
+  A file it cannot pack is served as it was (`ISR_COURT_PACK_FAILED <reason>` in the log; `ISR_COURT_PACKED` says what
+  it did otherwise). `node blender/optimize/pack.mjs in.glb out.glb` packs a court made earlier.
+- *What a viewer must do.* The file lists `EXT_meshopt_compression`, `KHR_mesh_quantization`,
+  `EXT_mesh_gpu_instancing` and `EXT_texture_webp` as used and required: all four are built into three.js's
+  `GLTFLoader`, but the viewer must call `setMeshoptDecoder(MeshoptDecoder)` on it. The environment's pictures are
+  `data:` addresses of either kind of picture (`image/png`, `image/webp`). `scene.extras.environment` is kept.
 
 This is `blender/optimize/optimize.mjs`, run by `court.py` with Node in the same image after the export (Node and
 `@gltf-transform` are pinned in `blender/optimize/package-lock.json` and installed at image build: nothing is fetched at
@@ -664,17 +681,19 @@ left out:
   leaves), its `metallic` and its time-of-day fade are left out.
 - **Glass**: one colour (its control picture's mean along the layer's gradient), roughness and metal, as solid as
   its alpha picture says, shown from its near side only. The nine Glass Transparent objects (10% to 90%) each use a
-  material of their own whose alpha picture is one nearly flat grey, 0.13 for 10%, 0.24, 0.33, 0.41, 0.51, 0.61, 0.74,
-  0.83 for 80% and 0.95 for 90%. The shader's lit pass reads only the pane's own normal, control and alpha pictures and
-  a reflection cube map (nothing of the scene behind it: no refraction pass), its colour is not multiplied by the alpha
+  material of their own whose alpha picture is one nearly flat grey, stored as 0.13 for 10%, 0.24, 0.33, 0.41, 0.51,
+  0.61, 0.74, 0.83 for 80% and 0.95 for 90%. The pictures' curve is sRGB (their bitmap tags'), so the shader samples
+  their linear values: 0.66 for 80%. Its lit pass reads only the pane's own normal, control and alpha pictures and a
+  reflection cube map (nothing of the scene behind it: no refraction pass), its colour is not multiplied by the alpha
   (not premultiplied), and the alpha picture's red goes to the alpha of both of its targets unchanged. The material says
   `AlphaBlend` and the pane's model says the same of it in its pipeline state (alpha_blend, no depth written, fogged
-  like anything else): an ordinary blend, so the number is opacity. The game's own pictures agree: through a court's
-  80% panes the scene behind shows at about a fifth of its light (measured on a rock face and a tower that cross a
-  pane's top edge, the game's display transform undone), with the pane's own near-black colour over it; read as
-  transparency, as this export first did, it would be four fifths. So the 80% pane is 83% solid and nearly black, and a
-  court's walls are dark glass. A pane is a thin closed box: its material is one-sided (`doubleSided` false), so a
-  viewer draws the side toward the camera alone, one layer of that opacity as in the game's pictures, not two.
+  like anything else): an ordinary blend, so the number is opacity. An 80% pane is 66% solid and nearly black, and a
+  court's walls are dark glass. A viewer has to draw a light bridge's panel before the pane inside it, as the game does
+  (the panel's material has a `sort offset` of 15 units, the pane's 0): the pane then lets 34% of the panel's light
+  through, which the game's own pictures of a court show (the panel's pale frame, the display transform undone: (0.105,
+  0.201, 0.241), where a viewer drawing it so has (0.107, 0.203, 0.230)). The pane drawn first fits those pictures best
+  at 0.83, which is why this export held the stored number once. A pane is a thin closed box: its material is one-sided
+  (`doubleSided` false), so a viewer draws the side toward the camera alone, one layer of that opacity, not two.
 - **Light bridges**: the game adds a bridge's light to what is behind it and hides nothing (its shaders write no
   alpha), which glTF cannot do, so both of its meshes are a see-through glow. The panel is its `Color_Emissive`, as
   its colour and its glow, as solid as the least density its shader gives the light (`Density_Add`); the patterns
@@ -852,7 +871,7 @@ as the game plays it, read from its tags, its particle shaders' DXIL and the exe
 | `lodDrop` | the camera distance, in units, from which the effect's last level of detail draws nothing: 160 |
 
 Not described: the tracer `-1175966207` (its spawn, size scale and start velocity are set by CPU code not found) and the
-small glows. A phone copy leaves `dws`, `display`, `beam`, `effects`, `stars`, `nebula`, `globalCubemap` and `cloudShadows` out of its environment (a phone draws none of them).
+small glows. A phone copy's environment has only what a phone reads (`PHONE_ENVIRONMENT` in `blender/optimize/extensions.mjs`): `sky`, `source`, `sun`, `ambient`, `scoreboard`, and `dws` and `mapLighting` for the direction of the map's sun.
 `bitmap.py` reads a bitmap tag's largest mip, from the tag or its resource chunks: BC1, BC3, BC5 signed, BC7 (`bc7.py`,
 checked against an independent decoder on every mode) and r16 grey.
 

@@ -298,33 +298,33 @@ public class CourtTests
 
     [TestCase("court.py")]
     [TestCase("forge.py")]
-    [TestCase("rig.py")]
-    [TestCase("environment.py")]
-    [TestCase("ekur.version")]
+    [TestCase("telescope.py")]
+    [TestCase("retile.py", Description = "a module only another module imports")]
+    [TestCase("machines.json", Description = "a list a module names")]
     [TestCase("optimize/optimize.mjs")]
+    [TestCase("optimize/pack.mjs")]
     [TestCase("optimize/package-lock.json")]
-    [TestCase("coating.py")]
-    [TestCase("optimize/extensions.mjs")]
-    [TestCase("hardlight.py")]
-    [TestCase("beams.py")]
-    [TestCase("bitmap.py")]
-    [TestCase("bc7.py")]
-    [TestCase("lights.py")]
-    [TestCase("effects.py")]
-    public async Task AChangedCourtScript_OrAnotherEkur_ChangesTheId_SoOldFilesAreNotServed(string file)
+    [TestCase("ekur.version")]
+    [TestCase("spartan.py", false, Description = "nothing of a court's")]
+    public async Task AChangedCourtScript_OrAnotherEkur_ChangesTheId_SoOldFilesAreNotServed(string file, bool changes = true)
     {
         var scripts = Directory.CreateDirectory(Path.Combine(_dir, "scripts")).FullName;
         Directory.CreateDirectory(Path.Combine(scripts, "optimize"));
-        foreach (var name in new[] { "court.py", "forge.py", "rig.py", "environment.py", "ekur.version", "optimize/optimize.mjs", "optimize/package-lock.json", "coating.py", "optimize/extensions.mjs", "hardlight.py", "beams.py", "bitmap.py", "bc7.py", "lights.py", "effects.py" }) await File.WriteAllTextAsync(Path.Combine(scripts, name), "1");
+        foreach (var (name, text) in new[]
+        {
+            ("court.py", "import os\nimport forge\nimport telescope as pieces, os\nSTEP = \"optimize.mjs\"\n"), ("forge.py", "LIST = \"machines.json\"\n"),
+            ("telescope.py", "def later():\n    from retile import apply\n"), ("retile.py", "import forge\n"), ("machines.json", "{}"), ("spartan.py", "1"), ("ekur.version", "1"),
+            ("optimize/optimize.mjs", "import { pack } from './pack.mjs';\n"), ("optimize/pack.mjs", "1"), ("optimize/package-lock.json", "{}"),
+        }) await File.WriteAllTextAsync(Path.Combine(scripts, name), text);
         _settings["Render:CourtScriptPath"] = Path.Combine(scripts, "court.py");
         Start();
         var before = await Post();
 
-        await File.WriteAllTextAsync(Path.Combine(scripts, file), "2");
+        await File.AppendAllTextAsync(Path.Combine(scripts, file), "\n");
         Start();
         var after = await Post();
 
-        Assert.That(after, Is.Not.EqualTo(before));
+        Assert.That(after, changes ? Is.Not.EqualTo(before) : Is.EqualTo(before));
     }
 
     [Test]
@@ -1233,6 +1233,7 @@ public class CourtTests
         var scripts = Directory.CreateDirectory(Path.Combine(_dir, "scripts")).FullName;
         foreach (var name in new[] { "spartan.py", "court.py", "forge.py", "rig.py", "ekur.version" }) File.WriteAllText(Path.Combine(scripts, name), "1");
         _settings["Render:ScriptPath"] = Path.Combine(scripts, "spartan.py");
+        File.WriteAllText(Path.Combine(scripts, "court.py"), "import forge\n");
         _settings["Render:CourtScriptPath"] = Path.Combine(scripts, "court.py");
         return scripts;
     }

@@ -363,14 +363,17 @@ coated_meshes = set()
 COATING_UVS = (infinite_coating.UV, infinite_coating.FORGE_UV)
 
 
-def coating(mesh, graph):
+def coating(mesh, graph, far=False):
     """The index of the coating Ekur's graph for a baked slot of `mesh` reads as (coating.Table), -1 for none: a
-    material that is not the layered shader, or a mesh without both layers its pictures are read through."""
+    material that is not the layered shader, or a mesh without both layers its pictures are read through. One of a
+    surface far off that fills a view (`far`) keeps its grime's normal map larger (coating.SIZES: "once")."""
     if any(name not in mesh.data.uv_layers for name in COATING_UVS):
         return -1
     index = COATINGS.index(graph_material(graph), graph.strength)
     if index >= 0:
         coated_meshes.add(mesh.data.name)
+        if far:
+            COATINGS.once.add(index)
     return index
 
 
@@ -708,17 +711,21 @@ def retile_scaled(objects):
     """The scaled objects that wear a coating get a mesh of their own, its UV0 stretched as their scales stretch each
     face (retile.retiled): the game repeats a scaled block's swatches by the block's size (the court's floor: square
     panels an engine unit a side), where a mesh scaled as it is carries them along. Its other layers (UV1, the bake's)
-    stay as they are: the pictures they read unwrap the object whatever its size. How many got one."""
+    stay as they are: the pictures they read unwrap the object whatever its size. Where its coating shows grime, which
+    the game reads through UV1 stretched so too, it gets a layer for that (retile.grimed). How many got one."""
     count = 0
     for obj in objects:
         if obj.type != "MESH" or not retile.scaled(obj.scale) or infinite_coating.UV not in obj.data.uv_layers:
             continue
-        if not any(slot.material and infinite_coating.coating_of(slot.material.name) is not None for slot in obj.material_slots):
+        worn = [infinite_coating.coating_of(slot.material.name) for slot in obj.material_slots if slot.material]
+        worn = [COATINGS.coatings[k] for k in worn if k is not None]
+        if not worn:
             continue
         shared = obj.data.name
         obj.data = obj.data.copy()
         mesh = obj.data
-        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale))
+        grime = infinite_coating.GRIME_UV if any(coating["grime"] > 0 for coating in worn) else None
+        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, grime)
         if shared in coated_meshes:
             coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
         count += 1
@@ -741,7 +748,7 @@ for mesh in bpy.data.meshes:
     kept = next((name for name in (BAKE_UV, TILE_UV) if name in mesh.uv_layers), None)
     if kept:
         # A baked rock keeps the game's first set beside the bake's (its second): its layers repeat over either
-        also = COATING_UVS if kept == BAKE_UV and mesh.name in coated_meshes else ROCK_UVS[0] if mesh.name in rock_meshes else None
+        also = (*COATING_UVS, infinite_coating.GRIME_UV) if kept == BAKE_UV and mesh.name in coated_meshes else ROCK_UVS[0] if mesh.name in rock_meshes else None
         rig.keep_only_uv(mesh.uv_layers, kept, also=also)
     else:
         while mesh.uv_layers:
@@ -760,6 +767,7 @@ phase("scene")
 bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
 if COATINGS.coatings:
     # Every coated mesh keeps UV0, UV1 and the bake's layer, in that order: each is the same TEXCOORD set in all of them
+    # (and a scaled one its grime's after them)
     coated = [mesh for mesh in bpy.data.meshes if mesh.name in coated_meshes]
     sizes = infinite_coating.SIZES["court"]
     # The pictures are scaled in a folder of their own, gone after: never beside the job's file, in the cache
@@ -767,8 +775,9 @@ if COATINGS.coatings:
         # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
         Path(out).write_bytes(infinite_coating.add_coatings(  # NOSONAR
             Path(out).read_bytes(), COATINGS.coatings, infinite_coating.place(coated, infinite_coating.FORGE_UV),  # NOSONAR
-            lambda name, k: rig.coating_picture(bpy, name, sizes[k], folder, k in infinite_coating.JPEG_KINDS),
-            rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=infinite_coating.place(coated, infinite_coating.UV)))
+            lambda name, k: rig.coating_picture(bpy, name, sizes[k], folder, k in infinite_coating.COURT_JPEG_KINDS),
+            rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=infinite_coating.place(coated, infinite_coating.UV),
+            grime_set=infinite_coating.place(coated, infinite_coating.GRIME_UV), once=COATINGS.once))
     print(f"ISR_COURT_COATINGS {len(COATINGS.coatings)} meshes {len(coated)}", flush=True)
 if hard_meshes:
     of = lambda shader: [mesh for mesh in bpy.data.meshes if mesh.name in lit_meshes.get(shader, ())]

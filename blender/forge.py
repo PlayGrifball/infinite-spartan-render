@@ -1765,18 +1765,18 @@ class Materials:
 
     def glass_look(self, probed, at):
         """Forge's glass: one colour (its control picture's mean along its gradient), roughness and metal, as solid as
-        its alpha picture says, one layer. The nine panes' alpha pictures hold 0.13 for Glass Transparent 10% up to 0.95
-        for 90% (0.83 for 80%), which the shader writes to alpha as it is, and the pane's material and model say an
-        ordinary alpha blend (`AlphaBlend`; the model's pipeline state: alpha_blend, no depth written): the number is
-        how solid the pane is, not how see-through. The game's own pictures of a court agree (see README): what stands
-        behind its 80% panes shows at about a fifth of its light."""
+        its alpha picture says, one layer. The nine panes' alpha pictures store 0.13 for Glass Transparent 10% up to 0.95
+        for 90% (0.83 for 80%); their curve is sRGB (the bitmap tags'), so the shader samples 0.015 to 0.89 (0.66 for
+        80%) and writes that to alpha as it is. The pane's material and model say an ordinary alpha blend (`AlphaBlend`;
+        the model's pipeline state: alpha_blend, no depth written): the number is how solid the pane is, not how
+        see-through."""
         colours = [probed.at(offset, 3) for offset in (at.bottom, at.mid, at.top)]
         mean, solid = self.mean(probed.textures.get(at.control)), self.mean(probed.textures.get(at.alpha))
         black, white, metallic = probed.one(at.black), probed.one(at.white), probed.one(at.metallic)
         if None in colours or None in (mean, solid, black, white, metallic):
             return None
         look = Look(_colour(gradient(*colours, mean[GRADIENT_CHANNEL])), round(_clamp(black + (white - black) * mean[ROUGH_CHANNEL]), 2),
-                    round(_clamp(metallic), 2), alpha=round(_clamp(solid[0]), 2), one_sided=True)
+                    round(_clamp(metallic), 2), alpha=round(linear(_clamp(solid[0])), 2), one_sided=True)
         return Paint(look, "its glass shader's colour, roughness and metal, as solid as its alpha picture says")
 
     def bridge_look(self, probed, at):
@@ -1953,7 +1953,7 @@ class Materials:
             graphs = {slot: paint.graph._replace(strength=glow) for slot, paint in skin.paints.items()}
             near = nearest(skin.instances)
             pictures = self.blender.bake(skin.mesh, graphs, picture_size(skin.area, near), any(graph.glow for graph in graphs.values()), bake_side(skin.area, near))
-            coatings = {slot: self.coating(skin.mesh, graph) if coated(near, skin.area) else -1 for slot, graph in graphs.items()}
+            coatings = {slot: self.coating(skin.mesh, graph, near > COATED_METERS) if coated(near, skin.area) else -1 for slot, graph in graphs.items()}
             for instance in skin.instances:
                 for slot, paint in skin.paints.items():
                     self.blender.paint(instance, slot, self.material(paint.look, pictures, number, coating=coatings[slot], glow=glow))
@@ -1969,11 +1969,12 @@ class Materials:
                 self.blender.rock_coordinates(instance)
                 self.blender.paint(instance, at, material)
 
-    def coating(self, mesh, graph):
-        """The index of the coating a baked slot of `mesh` wears (Blender's coating(mesh, graph): the coating Ekur's graph
-        reads as, among the court's), -1 for none: a Blender without coatings has none."""
+    def coating(self, mesh, graph, far=False):
+        """The index of the coating a baked slot of `mesh` wears (Blender's coating(mesh, graph, far): the coating Ekur's
+        graph reads as, among the court's), -1 for none: a Blender without coatings has none. `far`: it wears one only
+        because it fills a view from there (fills_view)."""
         coating = getattr(self.blender, "coating", None)
-        return -1 if coating is None else coating(mesh, graph)
+        return -1 if coating is None else coating(mesh, graph, far)
 
     def notes(self):
         """What the report's lines do not say, for the export's log: the surfaces that repeat their material instead

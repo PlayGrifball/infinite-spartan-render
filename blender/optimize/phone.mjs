@@ -66,9 +66,14 @@ export function boxShrink(pixels, sourceWidth, sourceHeight, width, height, kind
   return out;
 }
 
-/** A picture's width and height from its PNG or JPEG header. */
+/** A picture's width and height from its PNG, JPEG or lossless WebP header. */
 export function pictureSize(bytes) {
   if (bytes[0] === 0x89) return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  if (bytes.toString('latin1', 8, 16) === 'WEBPVP8L') {
+    // Two 14-bit numbers after the chunk's length and a signature byte, each one less than the side
+    const sides = bytes.readUInt32LE(21);
+    return [(sides & 0x3fff) + 1, ((sides >>> 14) & 0x3fff) + 1];
+  }
   for (let i = 2; i + 9 < bytes.length;) {
     if (bytes[i] !== 0xff) { i++; continue; }
     const marker = bytes[i + 1];

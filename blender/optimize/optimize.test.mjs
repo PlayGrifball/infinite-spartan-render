@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Document, Logger } from '@gltf-transform/core';
 import { PNG } from 'pngjs';
-import { DESKTOP_ONLY_ENVIRONMENT, HARD_LIGHT, HardLight, HardLightExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension, ROCK, Rock, RockExtension, withoutDesktopEnvironment } from './extensions.mjs';
+import { HARD_LIGHT, HardLight, HardLightExtension, INFINITE_COATING, InfiniteCoating, InfiniteCoatingExtension, ROCK, Rock, RockExtension, withoutDesktopEnvironment } from './extensions.mjs';
 import { decompose, drawCalls, farGroups, groundDistance, instanceFar, io, optimize, PHONE_SIDE, pictureSize } from './optimize.mjs';
 
 const SCRIPT = new URL('./optimize.mjs', import.meta.url).pathname;
@@ -113,7 +113,7 @@ test('the command line writes the file, says what it did, and fails without writ
   const source = join(dir, 'in.glb'), target = join(dir, 'out.glb.optimized');
   writeFileSync(source, await io().writeBinary(court([[200, 0], [0, 300]])));
   const said = execFileSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--far', '150'], { encoding: 'utf8' });
-  assert.match(said, /^ISR_COURT_PICTURES \{"128":3\} count 3 rgba8_mips_mb 0.1\nISR_COURT_OPTIMIZED nodes 5->4 draw_calls 5->4 instanced_meshes 1 instances 2 nearest_instance_m 19\d\.\d largest_picture 128\n$/);
+  assert.match(said, /^ISR_COURT_PACKED bytes \d+->\d+ vertices 8->8 shared_meshes 0 webp_pictures 0 environment_bytes_saved 0\nISR_COURT_PICTURES \{"128":3\} count 3 rgba8_mips_mb 0.1\nISR_COURT_OPTIMIZED nodes 5->4 draw_calls 5->4 instanced_meshes 1 instances 2 nearest_instance_m 19\d\.\d largest_picture 128\n$/);
   assert.equal((await io().readBinary(readFileSync(target))).getRoot().listMeshes().length, 3, 'a GLB whatever the target is called');
   assert.deepEqual(readdirSync(dir).sort(), ['in.glb', 'out.glb.optimized'], 'and nothing beside it');
 
@@ -191,17 +191,14 @@ test('with --phone, the court keeps its coatings and hard lights with their pict
   assert.ok(!(await names(phone)).some((n) => ['mask0', 'tile', 'glyphs', 'weights', 'control'].includes(n)), 'the phone copy has none of their pictures');
 });
 
-test('a phone copy leaves out the game sky, display transform, beacon effect, waterfall and stars, and keeps the rest of the environment', () => {
+test('a phone copy keeps of the environment what a phone reads, and nothing else, whatever a later step adds', () => {
   const document = new Document();
-  const scene = document.createScene('court');
-  scene.setExtras({ environment: { sun: { direction: [0, 0, 1] }, dws: {}, display: {}, beam: {}, effects: {}, stars: {}, globalCubemap: {}, nebula: {}, cloudShadows: {}, mapLighting: {} }, other: 1 });
-
-  assert.equal(withoutDesktopEnvironment(document), 8);
-
-  assert.deepEqual(scene.getExtras(), { environment: { sun: { direction: [0, 0, 1] }, mapLighting: {} }, other: 1 });
-  assert.deepEqual(DESKTOP_ONLY_ENVIRONMENT, ['dws', 'display', 'beam', 'effects', 'stars', 'globalCubemap', 'nebula', 'cloudShadows']);
-  // A scene with no environment is left as it is
-  const plain = document.createScene('plain');
-  assert.equal(withoutDesktopEnvironment(document), 0);
-  assert.deepEqual(plain.getExtras(), {});
+  const read = { sky: { zenith: [0, 0, 1] }, source: 'level', sun: { direction: [0, -1, 0] }, ambient: [1, 1, 1], scoreboard: { teams: [] },
+    // the map's sun stands where these two say
+    dws: { sun: { azimuth: 1 } }, mapLighting: { sunDirection: { yaw: 2 } } };
+  const scene = document.createScene('court').setExtras({ note: 'kept', environment: { ...read, water: { surfaces: [] }, display: {}, lights: [], somethingNew: {} } });
+  assert.equal(withoutDesktopEnvironment(document), 4);
+  assert.deepEqual(scene.getExtras(), { note: 'kept', environment: read });
+  document.createScene('plain');
+  assert.equal(withoutDesktopEnvironment(document), 0, 'nothing more to leave out, and a scene without one is left alone');
 });

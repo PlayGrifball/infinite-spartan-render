@@ -24,6 +24,8 @@ UV = "UV0"
 # Ekur's Forge import makes UV1 the layer a material reads (operators/forge_map_operator.py: active_render), and its
 # swatches name UV0 (nodes/better_uv_scaling.py). UV1 unwraps the whole object once; UV0 repeats about once a meter.
 FORGE_UV = "UV1"
+# What a scaled Forge object's grime is read through (retile.grimed): its UV1, stretched as the object stretches each face
+GRIME_UV = "UV1 grime"
 _SUFFIX = "|coating:"
 _REPEAT = 10497
 # The largest side of the pictures a model carries, by model and kind: a part's masks and ASG are soft (the sharp
@@ -34,11 +36,16 @@ SIZES = {
     "lite": {"mask": 512, "normal": 1024, "swatch": 512, "swatchNormal": 512},
     "arms": {"mask": 512, "normal": 1024, "swatch": 512, "swatchNormal": 512},
     # A court's: a Forge object's masks unwrap all of it (a floor 94 m long) into one picture, which holds its trims
-    "court": {"mask": 1024, "normal": 1024, "swatch": 512, "swatchNormal": 512},
+    # "once": the grime's normal map of a surface that fills a view from far off (forge.fills_view), which is read once
+    # over all of it: a tower's engraved panels, a texel of 512 for each 27 cm of it, came out faint
+    "court": {"mask": 1024, "normal": 1024, "swatch": 512, "swatchNormal": 512, "once": 1024},
 }
 # Normal maps are kept as JPEG (as the bakes are): they bear its loss. A mask's and a pattern's channels are each their own
 # data, which JPEG's colour subsampling would blur into one another: those stay PNG.
 JPEG_KINDS = {"normal", "swatchNormal"}
+# A court's swatch normal maps are data of that kind too, their two channels all there is of a panel's engraved lines and
+# a floor's seams: as JPEG (Blender's is always 4:2:0) a third to two thirds of the red channel's signal was lost
+COURT_JPEG_KINDS = {"normal"}
 
 # Blender reads a colour plugged into a number as its luminance (scene linear, Rec. 709)
 _LUMINANCE = (0.2126, 0.7152, 0.0722)
@@ -192,6 +199,7 @@ class Table:
 
     def __init__(self):
         self.coatings, self._index = [], {}
+        self.once = set()
 
     def index(self, material, glow=1.0):
         """The index of `material`'s coating, read once; -1 for a material without one. `glow` is what its zones'
@@ -274,20 +282,38 @@ def _part_textures(embed, coating):
     return {key: index for key, index in found.items() if index is not None}
 
 
-def _zone_textures(embed, z):
-    """A zone with its swatch pictures as the GLB's textures (None for one that cannot be read)."""
+def _zone_textures(embed, z, kind="swatchNormal"):
+    """A zone with its swatch pictures as the GLB's textures (None for one that cannot be read); `kind`: its normal map's."""
     zone = {key: value for key, value in z.items() if key not in ("gradient", "normal")}
     zone["gradient"] = embed.texture((z["gradient"], "swatch"), _REPEAT) if z["gradient"] else None
-    zone["normal"] = embed.texture((z["normal"], "swatchNormal"), _REPEAT) if z["normal"] else None
+    zone["normal"] = embed.texture((z["normal"], kind), _REPEAT) if z["normal"] else None
     return zone
 
 
-def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb, swatch_set=None):
+def _extension(embed, coating, once, sets):
+    """A coating as a material's EXTENSION: its numbers, its pictures as the GLB's textures (`once`: its grime's normal map
+    is one of the kind "once") and the texture coordinate sets they are read through (`sets`; one that is None is not
+    said)."""
+    grime = ZONES - 1
+    zones = [None if z is None else _zone_textures(embed, z, "once" if once and at == grime else "swatchNormal")
+             for at, z in enumerate(coating["zones"])]
+    return {
+        **{name: place for name, place in sets.items() if place is not None},
+        "textures": _part_textures(embed, coating),
+        "density": coating["density"], "offset": coating["offset"],
+        "grime": coating["grime"], "scratch": coating["scratch"], "ao": coating["ao"], "detailNormals": coating["detailNormals"],
+        "zones": zones,
+    }
+
+
+def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb, swatch_set=None, grime_set=None, once=()):
     """The GLB `data` with each material named for a coating (material_name) carrying EXTENSION: the coating's numbers,
     its pictures as textures (image_bytes(name, kind) -> PNG or JPEG bytes or None; kind: "mask", "normal", "swatch" or
-    "swatchNormal") and `uv_set`, the TEXCOORD set they are read through (texcoord); and `swatch_set`, the one its
-    swatches are, where that is another (a Forge object's: FORGE_UV, UV), as swatchTexCoord. Unchanged when no material
-    wears one, or there is no such set."""
+    "swatchNormal", or "once") and `uv_set`, the TEXCOORD set they are read through (texcoord); and `swatch_set`, the one its
+    swatches are, where that is another (a Forge object's: FORGE_UV, UV), as swatchTexCoord; and `grime_set`, the one the
+    grime of the scaled ones among them is (GRIME_UV), as grimeTexCoord, for a coating that shows grime. `once`: the
+    coatings whose grime's normal map is a picture of the kind "once" (Table.once). Unchanged when no material wears
+    one, or there is no such set."""
     if uv_set is None:
         return data
     doc, binary = glb_chunks(data)
@@ -298,18 +324,11 @@ def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb,
         if k is None or k >= len(coatings):
             continue
         coating = coatings[k]
-        part = _part_textures(embed, coating)
-        zones = [None if z is None else _zone_textures(embed, z) for z in coating["zones"]]
-        extension = {
+        material.setdefault("extensions", {})[EXTENSION] = _extension(embed, coating, k in once, {
             "texCoord": uv_set,
-            "textures": part,
-            "density": coating["density"], "offset": coating["offset"],
-            "grime": coating["grime"], "scratch": coating["scratch"], "ao": coating["ao"], "detailNormals": coating["detailNormals"],
-            "zones": zones,
-        }
-        if swatch_set is not None and swatch_set != uv_set:
-            extension["swatchTexCoord"] = swatch_set
-        material.setdefault("extensions", {})[EXTENSION] = extension
+            "swatchTexCoord": swatch_set if swatch_set != uv_set else None,
+            "grimeTexCoord": grime_set if coating["grime"] > 0 else None,
+        })
         used = True
     if not used:
         return data

@@ -564,7 +564,8 @@ public class ApiTests
         _settings["Render:WarmImports"] = "true";
         Start();
 
-        for (var i = 0; i < 100 && _runner.Warmed.Count < new RenderOptions().Cores.Length; i++) await Task.Delay(50);
+        // The last core counts before its marker file is removed
+        for (var i = 0; i < 100 && (_runner.Warmed.Count < new RenderOptions().Cores.Length || Directory.EnumerateFiles(_cache, "*warm*").Any()); i++) await Task.Delay(50);
 
         Assert.That(_runner.Warmed.OrderBy(c => c), Is.EqualTo(new RenderOptions().Cores.OrderBy(c => c)));
         Assert.That(Directory.EnumerateFiles(_cache, "*warm*"), Is.Empty, "the marker files are removed");

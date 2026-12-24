@@ -255,28 +255,23 @@ export async function withoutCoatings(document) {
 
 export const EXTENSIONS = [EnergySwordExtension, InfiniteCoatingExtension, HardLightExtension, RockExtension];
 
-/** What a phone does not draw of a court's environment (scenes[0].extras.environment): the game's sky (dws), its
- * display transform (display), the Forge beacons' effect (beam), the waterfall's (effects) and the sky dome's stars
- * (stars) and its nebula, the level's global reflection cubemap (globalCubemap) and its cloud shadows (cloudShadows),
- * megabytes of pictures between
- * them. */
-export const DESKTOP_ONLY_ENVIRONMENT = ['dws', 'display', 'beam', 'effects', 'stars', 'globalCubemap', 'nebula', 'cloudShadows'];
+/** What a phone reads of a court's environment (scenes[0].extras.environment): the level's sky colours, sun and ambient
+ * light, where they came from, which objects the scoreboard's segments are, and the level's sky settings and the map's own
+ * (dws, mapLighting: 3 KB of numbers), for the direction of the sun alone, which a map may turn. The rest is the game's own look, which
+ * only a desktop draws: its display transform, water, effects, lights and reflections, megabytes of pictures between
+ * them. A list of what stays, so that what a later step adds for desktops is not sent to phones until one reads it. */
+export const PHONE_ENVIRONMENT = ['sky', 'source', 'sun', 'ambient', 'scoreboard', 'dws', 'mapLighting'];
 
-/** The court's environment without what a phone does not draw; how many entries were left out. */
+/** The court's environment with only what a phone reads; how many entries were left out. */
 export function withoutDesktopEnvironment(document) {
   let removed = 0;
   for (const scene of document.getRoot().listScenes()) {
     const extras = scene.getExtras();
     const environment = extras?.environment;
     if (!environment || typeof environment !== 'object') continue;
-    const kept = { ...environment };
-    for (const key of DESKTOP_ONLY_ENVIRONMENT) {
-      if (key in kept) {
-        delete kept[key];
-        removed++;
-      }
-    }
-    scene.setExtras({ ...extras, environment: kept });
+    const entries = Object.entries(environment), kept = entries.filter(([key]) => PHONE_ENVIRONMENT.includes(key));
+    removed += entries.length - kept.length;
+    scene.setExtras({ ...extras, environment: Object.fromEntries(kept) });
   }
   return removed;
 }
