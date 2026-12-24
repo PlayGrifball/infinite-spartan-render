@@ -784,7 +784,9 @@ and those objects' files in `materials/`, `stylelists/`, `styles/` and `bitmaps/
 light bridges the output of the dumper's research mode in `probe/` (`materials/` and `bitmaps/`), which a run of the
 dumper with `--probe-shader` for each of -1926097993, -1266602220, 2066876511, 2123813020, 1266253794, 1814234000,
 1924643363, -584670765 (foliage), -1575736814 (terrain) and -1837796922 (icicles), `--probe-depth 0` and the data folder as its `--save-path` writes.
-What is missing of these makes a material neutral grey, not the export fail.
+What is missing of these makes a material neutral grey, not the export fail. And `shadows/` (see "Shadow meshes"), which
+`python shadowmeshes.py <probe tags folder> <data folder>` writes from a run of the dumper with `--probe-shader` for each
+model the maps show and `--probe-depth 0`; without it a court's file has no shadow meshes.
 
 CI has no Forge data, so there the script runs in real Blender only as far as Ekur's map reader (a data folder without
 Forge data and a file that is no map are both refused); `forge.py`, which holds every decision that needs no Blender,
@@ -1082,6 +1084,18 @@ units. Read: the numbers (Sigma Stadium's: 125, 125, 1, 1: a slab over the whole
 the floor). Inferred: which is which (their order, and Forge's names for a zone's box), and that the width lies
 across the object's forward. Measured in the game's pictures: the floor in that slab mirrors the sky as one soft
 patch where a mirror would show the middle of the slab's top, which is what a cubemap fitted to this box does.
+
+**Shadow meshes.** The game does not cast an object's shadow with the mesh one sees: nearly every model carries a second,
+much simpler one for each of its permutations that is never drawn (its tag's "mesh is custom shadow caster"), 840
+triangles for a cliff rock of 8,412. A viewer that casts with the seen meshes has them lie in the shadow of their own
+detail. `blender/shadowmeshes.py` reads them from the model tags a data build probes into the data folder's
+`shadows/<model>.json`, and a court whose folder has them carries `environment.shadowMeshes`: a list of
+`{positions, indices, min, max, at}`, all but the box base64 of little-endian numbers: 16-bit positions (0 to 65535 runs
+from `min` to `max`), three 16-bit indices a triangle, and for every place the mesh stands at twelve floats, a 3 x 4
+matrix row by row from the mesh's own coordinates to the file's. A telescoping object's is built to size as the object
+is. The seen meshes they stand for have `shadowMesh: true` in their glTF `extras` (three.js: `mesh.userData`), and are the
+ones that should then cast nothing. For a court of 1,800 such objects they are 3.7 million triangles in place of 10.8,
+and 0.8 MB of the file. The phone copy leaves them out, the marks stay; a data folder without `shadows/` gives neither.
 
 **Light probes.** A Forge map's author bakes its light: `lightprobes.blob`, which the game's UGC storage serves beside
 `map.mvar` (a map never baked has none). Posted as `lightProbes`, it is carried as `environment.lightProbes` for a viewer
