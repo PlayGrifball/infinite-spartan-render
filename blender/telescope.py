@@ -67,6 +67,11 @@ def lengths(tangents, normals, scales):
     return numpy.column_stack([numpy.linalg.norm(each * scales, axis=1) for each in (along, across)])
 
 
+def _shared(shares, values):
+    """What corners have that lie in a triangle by `shares` of its three corners, whose `values` (triangle, corner, any) are."""
+    return numpy.einsum("tcs,tsx->tcx", shares, values)
+
+
 def _cut_one(shares, places, axis, at):
     """Triangles cut by the plane where `axis` is `at`: `shares` (triangle, corner, share of each corner of the one it
     came from) and `places` (triangle, corner, xyz) give (triangle it was, shares) of those there are after it."""
@@ -98,16 +103,16 @@ def pieced(places, normals, uvs, axes):
     source, shares = numpy.arange(len(places)), numpy.broadcast_to(numpy.eye(3), (len(places), 3, 3))
     for axis, (start, end, _, _) in enumerate(axes):
         for at in (start, end):
-            was, shares = _cut_one(shares, numpy.einsum("tcs,tsx->tcx", shares, places[source]), axis, at)
+            was, shares = _cut_one(shares, _shared(shares, places[source]), axis, at)
             source = source[was]
-    middles = numpy.einsum("tcs,tsx->tcx", shares, places[source]).mean(axis=1)
+    middles = _shared(shares, places[source]).mean(axis=1)
     scales = numpy.ones_like(middles)
     for axis, (start, end, lower, upper) in enumerate(axes):
         if end > start:
             scales[(middles[:, axis] > start) & (middles[:, axis] < end), axis] = (upper - lower) / (end - start)
     corners = places[source].reshape(-1, 3)
     along, _, _ = retile._axes(corners, uvs[source].reshape(-1, 2), numpy.arange(0, len(corners), 3))
-    facing = _unit(numpy.einsum("tcs,tsx->tcx", shares, normals[source]))
+    facing = _unit(_shared(shares, normals[source]))
     long = lengths(numpy.repeat(_unit(along), 3, axis=0), facing.reshape(-1, 3), numpy.repeat(scales, 3, axis=0))
     return source, shares, long.reshape(-1, 3, 2)
 
@@ -126,7 +131,7 @@ def coated(bpy, mesh, axes, layer, own, grime):
     source, shares, long = pieced(places, normals, sets[layer], axes)
 
     def carried(values):
-        return numpy.einsum("tcs,tsx->tcx", shares, values[source]).reshape(-1, values.shape[-1])
+        return _shared(shares, values[source]).reshape(-1, values.shape[-1])
 
     found, corners = numpy.unique(numpy.round(remapped(carried(places), axes), 6), axis=0, return_inverse=True)
     made = bpy.data.meshes.new(mesh.name)
