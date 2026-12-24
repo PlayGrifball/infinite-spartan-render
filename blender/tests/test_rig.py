@@ -828,6 +828,25 @@ def test_the_metallic_pass_bakes_metallic_through_emission_then_puts_the_glow_ba
     assert [l.from_socket for l in links if l.to_socket is driven_in["Metallic"]] == ["metal mask"]
 
 
+def test_the_metallic_pass_shows_the_metal_of_what_does_not_glow_and_puts_the_glows_strength_back():
+    # Ekur's layered shader feeds the strength with how much each place glows: none, on nearly all of a Spartan
+    driven, inputs = emissive_principled(0.0, strength=0.0)
+    tree = SimpleNamespace(nodes=[driven], links=FakeLinks())
+    tree.links.new("metal mask", inputs["Metallic"])
+    tree.links.new("how much it glows", inputs["Emission Strength"])
+
+    restore = rig.metallic_as_emission([tree])
+
+    into = lambda name: [link.from_socket for link in tree.links if link.to_socket is inputs[name]]
+    assert into("Emission Color") == ["metal mask"] and into("Emission Strength") == []
+    assert inputs["Emission Strength"].default_value == pytest.approx(1.0)
+
+    restore()
+
+    assert into("Emission Color") == [] and into("Emission Strength") == ["how much it glows"]
+    assert inputs["Emission Strength"].default_value == pytest.approx(0.0)
+
+
 class SurfaceTree:
     """A node group as surface_as_emission changes it: its nodes, and what each input is fed by."""
 
