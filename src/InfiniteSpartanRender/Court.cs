@@ -12,11 +12,16 @@ namespace InfiniteSpartanRender;
 public sealed record CourtRequest
 {
     public const int MaxMapBytes = 32 * 1024 * 1024;
+    // A map's baked light probes: Sigma Stadium's are 7 MB.
+    public const int MaxLightProbesBytes = 32 * 1024 * 1024;
     // What RenderOptions.CourtMaxRadius is unless set.
     public const double DefaultMaxRadius = 1000;
 
     // The map file (map.mvar), base64 in JSON.
     public byte[]? Map { get; init; }
+    // The map's baked light probes (lightprobes.blob, which the game keeps beside the map's file), base64 in JSON. Null
+    // or left out: a court without them.
+    public byte[]? LightProbes { get; init; }
     // Engine units (10 ft each) around the map's origin, measured on the ground, exported in whole units
     // (WholeRadius). Null or left out: every object of the map.
     public double? Radius { get; init; }
@@ -41,14 +46,20 @@ public sealed record CourtRequest
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(Encoding.UTF8.GetBytes($"court\n{renderer}\n{WholeRadius()?.ToString("R", CultureInfo.InvariantCulture) ?? "whole"}\n{Draco}\n"));
         hash.AppendData(Map ?? []);
+        // Only a court that has them: the id of one without stays what it was
+        if (LightProbes is { Length: > 0 } probes)
+        {
+            hash.AppendData("\nlight probes\n"u8);
+            hash.AppendData(probes);
+        }
         return Convert.ToHexString(hash.GetHashAndReset())[..32].ToLowerInvariant();
     }
 }
 
 // The job file court.py reads: where the map file is, the radius (null: the whole map) and whether to compress the meshes, and how much the
 // court may be before the script refuses it (0: no limit): the map's objects within the radius, the pictures to bake
-// and their pixels together.
-public sealed record CourtJob(string Map, double? Radius, bool Draco, int MaxObjects = 0, int MaxPictures = 0, long MaxPixels = 0);
+// and their pixels together. LightProbes is where the map's light probes are, null for a court without them.
+public sealed record CourtJob(string Map, double? Radius, bool Draco, int MaxObjects = 0, int MaxPictures = 0, long MaxPixels = 0, string? LightProbes = null);
 
 // What became of the map's objects within the radius: Placed are in the GLB, Skipped are the ones whose model file the
 // data folder lacks, and the rest have nothing to show (Forge's own markers, such as spawns). Models is how many
@@ -107,10 +118,11 @@ public sealed record CourtResponse(string Id, string State, string? Error, int? 
 
 public static class CourtEndpoint
 {
-    // The map as base64 (4 characters for 3 bytes) and the JSON around it.
-    public const long MaxBodyBytes = (CourtRequest.MaxMapBytes + 2L) / 3 * 4 + 4096;
+    // The map and its light probes as base64 (4 characters for 3 bytes) and the JSON around them.
+    public const long MaxBodyBytes = (CourtRequest.MaxMapBytes + 2L) / 3 * 4 + (CourtRequest.MaxLightProbesBytes + 2L) / 3 * 4 + 4096;
 
     public const string TooLarge = "map is at most 32 MB";
+    public const string ProbesTooLarge = "lightProbes is at most 32 MB";
 
     // Reads what is left of a request that is answered without its map and throws it away (nothing is kept in
     // memory), so the answer reaches a caller that is still sending: a server that answers and closes with the body
@@ -151,6 +163,7 @@ public static class CourtEndpoint
         }
         if (request is null) return (null, StatusCodes.Status400BadRequest, "map is required: the map file (map.mvar) as base64");
         if (request.Map is { Length: > CourtRequest.MaxMapBytes }) return (null, StatusCodes.Status413PayloadTooLarge, TooLarge);
+        if (request.LightProbes is { Length: > CourtRequest.MaxLightProbesBytes }) return (null, StatusCodes.Status413PayloadTooLarge, ProbesTooLarge);
         return request.Validate(maxRadius) is { } problem ? (null, StatusCodes.Status400BadRequest, problem) : (request, StatusCodes.Status200OK, null);
     }
 }

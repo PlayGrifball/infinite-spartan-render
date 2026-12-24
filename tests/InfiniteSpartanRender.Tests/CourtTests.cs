@@ -28,6 +28,8 @@ public class CourtTests
         public string? LastPath;
         public CourtCounts Counts = new(215, 111, 17, 35);
         public readonly System.Collections.Concurrent.ConcurrentBag<(CourtJob Job, byte[] Map)> Courts = new();
+        // The light probes each court was given, in the order they ran
+        public readonly System.Collections.Concurrent.ConcurrentQueue<byte[]?> LightProbes = new();
 
         private async Task Work(CancellationToken cancellationToken)
         {
@@ -70,6 +72,7 @@ public class CourtTests
         public async Task<CourtCounts> RunCourtAsync(CourtJob court, string outputPath, CancellationToken cancellationToken)
         {
             Courts.Add((court, await File.ReadAllBytesAsync(court.Map, cancellationToken)));
+            LightProbes.Enqueue(court.LightProbes is { } probes ? await File.ReadAllBytesAsync(probes, cancellationToken) : null);
             LastPath = outputPath;
             if (Phone) await File.WriteAllTextAsync(RenderService.PhonePath(outputPath), "phone court", cancellationToken);
             await Work(cancellationToken);
@@ -204,6 +207,40 @@ public class CourtTests
             Assert.That(job.Map, Does.StartWith(_work));
             Assert.That(File.Exists(job.Map), Is.False, "the map is kept only until its run ends");
             Assert.That(_runner.LastPath, Does.EndWith(".glb"), "Blender's exporter appends the extension when it is missing");
+        }
+    }
+
+    [Test]
+    public async Task LightProbes_AreGivenToTheRunnerAsAFile_AndMakeACourtOfItsOwn()
+    {
+        byte[] probes = [7, 8, 9];
+        var id = await Post(new { map = Convert.ToBase64String(MapBytes), radius = 30, lightProbes = Convert.ToBase64String(probes) });
+        await WhenIn(id, "done");
+        var without = await Post(Body(radius: 30));
+        await WhenIn(without, "done");
+        var empty = await Post(new { map = Convert.ToBase64String(MapBytes), radius = 30, lightProbes = "" });
+        var given = _runner.Courts.Select(court => court.Job.LightProbes).Single(path => path is not null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_runner.LightProbes, Is.EqualTo(new byte[]?[] { probes, null }));
+            Assert.That(given, Does.StartWith(_work));
+            Assert.That(File.Exists(given), Is.False, "they go with the map when the run ends");
+            Assert.That(without, Is.Not.EqualTo(id));
+            Assert.That(empty, Is.EqualTo(without), "none posted and an empty text are the same court");
+        }
+    }
+
+    [Test]
+    public async Task LightProbesOverTheLimit_Get413_WithoutExporting()
+    {
+        var response = await _client.PostAsync("/courts", Json($$"""{"map":"{{Convert.ToBase64String(MapBytes)}}","lightProbes":"{{Convert.ToBase64String(new byte[CourtRequest.MaxLightProbesBytes + 1])}}"}"""));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.RequestEntityTooLarge));
+            Assert.That((await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString(), Is.EqualTo(CourtEndpoint.ProbesTooLarge));
+            Assert.That(_runner.Calls, Is.Zero);
         }
     }
 

@@ -431,6 +431,7 @@ A Halo Infinite Forge map as a GLB, whole or only around its court, for a replay
 POST /courts
 {
   "map": "<the map file, base64>",   // at most 32 MB decoded; more gets 413
+  "lightProbes": "<base64>",         // optional: the map's lightprobes.blob, at most 32 MB decoded (see "Light probes")
   "radius": 30,                      // optional: only this far around the map's origin, in engine units (10 ft each), 1 to 1000; left out or null = the whole map
   "draco": false                     // optional: Draco-compressed meshes (see below)
 }
@@ -450,7 +451,7 @@ for it); then a Spartan render a person asked for (`"priority": "asked"` in the 
 `POST /spartan-sets`); then a court; then every other Spartan render (`"priority": "background"` or none: a re-render
 nobody is waiting for). Within a class, the one that came first; nothing that runs is interrupted. The priority is no
 part of a render's id: the same loadout asked for both ways is one render and one file, and a render waiting in the
-background that is then asked for with `"priority": "asked"` moves up to the asked ones. Any other value is a 400. The id is a hash of the map's bytes, the radius (or that there is none), `draco`, the court scripts (`blender/court.py`,
+background that is then asked for with `"priority": "asked"` moves up to the asked ones. Any other value is a 400. The id is a hash of the map's bytes, its light probes' when it is posted with them, the radius (or that there is none), `draco`, the court scripts (`blender/court.py`,
 `blender/forge.py`, `blender/rig.py`, `blender/optimize/optimize.mjs` and its lockfile), the Ekur commit and the game data, so the same map again is answered from the cache, and a changed
 script or data folder exports it again. An export takes minutes (see below).
 
@@ -1029,6 +1030,29 @@ units. Read: the numbers (Sigma Stadium's: 125, 125, 1, 1: a slab over the whole
 the floor). Inferred: which is which (their order, and Forge's names for a zone's box), and that the width lies
 across the object's forward. Measured in the game's pictures: the floor in that slab mirrors the sky as one soft
 patch where a mirror would show the middle of the slab's top, which is what a cubemap fitted to this box does.
+
+**Light probes.** A Forge map's author bakes its light: `lightprobes.blob`, which the game's UGC storage serves beside
+`map.mvar` (a map never baked has none). Posted as `lightProbes`, it is carried as `environment.lightProbes` for a viewer
+that lights a court as the game does (`blender/lightprobes.py`); the phone copy leaves it out, and a file that cannot be
+read leaves the court without it.
+
+- **The file**: three big-endian numbers (2, the length, 0x1fffff), a Bond value, and in it a zlib stream. Unpacked: the
+  region's box (floats at 8 and 24), its count of probes along x, y and z (40), how far its light fades either side of the
+  box's faces, along the ground and up (52), and from byte 72 the probes, 1,344 bytes each, x fastest, then y, then z. A
+  probe is the bounced light (8 x 8 R11F_G11F_B10F), the distance to what it sees and its square (16 x 16 of two half
+  floats), and the square root of the sky's visibility (8 x 8 bytes): octahedral pictures of the engine's axes, x across
+  and **y down the rows**, z over 0 in the middle, with a one-texel border that repeats the texels across it. Probe i
+  stands at min + (i + 0.5) x (max - min) / count.
+- **What the court carries**: `min`, `max`, `count`, `fade`, `farthest`, `widest` and `data`, a deflated text in base64: plane
+  by plane, every probe's texels inside the borders, rows first: the light's four bytes (lowest first), the sky's byte,
+  the distances' mean and their spread, a byte each (x `farthest` / 255 and x `widest` / 255). A probe that no surface
+  of the exported court can read, nor anything moving one cell over a surface, is zeros. Sigma Stadium's 11,774 come to
+  4.2 MB with every probe kept.
+- **How the game reads it** (its probe pass, compute shader -712368761, and the constants 0x140afe45c fills): the light is
+  the eight probes round a place, each weighed by its trilinear share (an axis at least 0.001) x (((the way to it) . n / 2 +
+  1/2)^2 + 0.2) x Chebyshev's bound of the distance from the probe to the place, moved by min(1, spacing / 10) x (4 x the way
+  to the camera + n). The bounced light is then times the level's static tint, the sky's visibility (the byte squared) times the
+  level's sky light.
 
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 

@@ -26,6 +26,7 @@ import effects  # noqa: E402
 import environment  # noqa: E402
 import rocks  # noqa: E402
 import hardlight  # noqa: E402
+import lightprobes  # noqa: E402
 import lights  # noqa: E402
 import forge  # noqa: E402
 import post  # noqa: E402
@@ -803,6 +804,24 @@ if rocks_baked:
             Path(out).read_bytes(), rocks_baked, [infinite_coating.place(stones, name) for name in (ROCK_UVS[0], BAKE_UV)],  # NOSONAR
             lambda what, kind: rock_bytes(what, kind, folder), rig._Embedder, rig._glb_chunks, rig._glb))
     print(f"ISR_COURT_ROCKS {len(rocks_baked)} meshes {len(stones)}", flush=True)
+
+
+def add_light_probes(environment_of, exported):
+    """The map's baked light probes (lightprobes.py), of those that a surface of the exported court can read, into its
+    environment. Without them, or with a file that is not as it should be, the court has none."""
+    path = forge.read_light_probes(Path(job_path).read_text())  # NOSONAR
+    if not path:
+        return
+    try:
+        box = lightprobes.region(lightprobes.unpack(Path(path).read_bytes()))  # NOSONAR
+        # A compressed mesh cannot be read here: every probe stays
+        read = None if draco else lightprobes.reached(*rig._glb_chunks(exported), box, numpy.array(forge.from_viewer()))
+        environment_of["lightProbes"] = lightprobes.packed(box, read)
+        print(f"ISR_COURT_LIGHT_PROBES {len(box['sky'])} read {len(box['sky']) if read is None else int(read.sum())}", flush=True)
+    except (OSError, ValueError) as e:
+        print(f"No light probes in the file: {type(e).__name__}: {e}", flush=True)
+
+
 sky = None
 if not ball_only:
     try:
@@ -839,6 +858,7 @@ if not ball_only:
             water.add(sky, materials.waters, lambda path, size, folder: rig.scaled_picture(bpy, path, size, folder))
             # NOSONAR below: the export's own output path, given by the service
             exported = Path(out).read_bytes()  # NOSONAR
+            add_light_probes(sky, exported)
             Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
     except Exception as e:  # the environment is a nicety: a court without it is still a court
         print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)

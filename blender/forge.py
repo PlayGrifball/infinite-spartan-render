@@ -34,6 +34,12 @@ def read_job(text):
     return str(job["Map"]), radius, bool(job.get("Draco"))
 
 
+def read_light_probes(text):
+    """Where the job file says the map's light probes are; None for a court without them."""
+    path = json.loads(text).get("LightProbes")
+    return str(path) if path else None
+
+
 def read_ball(text):
     """Whether the job asks for the ball alone (the model GET /objects/ball serves) instead of a map's court."""
     return bool(json.loads(text).get("Ball"))
@@ -63,6 +69,13 @@ def to_viewer(engine):
     """Where an engine position is in the GLB: the root, then the exporter's y-up."""
     x, y, z = (sum(row[i] * engine[i] for i in range(3)) for row in ROOT)
     return (x, z, -y)
+
+
+def from_viewer():
+    """to_viewer's way back, as the rows of a 3 x 3 matrix: a direction or a place in the GLB in engine units."""
+    # ROOT turns and scales: its columns are square to each other, so the way back is each over its length squared
+    columns = [to_viewer([1 if i == k else 0 for i in range(3)]) for k in range(3)]
+    return [[v / sum(w * w for w in column) for v in column] for column in columns]
 
 
 def near(position, radius):

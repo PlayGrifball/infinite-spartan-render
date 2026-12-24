@@ -305,6 +305,16 @@ public class ClientTests
     }
 
     [Test]
+    public async Task ACourtsLightProbes_AreSentAsBase64BesideItsMap()
+    {
+        var stub = new Stub((_, _) => Reply(HttpStatusCode.Accepted, """{"id":"c1","state":"queued"}"""));
+
+        await ClientFor(stub).SubmitCourtAsync(new ForgeCourtRequest { Map = [1, 2, 3], LightProbes = [4, 5, 6] });
+
+        Assert.That(JsonElement.Parse(stub.Requests[0].Body!).GetProperty("lightProbes").GetString(), Is.EqualTo("BAUG"));
+    }
+
+    [Test]
     public async Task ACourt_IsSubmittedWithItsMapAsBase64_PolledAndDownloaded()
     {
         var stub = new Stub((r, _) => r.RequestUri!.AbsolutePath switch
@@ -325,6 +335,7 @@ public class ClientTests
         {
             Assert.That((stub.Requests[0].Method, stub.Requests[0].Path), Is.EqualTo((HttpMethod.Post, "/courts")));
             Assert.That(sent.GetProperty("map").GetString(), Is.EqualTo("AQID"));
+            Assert.That(sent.TryGetProperty("lightProbes", out _), Is.False, "nothing is said of light probes the map has not");
             Assert.That((sent.GetProperty("radius").GetDouble(), sent.GetProperty("draco").GetBoolean()), Is.EqualTo((20.5, true)));
             Assert.That(queued, Is.EqualTo(new ForgeCourtJob("c1", "queued")));
             Assert.That(done, Is.EqualTo(new ForgeCourtJob("c1", "done", null, 215, 111, 17, 35)));

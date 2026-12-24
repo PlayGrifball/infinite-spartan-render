@@ -91,8 +91,15 @@ public sealed partial class RenderService
         {
             Interlocked.Decrement(ref _courtsWaiting);
             _courts.TryRemove(court.Id, out _);
-            DeleteQuietly(court.Court.Map);
+            DeleteCourtInput(court.Court);
         }
+    }
+
+    // What a court is made from, in the work folder: its map file, and its light probes when it has them.
+    private void DeleteCourtInput(CourtJob court)
+    {
+        DeleteQuietly(court.Map);
+        if (court.LightProbes is { } probes) DeleteQuietly(probes);
     }
 
     private void DeleteQuietly(string path)
@@ -224,23 +231,25 @@ public sealed partial class RenderService
         }
         var o = options.Value;
         var map = CourtMapPath(id);
-        var job = new CourtJob(map, request.WholeRadius(), request.Draco, o.CourtMaxObjects, o.CourtMaxPictures, o.CourtMaxMegapixels * 1_000_000L);
-        if (WriteCourtMap(id, map, request.Map ?? []) && _work.TryAdd(new QueuedCourt(id, job, Activity.Current?.Context ?? default, caller, wholeId), WorkClass.Court))
+        var job = new CourtJob(map, request.WholeRadius(), request.Draco, o.CourtMaxObjects, o.CourtMaxPictures, o.CourtMaxMegapixels * 1_000_000L,
+            request.LightProbes is { Length: > 0 } ? map + ".lightprobes" : null);
+        if (WriteCourtInput(id, job, request) && _work.TryAdd(new QueuedCourt(id, job, Activity.Current?.Context ?? default, caller, wholeId), WorkClass.Court))
             return new CourtStatus(id, JobState.Queued, null, null);
         Interlocked.Decrement(ref _courtsWaiting);
         _courts.TryRemove(id, out _);
-        DeleteQuietly(map);
+        DeleteCourtInput(job);
         Count("rejected");
         return null;
     }
 
     // False when the work folder cannot take the map (a full disk): the caller is told to try again later.
-    private bool WriteCourtMap(string id, string path, byte[] map)
+    private bool WriteCourtInput(string id, CourtJob job, CourtRequest request)
     {
         try
         {
             Directory.CreateDirectory(CourtMapFolder);
-            File.WriteAllBytes(path, map);
+            File.WriteAllBytes(job.Map, request.Map ?? []);
+            if (job.LightProbes is { } probes) File.WriteAllBytes(probes, request.LightProbes ?? []);
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -276,7 +285,7 @@ public sealed partial class RenderService
             CourtCounts counts;
             // The map goes as soon as Blender has read it, whatever became of the run
             try { counts = await runner.RunCourtAsync(court, partial, cancellationToken); }
-            finally { DeleteQuietly(court.Map); }
+            finally { DeleteCourtInput(court); }
             // A radius that left none of the map out made the whole map's court: it is kept as that one, which this
             // id then names, so the whole map asked for by any radius that large, or by none, is one file
             var kept = wholeId is not null && counts.Extent is not null ? wholeId : id;

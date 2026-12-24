@@ -198,6 +198,13 @@ public sealed record ForgeCourtRequest
     public required byte[] Map { get; init; }
 
     /// <summary>
+    /// The map's baked light probes (<c>lightprobes.blob</c>, kept beside the map's file), at most 32 MB; sent as base64. Null (the
+    /// default) for a map without them: the court then has no <c>lightProbes</c> in its environment. An older API leaves them out.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public byte[]? LightProbes { get; init; }
+
+    /// <summary>
     /// Null (the default): the whole map. Else engine units (10 ft each) around the map's origin, measured on the ground,
     /// 1 to 1000 unless the API is set otherwise; the API exports in whole units, so 30 and 30.2 are the same court.
     /// </summary>
