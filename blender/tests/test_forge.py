@@ -1012,6 +1012,18 @@ def test_a_balls_stand_wears_the_one_layer_its_masks_show_and_its_lamps_are_out(
     assert middle.real and rim.real and middle.graph is None
 
 
+def test_a_flags_plate_wears_its_metals_and_not_the_neutral_grey(tmp_path):
+    names = ("2028492292", "524624993", "1674640730", "2024776256")
+    data = data_with(tmp_path, {name: {"shader_type": "Unknown", "alpha_blend_mode": "Opaque", "textures": {}} for name in names}, [])
+    materials = forge.Materials(data, None, None, Paints())
+
+    dark, trim, detail, olive = (materials.paint_of(name, 0, 0) for name in names)
+    assert dark.look == forge.Look((0.0648, 0.0648, 0.0648), 0.48)
+    assert trim.look == detail.look == forge.Look((0.1812, 0.1946, 0.1946), 0.43)
+    assert olive.look == forge.Look((0.0953, 0.0887, 0.0561), 0.31)
+    assert all(paint.real for paint in (dark, trim, detail, olive))
+
+
 def test_a_layered_level_material_is_baked(tmp_path):
     data = data_with(tmp_path, {"5": {"shader_type": "LayeredLevel", "alpha_blend_mode": "Opaque", "textures": {}}})
 
