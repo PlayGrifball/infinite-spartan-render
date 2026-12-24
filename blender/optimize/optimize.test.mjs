@@ -113,7 +113,7 @@ test('the command line writes the file, says what it did, and fails without writ
   const source = join(dir, 'in.glb'), target = join(dir, 'out.glb.optimized');
   writeFileSync(source, await io().writeBinary(court([[200, 0], [0, 300]])));
   const said = execFileSync('node', [SCRIPT, source, target, '--centre', '0', '0', '--far', '150'], { encoding: 'utf8' });
-  assert.match(said, /^ISR_COURT_PICTURES \{"128":3\} count 3 rgba8_mips_mb 0.1\nISR_COURT_OPTIMIZED nodes 5->4 draw_calls 5->4 instanced_meshes 1 instances 2 nearest_instance_m 19\d\.\d largest_picture 128\n$/);
+  assert.match(said, /^ISR_COURT_PACKED bytes \d+->\d+ vertices 8->8 shared_meshes 0 webp_pictures 0 environment_bytes_saved 0\nISR_COURT_PICTURES \{"128":3\} count 3 rgba8_mips_mb 0.1\nISR_COURT_OPTIMIZED nodes 5->4 draw_calls 5->4 instanced_meshes 1 instances 2 nearest_instance_m 19\d\.\d largest_picture 128\n$/);
   assert.equal((await io().readBinary(readFileSync(target))).getRoot().listMeshes().length, 3, 'a GLB whatever the target is called');
   assert.deepEqual(readdirSync(dir).sort(), ['in.glb', 'out.glb.optimized'], 'and nothing beside it');
 

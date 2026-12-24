@@ -305,6 +305,7 @@ public class CourtTests
     [TestCase("optimize/package-lock.json")]
     [TestCase("coating.py")]
     [TestCase("optimize/extensions.mjs")]
+    [TestCase("optimize/pack.mjs")]
     [TestCase("hardlight.py")]
     [TestCase("beams.py")]
     [TestCase("bitmap.py")]
@@ -315,7 +316,7 @@ public class CourtTests
     {
         var scripts = Directory.CreateDirectory(Path.Combine(_dir, "scripts")).FullName;
         Directory.CreateDirectory(Path.Combine(scripts, "optimize"));
-        foreach (var name in new[] { "court.py", "forge.py", "rig.py", "environment.py", "ekur.version", "optimize/optimize.mjs", "optimize/package-lock.json", "coating.py", "optimize/extensions.mjs", "hardlight.py", "beams.py", "bitmap.py", "bc7.py", "lights.py", "effects.py" }) await File.WriteAllTextAsync(Path.Combine(scripts, name), "1");
+        foreach (var name in new[] { "court.py", "forge.py", "rig.py", "environment.py", "ekur.version", "optimize/optimize.mjs", "optimize/package-lock.json", "coating.py", "optimize/extensions.mjs", "optimize/pack.mjs", "hardlight.py", "beams.py", "bitmap.py", "bc7.py", "lights.py", "effects.py" }) await File.WriteAllTextAsync(Path.Combine(scripts, name), "1");
         _settings["Render:CourtScriptPath"] = Path.Combine(scripts, "court.py");
         Start();
         var before = await Post();

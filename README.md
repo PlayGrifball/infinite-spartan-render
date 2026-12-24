@@ -551,9 +551,17 @@ and nothing is left out: every object of the map is in the file.
   walls and pieces between the camera and a player. A mirrored object (negative scale) is never instanced.
 - *Compressed meshes.* Positions are 16-bit quantized, the rest as meshopt's high level does, and the meshes are
   compressed (`EXT_meshopt_compression`, only its standard filters). The node transforms carry the quantization's offset and scale.
-- *What a viewer must do.* The file lists `EXT_meshopt_compression`, `KHR_mesh_quantization` and
-  `EXT_mesh_gpu_instancing` as used and required: all three are built into three.js's `GLTFLoader`, but the viewer
-  must call `setMeshoptDecoder(MeshoptDecoder)` on it. `scene.extras.environment` is kept.
+- *Packed.* The finished file and its phone copy go through `blender/optimize/pack.mjs`, which changes nothing a viewer
+  can show: vertices that are the same in every attribute are one; the copies of a block that differ only in how often
+  its swatches repeat share their positions, normals, other coordinates and indices; float texture coordinates are
+  rounded to 1/65536 (half a step off at most, 1/256 of a texel of a 512 px picture; a set that reaches past 128 repeats
+  keeps its floats); and PNG pictures are lossless WebP, in the environment too. Positions are copied as they are stored.
+  A file it cannot pack is served as it was (`ISR_COURT_PACK_FAILED <reason>` in the log; `ISR_COURT_PACKED` says what
+  it did otherwise). `node blender/optimize/pack.mjs in.glb out.glb` packs a court made earlier.
+- *What a viewer must do.* The file lists `EXT_meshopt_compression`, `KHR_mesh_quantization`,
+  `EXT_mesh_gpu_instancing` and `EXT_texture_webp` as used and required: all four are built into three.js's
+  `GLTFLoader`, but the viewer must call `setMeshoptDecoder(MeshoptDecoder)` on it. The environment's pictures are
+  `data:` addresses of either kind of picture (`image/png`, `image/webp`). `scene.extras.environment` is kept.
 
 This is `blender/optimize/optimize.mjs`, run by `court.py` with Node in the same image after the export (Node and
 `@gltf-transform` are pinned in `blender/optimize/package-lock.json` and installed at image build: nothing is fetched at
