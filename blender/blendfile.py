@@ -9,14 +9,15 @@ from pathlib import Path
 import numpy
 
 import gamesky
+from nodemath import THREE, Nodes, Wire
 
 SUN, SKY = "sun", "sky"
-# What the grime's normal map goes into, of Ekur's group of the layered materials
-GRIME = "Grime Norm Out"
 # A Principled BSDF's inputs: its colour, its glow's, and how strong that is
 COLOUR, GLOW, STRENGTH = "Base Color", "Emission Color", "Emission Strength"
 # A sun lamp of a map whose own is not known, in watts a square metre, and the angle the real one fills, in radians
 SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
+# What a view of the file draws, in meters: from here to there
+NEAREST, FARTHEST = 0.5, 50000.0
 # The largest side of a picture in the file
 PICTURE_SIDE = 1024
 # FITTED on the game's own pictures of a court, whose light probes the file has not: how much of the sky's light reaches a surface that
@@ -24,14 +25,20 @@ PICTURE_SIDE = 1024
 SKY_REACH, SIDE_REACH, SUN_REACH = 0.12, 0.2, 0.6
 # FITTED on the same pictures: how much of the haze's light there is, and how many times its deep colour a water gives off (the
 # game's caustics and shallows are not in the file)
-HAZE_REACH, WATER_REACH = 0.85, (1.7, 3.2, 3.8)
+HAZE_REACH, WATER_REACH = 0.75, (1.7, 3.0, 3.9)
+# ... how much of a water's light does not mind a shadow on it, and how bright a white surface lies in the sun
+SCATTERED, SUNLIT = 0.5, 3.0
+# ... and from where on, in meters, the haze grows no more: a map's snowy peaks show through it. But what stands kilometers beyond them (the
+# ring in the sky) is all but the sky's own colour: this much is left of it, the last of HAZE_AT
+HAZE_END, LEFT_OF_THE_FAR = 500.0, 0.06
 # FITTED on the same pictures: the most of a colour a glowing line gives off. The view's curves take each colour by itself, which
 # turns a bright cyan white where the game's grade keeps it cyan
 MOST_GLOW = 4.6
 # FITTED on the same pictures: how much of the mirrored sky's light there is, a colour
 MIRROR_REACH = (1.3, 1.33, 1.65)
-# FITTED on the same pictures: how much deeper the lines in a block's surface are lit than Blender lights them
-DEPTH = 1.6
+# What stands around a map is dark to what mirrors it, and the sky over it bright: the share of the mirrored sky at the height (the sine)
+# its cliffs end below, and above it
+CLIFFS, OPEN_SKY = (0.15, 0.3), (0.6, 2.6)
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
 # How wide the sky's light from above comes from, in radians
@@ -40,7 +47,7 @@ SKY_ANGLE = math.radians(150)
 CURVE = (0.0, 0.004, 0.02, 0.06, 0.15, 0.3, 0.6, 1.0, 1.6, 2.4, 4.0, 6.0, 9.0, 16.0)
 
 # The distances the haze is worked out for, in meters: the first is what is close, which the lamps' reach has in it already
-HAZE_AT = (0.01, 15.0, 30.0, 60.0, 100.0, 150.0, 200.0, 300.0, 400.0, 600.0, 800.0, 1200.0, 1600.0, 2400.0, 3200.0)
+HAZE_AT = (0.01, 15.0, 30.0, 60.0, 100.0, 150.0, 200.0, 300.0, 400.0, 600.0, 800.0, 1200.0, 3000.0, 20000.0)
 
 
 def keep_only(data, collection):
@@ -81,10 +88,10 @@ def glow_in_full(tree, strength, made):
                 glow_in_full(made[key], strength, made)
             node.node_tree = made[key]
         elif node.type == "BSDF_PRINCIPLED":
-            _held_glow(tree, node, strength)
+            held_glow(tree, node, strength)
 
 
-def _held_glow(tree, shader, strength):
+def held_glow(tree, shader, strength):
     """Multiplies the strength of a shader's glow, up to where its strongest colour is MOST_GLOW."""
     def maths(operation, first, second):
         made = tree.nodes.new("ShaderNodeMath")
@@ -107,62 +114,6 @@ def _held_glow(tree, shader, strength):
     # (what gives off nothing is divided by next to nothing, not by 0)
     whole = maths("MINIMUM", whole, maths("DIVIDE", MOST_GLOW, maths("MAXIMUM", brightest, 1e-4)))
     tree.links.new(whole, own)
-
-
-def deepen(trees):
-    """Lights what is engraved in a layered material's surface as deep as the game shows it. `trees`: the materials' own; the groups they
-    share are done once. How many."""
-    done = {}
-    for tree in trees:
-        for group in (node.node_tree for node in _layered(tree)):
-            if group.name in done:
-                continue
-            done[group.name] = group
-            for node in group.nodes:
-                if node.type == "NORMAL_MAP":
-                    node.inputs["Strength"].default_value *= DEPTH
-    return len(done)
-
-
-def _reads(node):
-    """Whether a node is a group that reads a UV layer itself."""
-    return node.type == "GROUP" and node.node_tree and any(inner.type == "UVMAP" for inner in node.node_tree.nodes)
-
-
-def _copied(tree, made):
-    """The copy of a node group, one however often it is asked for (`made`: those there are), and whether it is new."""
-    new = tree.name not in made
-    if new:
-        made[tree.name] = tree.copy()
-    return made[tree.name], new
-
-
-def _read_through(swatch, layer, made):
-    """A swatch's group, copied, with its pictures read through the UV layer `layer`."""
-    own, new = _copied(swatch, made)
-    for node in filter(_reads, own.nodes if new else ()):
-        node.node_tree, _ = _copied(node.node_tree, made)
-        for inner in node.node_tree.nodes:
-            if inner.type == "UVMAP":
-                inner.uv_map = layer
-    return own
-
-
-def _layered(tree):
-    """A tree's nodes that are Ekur's group of the layered materials."""
-    return [node for node in tree.nodes if node.type == "GROUP" and node.node_tree and GRIME in node.inputs]
-
-
-def grime_by_its_own(materials, layer):
-    """Has the grime of every material read through the UV layer `layer`: the game lays it once over the whole of a piece (a tower's
-    engraved panels are its), where Ekur repeats it as it does the swatches. How many materials."""
-    made, swatches = {}, []
-    for material in materials:
-        for shader in _layered(material.node_tree):
-            swatches += [link.from_node for link in shader.inputs[GRIME].links if link.from_node.type == "GROUP"]
-    for swatch in swatches:
-        swatch.node_tree = _read_through(swatch.node_tree, layer, made)
-    return len(swatches)
 
 
 def with_layer(meshes, layer, otherwise):
@@ -225,6 +176,17 @@ def haze_group(bpy, light, left):
     return tree
 
 
+def haze_of(environment):
+    """The haze at HAZE_AT (gamesky.haze), as the file has it; None for a map without."""
+    haze = gamesky.haze(environment, [min(d, HAZE_END) for d in HAZE_AT])
+    if haze is None:
+        return None
+    light, left = haze
+    # (the group gives HAZE_REACH of the light, and measures what is left against what is close)
+    light[-1], left[-1] = gamesky.low_sky(environment) / HAZE_REACH, LEFT_OF_THE_FAR * left[0]
+    return light, left
+
+
 def in_the_haze(bpy, shaders, haze):
     """Puts every Principled BSDF of `shaders` ((tree, node) each) in the map's `haze` (gamesky.haze at HAZE_AT). How many."""
     if haze is None or not haze[0].max() > 0:
@@ -273,7 +235,10 @@ def see_into(material, values):
             node.inputs["Strength"].default_value *= dict(values)["normalIntensityFar"][0]
         elif node.type == "BSDF_PRINCIPLED":
             colour = node.inputs[COLOUR]
-            colour.default_value = (*(min(1.0, c * more) for c, more in zip(colour.default_value, WATER_REACH)), 1.0)
+            deep = [c * more for c, more in zip(colour.default_value, WATER_REACH)]
+            colour.default_value = (*(min(1.0, c * (1.0 - SCATTERED)) for c in deep), 1.0)
+            # Light that went in elsewhere comes out here: the water in a shadow is not dark
+            node.inputs[GLOW].default_value, node.inputs[STRENGTH].default_value = (*deep, 1.0), SCATTERED * SUNLIT
     # Dithered: the walls are drawn over it (walls.py)
     material.surface_render_method = "DITHERED"
 
@@ -318,6 +283,12 @@ def sky_lamps(bpy, scene, lights, vector):
         scene.collection.objects.link(obj)
 
 
+def mirror_share(m, height, mirrored):
+    """How much of the sky a surface mirrors in a direction of that `height` (its sine), a colour (m: nodemath.Nodes)."""
+    up = m.clamp((height - CLIFFS[0]) / (CLIFFS[1] - CLIFFS[0]))
+    return m.math("MULTIPLY", tuple(mirrored * reach for reach in MIRROR_REACH), m.mix(OPEN_SKY[0], OPEN_SKY[1], up))
+
+
 def sky(bpy, scene, picture, mirrored):
     """The game's sky around the scene: as it is to the eye, and `mirrored` of it in what the map's surfaces reflect."""
     height, width = picture.shape[:2]
@@ -329,17 +300,13 @@ def sky(bpy, scene, picture, mirrored):
     world = bpy.data.worlds.new(SKY)
     world.use_nodes = True
     tree = world.node_tree
-    around, seen, share, times = (tree.nodes.new(kind) for kind in ("ShaderNodeTexEnvironment", "ShaderNodeLightPath", "ShaderNodeVectorMath", "ShaderNodeVectorMath"))
-    around.image = image
-    # All of it to the eye (1), and that share of it to a surface (0)
-    share.operation, times.operation = "MULTIPLY_ADD", "MULTIPLY"
-    part = [mirrored * reach for reach in MIRROR_REACH]
-    share.inputs[1].default_value, share.inputs[2].default_value = [1.0 - c for c in part], part
+    m = Nodes(tree)
+    around, seen, way = m.node("ShaderNodeTexEnvironment", image=image), m.node("ShaderNodeLightPath"), m.node("ShaderNodeTexCoord")
+    share = mirror_share(m, m.part(Wire(m, way.outputs["Generated"], THREE), 2), mirrored)
+    # All of it to the eye, and that share of it to a surface
+    whole = m.mix(share, (1.0, 1.0, 1.0), Wire(m, seen.outputs["Is Camera Ray"]))
     background = next(node for node in tree.nodes if node.type == "BACKGROUND")
-    tree.links.new(seen.outputs["Is Camera Ray"], share.inputs[0])
-    tree.links.new(around.outputs["Color"], times.inputs[0])
-    tree.links.new(share.outputs[0], times.inputs[1])
-    tree.links.new(times.outputs[0], background.inputs["Color"])
+    m.put(Wire(m, around.outputs["Color"], THREE) * whole, background.inputs["Color"])
     background.inputs["Strength"].default_value = 1.0
     scene.world = world
 
@@ -363,6 +330,14 @@ def view(scene, shown):
     mapping.update()
 
 
+def look_from_afar(screens):
+    """Has the file's views draw as near and as far as a map goes: a court's lines lie a millimeter over its floor, which a view that
+    draws from a centimeter off cannot tell apart, and its mountains stand beyond where a view of Blender's ends."""
+    for screen in screens:
+        for space in (space for area in screen.areas for space in area.spaces if space.type == "VIEW_3D"):
+            space.clip_start, space.clip_end = NEAREST, FARTHEST
+
+
 def save(bpy, scene, collection, path, environment, vector):
     """The scene as the Blender file `path`: the map in its collection, the game's sky, sun and colours, and every picture."""
     keep_only(bpy.data, collection)
@@ -373,9 +348,12 @@ def save(bpy, scene, collection, path, environment, vector):
         sky_lamps(bpy, scene, gamesky.sky_light(environment) or (), vector)
     if (environment or {}).get("display"):
         view(scene, lambda light: gamesky.shown(environment["display"], light))
+    look_from_afar(bpy.data.screens)
     bpy.data.orphans_purge(do_recursive=True)
     lost = pack(bpy.data.images)
     scene.render.engine = "BLENDER_EEVEE"
+    # A whole map's shadows from two suns do not fit in what Eevee keeps for them, seen from its floor
+    scene.eevee.shadow_pool_size = "1024"
     bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True, check_existing=False)
     print(f"ISR_BLEND objects {len(collection.all_objects)} meshes {len(bpy.data.meshes)} pictures {len(bpy.data.images)} "
           f"not_packed {lost} bytes {Path(path).stat().st_size}", flush=True)

@@ -4,6 +4,7 @@ import math
 import numpy
 import pytest
 
+import blendfile
 import gamesky
 
 WHITE = [1, 1, 1]
@@ -89,3 +90,15 @@ def test_the_haze_hides_more_the_farther_and_is_blue():
 
 def test_a_map_without_fog_settings_has_no_haze():
     assert gamesky.haze(None, [1]) is None and gamesky.haze(MAP, [1]) is None
+
+
+def test_the_far_haze_is_the_sky_over_the_cliffs():
+    fog = {"offset": 5, "nearFalloff": 300, "intensity": 1, "depthScale": 1500, "skyFogIntensity": 120, "inscattering": 0.5}
+    environment = {**MAP, "mapLighting": {**MAP["mapLighting"], "atmosphericFog": fog}}
+    light, left = blendfile.haze_of(environment)
+    sky = gamesky.low_sky(environment)
+    assert light[-1] * blendfile.HAZE_REACH == pytest.approx(sky) and sky[2] > sky[0] > 0
+    assert (left[-1] < 0.1 * left[0]).all()
+    peaks = blendfile.HAZE_AT.index(3000.0)
+    assert light[peaks] == pytest.approx(light[blendfile.HAZE_AT.index(600.0)]), "the peaks are in no more haze than the cliffs"
+    assert blendfile.haze_of(MAP) is None

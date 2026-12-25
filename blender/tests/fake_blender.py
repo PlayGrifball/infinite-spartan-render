@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy
 
 TYPES = {"ShaderNodeUVMap": "UVMAP", "ShaderNodeTexImage": "TEX_IMAGE"}
-NUMBERS = ("Fac", "Strength", "Backfacing", "Alpha", "Value")
+NUMBERS = ("Fac", "Strength", "Backfacing", "Alpha", "Value", "Roughness", "Metallic", "Emission Strength")
 
 
 class Socket:
@@ -38,7 +38,8 @@ class Tree:
             self.drivers.append(SimpleNamespace(expression=""))
             return SimpleNamespace(driver=self.drivers[-1])
 
-        made.inputs = Sockets(Socket(name, made, driver_add) for name in ("Vector", "Color", "Strength", "Surface"))
+        made.inputs = Sockets(Socket(name, made, driver_add) for name in ("Vector", "Color", "Strength", "Surface", "Base Color", "Roughness", "Metallic",
+                                                                                     "Emission Color", "Emission Strength", "Normal"))
         made.outputs = Sockets(Socket(name, made, driver_add) for name in ("Color", "Backfacing", "Alpha"))
         self.made.append(made)
         return made

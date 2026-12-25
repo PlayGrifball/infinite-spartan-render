@@ -279,6 +279,14 @@ def picture(sky, width=512, height=256):
     return numpy.nan_to_num(radiance(sky, directions(width, height), disc=False)).astype(numpy.float32)
 
 
+def low_sky(environment):
+    """The sky's light a little over a map's cliffs, on the mean of the views all round."""
+    sky, turn = settings(environment), numpy.arange(HAZE_VIEWS) * 2.0 * math.pi / HAZE_VIEWS
+    flat = math.sqrt(1.0 - LOW_SKY ** 2)
+    ways = numpy.stack([flat * numpy.cos(turn), flat * numpy.sin(turn), numpy.full(HAZE_VIEWS, LOW_SKY)], axis=1)
+    return numpy.nan_to_num(radiance(sky, ways, disc=False)).mean(axis=0)
+
+
 def in_the_glb(d):
     """A direction of the game's in the GLB's axes (y up)."""
     return -d[1], d[2], -d[0]
@@ -290,6 +298,8 @@ FAKE_LEFT, FAKE_COLOUR = 0.25, numpy.array((0.35153, 0.56471, 0.84687))
 UNIT = 3.048
 # The views the haze is worked out for: all round, a little up
 HAZE_VIEWS, HAZE_UP = 12, 0.05
+# How high over the horizon a map's cliffs end (a sine)
+LOW_SKY = 0.4
 
 
 def haze(environment, distances):
