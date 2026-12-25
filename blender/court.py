@@ -25,6 +25,7 @@ import banners  # noqa: E402
 import beams  # noqa: E402
 import bitmap_curves  # noqa: E402
 import effects  # noqa: E402
+import glbfile  # noqa: E402
 import environment  # noqa: E402
 import gpubake  # noqa: E402
 import rocks  # noqa: E402
@@ -917,14 +918,15 @@ def retile_scaled(objects):
         worn = coatings_worn(obj) if obj.type == "MESH" and retile.scaled(obj.scale) else []
         if not worn:
             continue
-        shared, scale = obj.data.name, tuple(obj.scale)
-        if (shared, scale) not in made:
-            mesh = made[shared, scale] = obj.data.copy()
-            retile.apply(mesh, infinite_coating.UV, scale, infinite_coating.FORGE_UV, infinite_coating.GRIME_UV,
+        shared = obj.data.name
+        key = shared, retile.size_of(obj.scale)
+        if key not in made:
+            mesh = made[key] = obj.data.copy()
+            retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, infinite_coating.GRIME_UV,
                          [retile.option(own.name if own else None) for own in mesh.materials])
             if shared in coated_meshes:
                 coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
-        obj.data = made[shared, scale]
+        obj.data = made[key]
         count += 1
     return count, len(made)
 
@@ -981,11 +983,11 @@ if COATINGS.coatings:
     # The pictures are scaled in a folder of their own, gone after: never beside the job's file, in the cache
     with tempfile.TemporaryDirectory(prefix="isr-coating-") as folder:
         # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
-        Path(out).write_bytes(infinite_coating.add_coatings(  # NOSONAR
-            Path(out).read_bytes(), COATINGS.coatings, infinite_coating.place(coated, infinite_coating.FORGE_UV),  # NOSONAR
+        glbfile.edit(out, lambda data, chunks, glb: infinite_coating.add_coatings(  # NOSONAR
+            data, COATINGS.coatings, infinite_coating.place(coated, infinite_coating.FORGE_UV),  # NOSONAR
             lambda name, k: rig.coating_picture(bpy, name, sizes[k], folder, k in infinite_coating.COURT_JPEG_KINDS,
                                                 picture_curves.srgb(name)),
-            rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=infinite_coating.place(coated, infinite_coating.UV),
+            rig._Embedder, chunks, glb, swatch_set=infinite_coating.place(coated, infinite_coating.UV),
             grime_set=infinite_coating.place(coated, infinite_coating.GRIME_UV), once=COATINGS.once))
     print(f"ISR_COURT_COATINGS {len(COATINGS.coatings)} meshes {len(coated)}", flush=True)
 if hard_meshes:
@@ -999,22 +1001,22 @@ if hard_meshes:
         sets = None
     with tempfile.TemporaryDirectory(prefix="isr-hardlight-") as folder:
         # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
-        Path(out).write_bytes(hardlight.add_hard_lights(  # NOSONAR
-            Path(out).read_bytes(), list(materials.hard_lights), sets,  # NOSONAR
+        glbfile.edit(out, lambda data, chunks, glb: hardlight.add_hard_lights(  # NOSONAR
+            data, list(materials.hard_lights), sets,  # NOSONAR
             lambda path, slot: pane_opacity(path, folder) if slot == forge.GLASS_OPACITY else rig.scaled_picture(bpy, path, hardlight.SIZES[slot], folder),
-            rig._Embedder, rig._glb_chunks, rig._glb))
+            rig._Embedder, chunks, glb))
     print(f"ISR_COURT_HARD_LIGHTS {len(materials.hard_lights)} meshes {len(hard_meshes)} sets {sets}", flush=True)
 if rocks_baked:
     stones = [mesh for mesh in bpy.data.meshes if mesh.name in rock_meshes]
     with tempfile.TemporaryDirectory(prefix="isr-rock-") as folder:
         # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
-        Path(out).write_bytes(rocks.add_rocks(  # NOSONAR
-            Path(out).read_bytes(), rocks_baked, [infinite_coating.place(stones, name) for name in (ROCK_UVS[0], BAKE_UV)],  # NOSONAR
-            lambda what, kind: rock_bytes(what, kind, folder), rig._Embedder, rig._glb_chunks, rig._glb))
+        glbfile.edit(out, lambda data, chunks, glb: rocks.add_rocks(  # NOSONAR
+            data, rocks_baked, [infinite_coating.place(stones, name) for name in (ROCK_UVS[0], BAKE_UV)],  # NOSONAR
+            lambda what, kind: rock_bytes(what, kind, folder), rig._Embedder, chunks, glb))
     print(f"ISR_COURT_ROCKS {len(rocks_baked)} meshes {len(stones)}", flush=True)
 
 
-def add_light_probes(environment_of, exported):
+def add_light_probes(environment_of, document, binary):
     """The map's baked light probes (lightprobes.py), of those that a surface of the exported court can read, into its
     environment. Without them, or with a file that is not as it should be, the court has none."""
     path = forge.read_light_probes(Path(job_path).read_text())  # NOSONAR
@@ -1023,7 +1025,10 @@ def add_light_probes(environment_of, exported):
     try:
         box = lightprobes.region(lightprobes.unpack(Path(path).read_bytes()))  # NOSONAR
         # A compressed mesh cannot be read here: every probe stays
-        read = None if draco else lightprobes.reached(*rig._glb_chunks(exported), box, numpy.array(forge.from_viewer()))
+        read = None
+        if not draco:
+            with glbfile.mapped(binary) as data:
+                read = lightprobes.reached(document, data, box, numpy.array(forge.from_viewer()))
         environment_of["lightProbes"] = lightprobes.packed(box, read)
         print(f"ISR_COURT_LIGHT_PROBES {len(box['sky'])} read {len(box['sky']) if read is None else int(read.sum())}", flush=True)
     except (OSError, ValueError) as e:
@@ -1069,15 +1074,14 @@ if not alone:
             # The map's water as its shader draws it (water.py), for a viewer that draws it per pixel
             water.add(sky, materials.waters, lambda path, size, folder: rig.scaled_picture(bpy, path, size, folder))
             # NOSONAR below: the export's own output path, given by the service
-            exported = Path(out).read_bytes()  # NOSONAR
-            add_light_probes(sky, exported)
+            document, binary = glbfile.chunks(out)  # NOSONAR
+            add_light_probes(sky, document, binary)
             if casters.meshes:
                 # What casts the court's shadows in the game (shadowmeshes.py), and which meshes a viewer then lets cast none
                 sky["shadowMeshes"] = casters.entry()
-                document, binary = rig._glb_chunks(exported)
                 shadowmeshes.mark(document, shaded)
-                exported = rig._glb(document, binary)
-            Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
+            environment.put_extras(document, {"environment": sky})
+            glbfile.write(out, document, binary)  # NOSONAR
     except Exception as e:  # the environment is a nicety: a court without it is still a court
         print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)
 print("Environment: " + ("sun " + str(sky["sun"]["direction"]) if sky and "sun" in sky else "none"), flush=True)

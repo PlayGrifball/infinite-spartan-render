@@ -1,6 +1,7 @@
 """A rock's Blender material: a shader node for each step of forge.rock_surface, which works a rock's surface out as
 the game's rock shader does. No bpy here: the node tree, the Principled BSDF and the pictures are court.py's."""
 import forge
+import glbfile
 
 # The game's two sets of texture coordinates, by the names Ekur's model import gives them
 UVS = ("UV0", "UV1")
@@ -173,7 +174,7 @@ def add_rocks(data, baked, sets, image_bytes, embedder, glb_chunks, glb):
     if not baked or None in sets:
         return data
     doc, binary = glb_chunks(data)
-    embed = embedder(doc, bytearray(binary), lambda key: image_bytes(*key))
+    embed = embedder(doc, glbfile.grown(binary), lambda key: image_bytes(*key))
     used = False
     for material in doc.get("materials", []):
         number = stone_of(material.get("name"))
@@ -196,9 +197,6 @@ def add_rocks(data, baked, sets, image_bytes, embedder, glb_chunks, glb):
         used = True
     if not used:
         return data
-    out = embed.binary + b"\0" * (-len(embed.binary) % 4)
-    doc["buffers"] = doc.get("buffers") or [{}]
-    doc["buffers"][0]["byteLength"] = len(out)
     if EXTENSION not in doc.setdefault("extensionsUsed", []):
         doc["extensionsUsed"].append(EXTENSION)
-    return glb(doc, bytes(out))
+    return glb(doc, glbfile.finished(doc, embed.binary))

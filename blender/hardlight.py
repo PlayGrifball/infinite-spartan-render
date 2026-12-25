@@ -11,6 +11,8 @@ panel that carries it has its own mesh, with the two scales in a UV layer of the
 
 forge.py decides which panels have one (forge.HardLight: the shader's fields and pictures); court.py makes their meshes
 and writes the extension (add_hard_lights)."""
+import glbfile
+
 EXTENSION = "PLAYGRIFBALL_hard_light"
 # A pane of glass's own: {"texCoord", "textures": {"opacity"}}, its opacity as grey in the sRGB curve. A name of its
 # own, since a viewer that knows only the hard lights would take one with neither their fields nor pictures for broken
@@ -52,7 +54,7 @@ def add_hard_lights(data, lights, uv_sets, image_bytes, embedder, glb_chunks, gl
     if not uv_sets:
         return data
     doc, binary = glb_chunks(data)
-    embed = embedder(doc, bytearray(binary), lambda key: image_bytes(*key))
+    embed = embedder(doc, glbfile.grown(binary), lambda key: image_bytes(*key))
     used = set()
     for material in doc.get("materials", []):
         k = forge.hard_light_of(material.get("name"))
@@ -78,9 +80,6 @@ def add_hard_lights(data, lights, uv_sets, image_bytes, embedder, glb_chunks, gl
         used.add(name)
     if not used:
         return data
-    out = embed.binary + b"\0" * (-len(embed.binary) % 4)
-    doc["buffers"] = doc.get("buffers") or [{}]
-    doc["buffers"][0]["byteLength"] = len(out)
     named = doc.setdefault("extensionsUsed", [])
     named.extend(sorted(used - set(named)))
-    return glb(doc, bytes(out))
+    return glb(doc, glbfile.finished(doc, embed.binary))

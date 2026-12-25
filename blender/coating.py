@@ -13,6 +13,8 @@ the bake and the light model's joins as a face attribute (ATTRIBUTE: an index in
 materials are split by it before export (split), each named after its coating (material_name)."""
 import re
 
+import glbfile
+
 EXTENSION = "PLAYGRIFBALL_infinite_coating"
 ATTRIBUTE = "isr_coating"
 SHADER_PREFIX = "Halo Infinite Shader"
@@ -317,7 +319,7 @@ def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb,
     if uv_set is None:
         return data
     doc, binary = glb_chunks(data)
-    embed = embedder(doc, bytearray(binary), lambda key: image_bytes(*key))
+    embed = embedder(doc, glbfile.grown(binary), lambda key: image_bytes(*key))
     used = False
     for material in doc.get("materials", []):
         k = coating_of(material.get("name"))
@@ -332,10 +334,7 @@ def add_coatings(data, coatings, uv_set, image_bytes, embedder, glb_chunks, glb,
         used = True
     if not used:
         return data
-    out = embed.binary + b"\0" * (-len(embed.binary) % 4)
-    doc["buffers"] = doc.get("buffers") or [{}]
-    doc["buffers"][0]["byteLength"] = len(out)
     if EXTENSION not in doc.setdefault("extensionsUsed", []):
         doc["extensionsUsed"].append(EXTENSION)
-    return glb(doc, bytes(out))
+    return glb(doc, glbfile.finished(doc, embed.binary))
 

@@ -57,6 +57,12 @@ def scaled(scale):
     return any(abs(abs(s) - 1.0) > UNSCALED for s in scale)
 
 
+def size_of(scale):
+    """The size objects of these scales have, the same for two whose scales differ by less than is seen (UNSCALED): a map's
+    file has one block's 2.4 as 2.4000001 and another's as 2.3999999."""
+    return tuple(round(s / UNSCALED) for s in scale)
+
+
 def _axes(positions, uvs, starts):
     """Where a step of one in u, and in v, leads on each face (its first three corners), and the faces that have no
     area in their UV set: (face, 3), (face, 3), (face,)."""

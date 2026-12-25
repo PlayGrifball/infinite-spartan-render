@@ -158,3 +158,8 @@ def test_a_scaled_objects_grime_is_read_through_its_own_set_stretched_about_the_
     retile.apply(plain, "UV0", (2.0, 3.0, 1.0))
     assert numpy.allclose(mesh.uv_layers["UV0"].data.rows, plain.uv_layers["UV0"].data.rows) and list(plain.uv_layers) == ["UV0", "UV1"]
 
+
+def test_two_scales_a_rounding_apart_are_one_size():
+    assert retile.size_of((2.4000001, 1.0, 0.7)) == retile.size_of((2.3999999, 1.0, 0.7))
+    assert retile.size_of((2.4, 1.0, 0.7)) != retile.size_of((2.41, 1.0, 0.7))
+    assert retile.size_of((2.4, 1.0, 0.7)) != retile.size_of((-2.4, 1.0, 0.7))
