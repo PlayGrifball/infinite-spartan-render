@@ -213,7 +213,7 @@ def test_water_shows_what_is_under_it():
     nodes.new = new
     material = SimpleNamespace(node_tree=SimpleNamespace(nodes=nodes, links=SimpleNamespace(new=lambda a, b: joined.append((a, b)))))
     blendfile.see_into(material, WATER)
-    assert deep.inputs[0].default_value == pytest.approx((0, 0.1 * blendfile.WATER_REACH, 1, 1))
+    assert deep.inputs[0].default_value == pytest.approx((0, 0.1 * blendfile.WATER_REACH[1], 1, 1))
     through, both = made
     assert through.inputs["Color"].default_value[2] == pytest.approx(0.225 * 1.5)
     assert joined == [(own, both.inputs[0]), (through.outputs[0], both.inputs[1]), (both.outputs[0], out.inputs["Surface"])]

@@ -1052,8 +1052,8 @@ if BLEND:
     for name in materials.waters:
         blendfile.see_into(bpy.data.materials[name], materials.waters[name].values)
     for obj in list(collection.all_objects):
-        # The sun reaches the bed under the water, as in the game
-        if any(slot.material and slot.material.name in materials.waters for slot in obj.material_slots):
+        # The light goes through the water and the see-through walls, as in the game
+        if any(slot.material and (slot.material.name in materials.waters or forge.hard_light_of(slot.material.name) is not None) for slot in obj.material_slots):
             obj.visible_shadow = False
     around = surroundings()
     try:
