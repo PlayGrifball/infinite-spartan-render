@@ -20,8 +20,9 @@ PICTURE_SIDE = 1024
 # FITTED on the game's own pictures of a court, whose light probes the file has not: how much of the sky's light reaches a surface that
 # faces up, how much less one that faces to a side, and how much of the sun's
 SKY_REACH, SIDE_REACH, SUN_REACH = 0.08, 0.6, 0.6
-# FITTED on the same pictures: how much of the haze's light there is
-HAZE_REACH = 0.6
+# FITTED on the same pictures: how much of the haze's light there is, and how many times its deep colour a water gives off (the
+# game's caustics and shallows are not in the file)
+HAZE_REACH, WATER_REACH = 0.6, 2.5
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
 # Where the view's curves have their points: the scene's light
@@ -169,6 +170,9 @@ def see_into(material, values):
     for node in tree.nodes:
         if node.type == "NORMAL_MAP":
             node.inputs["Strength"].default_value *= dict(values)["normalIntensityFar"][0]
+        elif node.type == "BSDF_PRINCIPLED":
+            colour = node.inputs["Base Color"]
+            colour.default_value = (*(min(1.0, c * WATER_REACH) for c in colour.default_value[:3]), 1.0)
     # Dithered: the walls are drawn over it (walls.py)
     material.surface_render_method = "DITHERED"
 
