@@ -5,6 +5,7 @@ import pytest
 
 import banners
 import boards
+from fake_blender import blender
 
 BOARD = {"teams": [{"team": 0, "segments": [1, 2, 3], "scores": {0: [1, 2], 1: [3]}}, {"team": 1, "segments": [4, 5], "scores": {"0": [5]}}]}
 
@@ -59,3 +60,25 @@ def test_the_games_pictures_are_read_as_srgb():
 
 def test_a_map_without_banners_gets_none():
     assert boards.add_banners(None, None, None, []) == 0
+
+
+def test_each_banner_has_its_teams_picture_over_its_board():
+    bpy, placed, collection = blender()
+    uri = "data:image/png;base64,AAAA"
+    banner = {**described()[0], "sizeScale": 1.0, "unitMeters": 3.0}
+    banner["pictures"] = {**{name: {"uri": uri} for name in ("panel", "stripes", "palette")}, "emblems": {**banner["pictures"]["emblems"], "uri": uri}}
+    at = {"position": (1, 2, 3), "forward": (0, 0, 1), "up": (0, 1, 0)}
+    assert boards.add_banners(bpy, collection, banner, [{**at, "place": 7, "team": 0}, {**at, "place": 8, "team": 1}, {**at, "place": 9, "team": 1}]) == 3
+    assert [obj.name for obj in placed] == ["team banner @7", "team banner @8", "team banner @9"]
+    first, second, third = (obj.data.materials[0] for obj in placed)
+    assert second is third and first is not second
+    picture = next(node.image for node in first.node_tree.made if node.type == "TEX_IMAGE")
+    assert picture.size == (round(boards.HEIGHT * 0.56), boards.HEIGHT) and picture.file_format == "OPEN_EXR"
+    # Blender's axes: the GLB's y is up
+    assert placed[0].data.points[2][2] == pytest.approx(2 + 0.41 * 3)
+
+
+def test_a_picture_of_numbers_is_packed_as_one():
+    bpy, *_ = blender()
+    image = boards.picture(bpy, "data:image/png;base64,AAAA", plain=True)
+    assert image.packed and image.colorspace_settings.name == "Non-Color"

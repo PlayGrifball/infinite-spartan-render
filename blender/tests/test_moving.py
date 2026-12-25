@@ -5,6 +5,7 @@ import numpy
 import pytest
 
 import moving
+from fake_blender import Tree, blender
 
 
 def test_a_strength_is_its_segments_value_between_its_least_and_most():
@@ -39,38 +40,6 @@ def test_a_map_without_the_model_has_no_streaks():
     assert moving.add_streams(None, None, {"effects": {"models": {}}}, [{"effect": "energyStream"}], None, 1.0) == 0
 
 
-class Tree:
-    """As much of a node tree as the arithmetic needs."""
-
-    def __init__(self):
-        self.links, self.drivers = [], []
-        self.nodes = SimpleNamespace(new=self.node, clear=lambda: None)
-        self.joined = self.links
-        tree = self
-
-        class Links(list):
-            def new(self, start, end):
-                self[:] = [link for link in self if link.to_socket is not end]
-                self.append(SimpleNamespace(from_socket=start, to_socket=end, from_node=start.node, to_node=end.node))
-        self.links = Links()
-        self.tree = tree
-
-    def node(self, kind):
-        made = SimpleNamespace(kind=kind, type={"ShaderNodeUVMap": "UVMAP", "ShaderNodeTexImage": "TEX_IMAGE"}.get(kind, kind))
-
-        class Sockets(list):
-            def __getitem__(self, key):
-                return next(s for s in self if s.name == key) if isinstance(key, str) else list.__getitem__(self, key)
-
-        def driver_add(_):
-            self.drivers.append(SimpleNamespace(expression=""))
-            return SimpleNamespace(driver=self.drivers[-1])
-        socket = lambda name, value: SimpleNamespace(name=name, node=made, default_value=value, driver_add=driver_add)
-        made.inputs = Sockets([socket("Vector", 0.0), socket("Color", (0.0,) * 4), socket("Strength", 0.0), socket("Surface", 0.0)])
-        made.outputs = Sockets([socket("Color", 0.0), socket("Backfacing", 0.0), socket("Alpha", 0.0)])
-        return made
-
-
 def test_the_waves_run_by_the_files_time():
     tree = Tree()
     read, picture = tree.node("ShaderNodeUVMap"), tree.node("ShaderNodeTexImage")
@@ -79,3 +48,38 @@ def test_the_waves_run_by_the_files_time():
                                                    ("waterLayer1_scrolling", (0.25, 0.0))))
     (into,) = (link for link in tree.links if link.to_socket is picture.inputs["Vector"])
     assert into.from_node is not read and tree.drivers[0].expression == "frame / 24"
+
+
+def stream(**more):
+    level = {"min": 1, "max": 2, "segments": [[1, 0, 0, 0, 1]]}
+    constants = {f"{name}{what}": 1 for name in ("tex01", "tex02", "texAlpha", "texAlpha02") for what in ("Pow", "Mult")}
+    layer = {"color": "primary", "offset": [0, 0, -7], "scaleX": 1, "scaleY": 1, "intensity": level, "alpha": 1, "alpha2": level, "pictures": [1, 2, 3, 4, 5, 6],
+             "scroll": [{"picture": 0, "v": -1}], "material": {"transforms": [[1, 1, 0, 0]] * 5, "constants": {
+                 **constants, "distortTex01": True, "distortTex02": False, "tex01DistMultiplier": 0.1, "distortionXStrength": 0.025, "yDistortionPower": 0.08}}, **more}
+    mesh = {"positions": packed(*[0] * 9), "bounds": {"min": [0] * 3, "max": [1] * 3}, "uvs": packed(*[0] * 6), "uvBounds": {"min": [0] * 2, "max": [1] * 2}, "indices": packed(0, 1, 2)}
+    return {"beam": {"pictures": {"distortion": "shared"}}, "effects": {"unitMeters": 3, "modelPictures": {str(k): f"own {k}" for k in (1, 2, 3, 5)}, "models": {
+        "energyStream": {"mesh": mesh, "layers": [layer], "beamPictures": {"4": "distortion"}}}}}
+
+
+FALL = {"effect": "energyStream", "position": (0, 0, 0), "up": (0, 1, 0), "fxScale": 1, "primary": (0.5, 0.25, 0.0), "secondary": (0, 0, 0)}
+
+
+def test_a_waterfall_is_drawn_with_its_five_pictures_and_casts_no_shadow():
+    bpy, placed, collection = blender()
+    asked = []
+    count = moving.add_streams(bpy, collection, stream(), [FALL, {"effect": "birds"}], lambda uri, plain: asked.append((uri, plain)) or uri, 0.5)
+    assert count == 1 and asked == [("own 1", False), ("own 2", False), ("own 3", False), ("shared", True), ("own 5", False)]
+    material = placed[0].data.materials[0]
+    tree = material.node_tree
+    assert {node.image for node in tree.made if node.type == "TEX_IMAGE"} == {uri for uri, _ in asked}
+    out = next(node for node in tree.made if node.kind == "ShaderNodeOutputMaterial")
+    assert tree.into(out.inputs["Surface"]).kind == "ShaderNodeAddShader" and material.surface_render_method == "BLENDED"
+    assert placed[0].visible_shadow is False and placed[0].data.uv == pytest.approx([0, 1] * 3)
+
+
+def test_a_layer_that_is_black_or_lacks_a_picture_is_not_drawn():
+    bpy, placed, collection = blender()
+    load = lambda uri, plain: uri
+    assert moving.add_streams(bpy, collection, stream(color="secondary"), [FALL], load, 1.0) == 0
+    assert moving.add_streams(bpy, collection, stream(pictures=[1, 2, 3, 4, 9]), [FALL], load, 1.0) == 0
+    assert placed == []
