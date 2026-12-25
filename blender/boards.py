@@ -95,16 +95,24 @@ def corners(placed, size):
     return [middle + side * size[0] * x + up * size[1] * y for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
 
 
-def _read(bpy, uri):
-    """A PNG data URI's pixels, linear, rows from the top."""
-    with tempfile.TemporaryDirectory(prefix="isr-banner-") as folder:
+def picture(bpy, uri, plain=False):
+    """A PNG data URI as an image packed in the file; `plain`: its numbers are no colours."""
+    with tempfile.TemporaryDirectory(prefix="isr-picture-") as folder:
         path = Path(folder) / "picture.png"
         path.write_bytes(base64.b64decode(uri.split(",", 1)[1]))
         image = bpy.data.images.load(str(path))
-        width, height = image.size
-        texels = numpy.empty(width * height * 4, numpy.float32)
-        image.pixels.foreach_get(texels)
-        bpy.data.images.remove(image)
+        image.colorspace_settings.name = "Non-Color" if plain else "sRGB"
+        image.pack()
+    return image
+
+
+def _read(bpy, uri):
+    """A PNG data URI's pixels, linear, rows from the top."""
+    image = picture(bpy, uri)
+    width, height = image.size
+    texels = numpy.empty(width * height * 4, numpy.float32)
+    image.pixels.foreach_get(texels)
+    bpy.data.images.remove(image)
     return linear(texels.reshape(height, width, 4)[::-1])
 
 
