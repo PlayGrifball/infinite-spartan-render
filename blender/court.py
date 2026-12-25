@@ -1088,7 +1088,7 @@ if BLEND:
     pieces = {slot.material.name: slot.material for obj in collection.all_objects for slot in obj.material_slots
               if slot.material and slot.material.node_tree and forge.hard_light_of(slot.material.name) is None}
     blendfile.with_layer({obj.data for obj in collection.all_objects if obj.type == "MESH"}, infinite_coating.GRIME_UV, infinite_coating.FORGE_UV)
-    print(f"ISR_BLEND_HAZE {blendfile.in_the_haze(bpy, rig._principled([m.node_tree for m in pieces.values()]), gamesky.haze(around, [min(d, blendfile.HAZE_END) for d in blendfile.HAZE_AT]))}", flush=True)
+    print(f"ISR_BLEND_HAZE {blendfile.in_the_haze(bpy, rig._principled([m.node_tree for m in pieces.values()]), blendfile.haze_of(around))}", flush=True)
     blendfile.save(bpy, scene, collection, out, around, Vector)
     phase("export")
     for line in filter(None, report):

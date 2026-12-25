@@ -28,8 +28,9 @@ SKY_REACH, SIDE_REACH, SUN_REACH = 0.12, 0.2, 0.6
 HAZE_REACH, WATER_REACH = 0.75, (1.7, 3.0, 3.9)
 # ... how much of a water's light does not mind a shadow on it, and how bright a white surface lies in the sun
 SCATTERED, SUNLIT = 0.5, 3.0
-# ... and from where on, in meters, the haze grows no more: a map's snowy peaks show through it
-HAZE_END = 500.0
+# ... and from where on, in meters, the haze grows no more: a map's snowy peaks show through it. But what stands kilometers beyond them (the
+# ring in the sky) is all but the sky's own colour: this much is left of it, the last of HAZE_AT
+HAZE_END, LEFT_OF_THE_FAR = 500.0, 0.06
 # FITTED on the same pictures: the most of a colour a glowing line gives off. The view's curves take each colour by itself, which
 # turns a bright cyan white where the game's grade keeps it cyan
 MOST_GLOW = 4.6
@@ -46,7 +47,7 @@ SKY_ANGLE = math.radians(150)
 CURVE = (0.0, 0.004, 0.02, 0.06, 0.15, 0.3, 0.6, 1.0, 1.6, 2.4, 4.0, 6.0, 9.0, 16.0)
 
 # The distances the haze is worked out for, in meters: the first is what is close, which the lamps' reach has in it already
-HAZE_AT = (0.01, 15.0, 30.0, 60.0, 100.0, 150.0, 200.0, 300.0, 400.0, 600.0, 800.0, 1200.0, 1600.0, 2400.0, 3200.0)
+HAZE_AT = (0.01, 15.0, 30.0, 60.0, 100.0, 150.0, 200.0, 300.0, 400.0, 600.0, 800.0, 1200.0, 3000.0, 20000.0)
 
 
 def keep_only(data, collection):
@@ -173,6 +174,17 @@ def haze_group(bpy, light, left):
     between = maths(vectors, "SCALE", maths(vectors, "SCALE", lit.outputs[0], most, 3), ray.outputs["Is Camera Ray"], 3)
     tree.links.new(maths(vectors, "ADD", own, between), out.inputs["Glow"])
     return tree
+
+
+def haze_of(environment):
+    """The haze at HAZE_AT (gamesky.haze), as the file has it; None for a map without."""
+    haze = gamesky.haze(environment, [min(d, HAZE_END) for d in HAZE_AT])
+    if haze is None:
+        return None
+    light, left = haze
+    # (the group gives HAZE_REACH of the light, and measures what is left against what is close)
+    light[-1], left[-1] = gamesky.low_sky(environment) / HAZE_REACH, LEFT_OF_THE_FAR * left[0]
+    return light, left
 
 
 def in_the_haze(bpy, shaders, haze):
