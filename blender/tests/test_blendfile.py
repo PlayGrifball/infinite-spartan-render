@@ -290,3 +290,9 @@ def test_what_is_engraved_is_lit_deeper_once():
     tree = SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", node_tree=shared, inputs={"Grime Norm Out": None}), SimpleNamespace(type="GROUP", node_tree=shared, inputs={})])
     assert blendfile.deepen([tree, tree]) == 1
     assert line.inputs["Strength"].default_value == pytest.approx(blendfile.DEPTH)
+
+
+def test_the_files_views_reach_from_the_courts_lines_to_the_mountains():
+    view, other = SimpleNamespace(type="VIEW_3D"), SimpleNamespace(type="OUTLINER")
+    blendfile.look_from_afar([SimpleNamespace(areas=[SimpleNamespace(spaces=[view, other])])])
+    assert (view.clip_start, view.clip_end) == (blendfile.NEAREST, blendfile.FARTHEST) and not hasattr(other, "clip_start")

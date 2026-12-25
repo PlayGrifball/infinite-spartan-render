@@ -17,6 +17,8 @@ GRIME = "Grime Norm Out"
 COLOUR, GLOW, STRENGTH = "Base Color", "Emission Color", "Emission Strength"
 # A sun lamp of a map whose own is not known, in watts a square metre, and the angle the real one fills, in radians
 SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
+# What a view of the file draws, in meters: from here to there
+NEAREST, FARTHEST = 0.5, 50000.0
 # The largest side of a picture in the file
 PICTURE_SIDE = 1024
 # FITTED on the game's own pictures of a court, whose light probes the file has not: how much of the sky's light reaches a surface that
@@ -81,10 +83,10 @@ def glow_in_full(tree, strength, made):
                 glow_in_full(made[key], strength, made)
             node.node_tree = made[key]
         elif node.type == "BSDF_PRINCIPLED":
-            _held_glow(tree, node, strength)
+            held_glow(tree, node, strength)
 
 
-def _held_glow(tree, shader, strength):
+def held_glow(tree, shader, strength):
     """Multiplies the strength of a shader's glow, up to where its strongest colour is MOST_GLOW."""
     def maths(operation, first, second):
         made = tree.nodes.new("ShaderNodeMath")
@@ -363,6 +365,14 @@ def view(scene, shown):
     mapping.update()
 
 
+def look_from_afar(screens):
+    """Has the file's views draw as near and as far as a map goes: a court's lines lie a millimeter over its floor, which a view that
+    draws from a centimeter off cannot tell apart, and its mountains stand beyond where a view of Blender's ends."""
+    for screen in screens:
+        for space in (space for area in screen.areas for space in area.spaces if space.type == "VIEW_3D"):
+            space.clip_start, space.clip_end = NEAREST, FARTHEST
+
+
 def save(bpy, scene, collection, path, environment, vector):
     """The scene as the Blender file `path`: the map in its collection, the game's sky, sun and colours, and every picture."""
     keep_only(bpy.data, collection)
@@ -373,6 +383,7 @@ def save(bpy, scene, collection, path, environment, vector):
         sky_lamps(bpy, scene, gamesky.sky_light(environment) or (), vector)
     if (environment or {}).get("display"):
         view(scene, lambda light: gamesky.shown(environment["display"], light))
+    look_from_afar(bpy.data.screens)
     bpy.data.orphans_purge(do_recursive=True)
     lost = pack(bpy.data.images)
     scene.render.engine = "BLENDER_EEVEE"

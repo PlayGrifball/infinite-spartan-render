@@ -24,6 +24,7 @@ import banners  # noqa: E402
 import beams  # noqa: E402
 import bitmap_curves  # noqa: E402
 import blendfile  # noqa: E402
+import blocks  # noqa: E402
 import boards  # noqa: E402
 import effects  # noqa: E402
 import glbfile  # noqa: E402
@@ -846,13 +847,21 @@ def wear_the_rocks():
     return worn
 
 
-def the_games_own(graph, glowing):
-    """The material Ekur builds of the game's, with its glow (`glowing`: blendfile.glow_in_full's groups)."""
+def the_games_own(graph, glowing, block):
+    """The game's material for a graph: a Forge block's (`block`) as its own shader works it out (blocks.py), another as Ekur builds it, with
+    its glow (`glowing`: blendfile.glow_in_full's groups)."""
     made_before = graph in graphs
     material = graph_material(graph)
-    if not made_before:
-        # (one that gives off no light in the game may have a glow in its graph: forge.UNLIT)
-        blendfile.glow_in_full(material.node_tree, graph.strength if graph.glow else 0.0, glowing)
+    if made_before:
+        return material
+    # (one that gives off no light in the game may have a glow in its graph: forge.UNLIT)
+    strength = graph.strength if graph.glow else 0.0
+    coating = infinite_coating.read(material) if block else None
+    if coating:
+        shader = blocks.draw(material, infinite_coating.brighter(coating, strength), bpy.data.images, infinite_coating.GRIME_UV)
+        blendfile.held_glow(material.node_tree, shader, 1.0)
+    else:
+        blendfile.glow_in_full(material.node_tree, strength, glowing)
     return material
 
 
@@ -862,7 +871,8 @@ def wear_the_games_own():
     worn, glowing = 0, {}
     for skin in materials.skins.values():
         for slot, painted_with in skin.paints.items():
-            material = the_games_own(painted_with.graph, glowing)
+            block = all(layer in skin.instances[0].data.uv_layers for layer in (blocks.OWN, blocks.TILES))
+            material = the_games_own(painted_with.graph, glowing, block)
             for instance in skin.instances:
                 # What Ekur's Forge map import has the materials read
                 if "UV1" in instance.data.uv_layers:
