@@ -838,9 +838,25 @@ def glow_in_full(tree, strength):
         inner.links.new(times.outputs[0], own)
 
 
+def wear_the_rocks():
+    """For a Blender file: every rock wears its layers (rocks.Graph) as they are."""
+    worn = 0
+    for stone in materials.stones.values():
+        material = rock_material(stone.paint.rock, ROCK_LAYER)
+        # What it gives off is its occlusion and roughness, for the bake to read: no light
+        shader = material.node_tree.nodes[PRINCIPLED]
+        for link in list(shader.inputs[EMISSION].links):
+            material.node_tree.links.remove(link)
+        shader.inputs[rocks.STRENGTH].default_value = 0.0
+        for instance, slot in stone.instances():
+            rock_coordinates(instance)
+            paint(instance, slot, material)
+            worn += 1
+    return worn
+
+
 def wear_the_games_own():
-    """For a Blender file: every piece wears the material Ekur builds of the game's (graph_material), and a rock its layers
-    (rocks.Graph), as they are. The GLB has pictures baked from those in their place, which lose what is fine in them."""
+    """For a Blender file: every piece wears the material Ekur builds of the game's (graph_material) as it is. The GLB has pictures baked from those in their place, which lose what is fine in them."""
     worn = 0
     for skin in materials.skins.values():
         for slot, painted_with in skin.paints.items():
@@ -854,17 +870,7 @@ def wear_the_games_own():
                     instance.data.uv_layers["UV1"].active_render = True
                 paint(instance, slot, material)
                 worn += 1
-    for stone in materials.stones.values():
-        material = rock_material(stone.paint.rock, ROCK_LAYER)
-        # What it gives off is its occlusion and roughness, for the bake to read: no light
-        shader = material.node_tree.nodes[PRINCIPLED]
-        for link in list(shader.inputs[EMISSION].links):
-            material.node_tree.links.remove(link)
-        shader.inputs[rocks.STRENGTH].default_value = 0.0
-        for instance, slot in stone.instances():
-            rock_coordinates(instance)
-            paint(instance, slot, material)
-            worn += 1
+    worn += wear_the_rocks()
     phase("materials_worn")
     return worn
 
@@ -1051,7 +1057,11 @@ if BLEND:
     lights_worn = list(materials.hard_lights)
     print(f"ISR_BLEND_WALLS {walls.draw_all(bpy, lights_worn, forge.hard_light_of, forge.GLASS_LAYER)}", flush=True)
     walls.in_order([obj for obj in collection.all_objects if obj.type == "MESH"], walls.layers(lights_worn, forge.hard_light_of), forge.GLASS_LAYER)
-    blendfile.save(bpy, scene, collection, out, surroundings(), Vector)
+    around = surroundings()
+    pieces = {slot.material.name: slot.material for obj in collection.all_objects for slot in obj.material_slots
+              if slot.material and slot.material.node_tree and forge.hard_light_of(slot.material.name) is None}
+    print(f"ISR_BLEND_HAZE {blendfile.in_the_haze(bpy, rig._principled([m.node_tree for m in pieces.values()]), gamesky.haze(around, blendfile.HAZE_AT))}", flush=True)
+    blendfile.save(bpy, scene, collection, out, around, Vector)
     phase("export")
     for line in filter(None, report):
         print(line, flush=True)

@@ -55,42 +55,48 @@ def sun_direction(time_of_day, latitude, azimuth, season):
     return -z / length, -x / length, y / length
 
 
+def of_the_map(lighting, name, otherwise):
+    """One of the map's sky settings (MAP_SKY), where the map sets it."""
+    field, bit = MAP_SKY[name]
+    fields = lighting.get("fields") or {}
+    if not fields or not overrides(lighting, 11, bit):
+        return otherwise
+    named = (lighting.get("skyRendering") or {}).get(name)
+    return number(named, number(fields.get(field, fields.get(str(field))), otherwise))
+
+
+def sun_settings(sun, lighting):
+    """Where the sun stands and its light, the level's (`sun`) but for what the map sets."""
+    turned, all_of_it = lighting.get("sunDirection") or {}, overrides(lighting, 11, 2)
+    azimuth = number(turned.get("yaw") if all_of_it or overrides(lighting, 12, 8) else None, number(sun.get("azimuth"), 0.0))
+    latitude = number(turned.get("pitch") if all_of_it or overrides(lighting, 12, 9) else None, number(sun.get("latitudeModifier"), 0.0))
+    intensity = number(lighting.get("sunIntensity") if overrides(lighting, 11, 0) else None, number(sun.get("intensity"), 5.0))
+    palette = FORGE_COLOURS.get(lighting.get("sunColorIndex")) if overrides(lighting, 11, 1) else None
+    scale = intensity * 2.0 ** number(sun.get("intensityEvScalar"), 0.0)
+    return {"sun": sun_direction(number(sun.get("timeOfDayAngle"), 0.0), latitude, azimuth, number(sun.get("seasonModifier"), 0.0)),
+            "sunLight": tuple(c * scale for c in palette or colour(sun.get("color"), (1.0, 1.0, 1.0)))}
+
+
 def settings(environment):
     """What the sky and the sun are drawn with, from a court's environment; None when it has no dws (the level's dynamic
     world state)."""
     dws = (environment or {}).get("dws")
     if not isinstance(dws, dict):
         return None
-    air, sun, lighting = dws.get("atmosphere") or {}, dws.get("sun") or {}, environment.get("mapLighting") or {}
-    turned, all_of_it = lighting.get("sunDirection") or {}, overrides(lighting, 11, 2)
-    fields = lighting.get("fields") or {}
-
-    def of_the_map(name, otherwise):
-        field, bit = MAP_SKY[name]
-        if not fields or not overrides(lighting, 11, bit):
-            return otherwise
-        named = (lighting.get("skyRendering") or {}).get(name)
-        return number(named, number(fields.get(field, fields.get(str(field))), otherwise))
-
-    azimuth = number(turned.get("yaw") if all_of_it or overrides(lighting, 12, 8) else None, number(sun.get("azimuth"), 0.0))
-    latitude = number(turned.get("pitch") if all_of_it or overrides(lighting, 12, 9) else None, number(sun.get("latitudeModifier"), 0.0))
-    intensity = number(lighting.get("sunIntensity") if overrides(lighting, 11, 0) else None, number(sun.get("intensity"), 5.0))
-    palette = FORGE_COLOURS.get(lighting.get("sunColorIndex")) if overrides(lighting, 11, 1) else None
-    scale = intensity * 2.0 ** number(sun.get("intensityEvScalar"), 0.0)
+    air, lighting = dws.get("atmosphere") or {}, environment.get("mapLighting") or {}
     white, black = (1.0, 1.0, 1.0), 0.0
     return {
-        "sun": sun_direction(number(sun.get("timeOfDayAngle"), 0.0), latitude, azimuth, number(sun.get("seasonModifier"), 0.0)),
-        "sunLight": tuple(c * scale for c in palette or colour(sun.get("color"), white)),
+        **sun_settings(dws.get("sun") or {}, lighting),
         "sunColour": colour(air.get("sunLightColor"), white), "disc": number(air.get("sunDiskSize"), 1.5),
         "aerosol": number(air.get("aerosolDensity"), 10000.0), "height": number(air.get("cameraHeight"), 0.0),
         "hr": HR_BASE + number(air.get("atmosphereDensity"), 5.0),
         "betaR": BETA_R + numpy.array(colour(air.get("wavelengthVariance"), (0.0, 0.0, 0.0))),
         "betaO": BETA_O * number(air.get("ozoneContribution"), 0.6),
-        "rayleigh": of_the_map("rayleighScale", number(air.get("rayleighScale"), 22.0)),
-        "mie": of_the_map("mieScale", number(air.get("mieScale"), 150.0)),
-        "rayleighTint": numpy.array(colour(air.get("rayleighMultipliedTint"), white)) * of_the_map("rayleighTintStrength", number(air.get("rayleighMultipliedTintStrength"), 1.0)),
+        "rayleigh": of_the_map(lighting, "rayleighScale", number(air.get("rayleighScale"), 22.0)),
+        "mie": of_the_map(lighting, "mieScale", number(air.get("mieScale"), 150.0)),
+        "rayleighTint": numpy.array(colour(air.get("rayleighMultipliedTint"), white)) * of_the_map(lighting, "rayleighTintStrength", number(air.get("rayleighMultipliedTintStrength"), 1.0)),
         "rayleighMore": numpy.array(colour(air.get("rayleighAdditiveTint"), white)) * number(air.get("rayleighAdditiveTintStrength"), black),
-        "mieTint": numpy.array(colour(air.get("mieMultipliedTint"), white)) * of_the_map("mieTintStrength", number(air.get("mieMultipliedTintStrength"), black)),
+        "mieTint": numpy.array(colour(air.get("mieMultipliedTint"), white)) * of_the_map(lighting, "mieTintStrength", number(air.get("mieMultipliedTintStrength"), black)),
         "mieMore": numpy.array(colour(air.get("mieAdditiveTint"), white)) * number(air.get("mieAdditiveTintStrength"), black),
     }
 
@@ -165,6 +171,27 @@ def through(table, r, mu):
     return read(table, numpy.arctan((mu + 0.150000006) * 12.262105) * 0.666666687, numpy.sqrt(numpy.maximum(r - RG, 0.0) / (RT - RG)))
 
 
+def inscatter(sky, table, r, mu, mu_s, nu):
+    """The first order of in-scattering along rays (arrays of one shape) from a height `r` (km), `mu` the cosine of each against up, `mu_s`
+    the sun's, `nu` of the angle between the two: Rayleigh's red, green and blue, and the Mie's red."""
+    d = reach(r, mu)
+    start = through(table, numpy.broadcast_to(r, mu.shape), numpy.abs(mu))
+    total, before = numpy.zeros((*mu.shape, 4)), None
+    for i in range(51):
+        t = i * d / 50.0
+        raw = numpy.sqrt(r * r + t * t + 2.0 * r * mu * t)
+        sun, here = (nu * t + mu_s * r) / raw, numpy.maximum(RG, raw)
+        end = through(table, raw, numpy.abs((r * mu + t) / raw))
+        # The same stretch of the ray read upward, whichever way it goes: the smaller part over the larger
+        left = numpy.where(mu[..., None] > 0, start / numpy.maximum(end, 1e-300), end / numpy.maximum(start, 1e-300))
+        lit = numpy.minimum(left, 1.0) * through(table, here, sun) * (sun >= grounded(here))[..., None]
+        now = numpy.concatenate([lit * numpy.exp(-(here - RG) / sky["hr"])[..., None], lit[..., :1] * numpy.exp(-(here - RG) / HM)[..., None]], axis=-1)
+        if i:
+            total += (before + now) * (d * 0.01)[..., None]
+        before = now
+    return total * numpy.array((*sky["betaR"], BETA_M_SCA))
+
+
 def scattering_layer(sky, table, layer):
     """One height of the first order of in-scattering: (128, 256, 4), its rows by the view's angle and its columns by the sun's
     (32) within the angle between the two (8); the last of the four is the Mie's red."""
@@ -180,23 +207,7 @@ def scattering_layer(sky, table, layer):
     x = numpy.arange(MU_S * NU)
     mu_s = (numpy.tan((x % MU_S) / (MU_S - 1.0) * 2.20000005 - 0.81400001) * 0.186929032)[None, :]
     nu = (x // MU_S / (NU - 1.0) * 2.0 - 1.0)[None, :]
-    d = reach(r, mu)
-    start = through(table, numpy.full_like(mu, r), numpy.abs(mu))
-    total, before = numpy.zeros((MU, MU_S * NU, 4)), None
-    for i in range(51):
-        t = i * d / 50.0
-        raw = numpy.sqrt(r * r + t * t + 2.0 * r * mu * t)
-        sun, here = (nu * t + mu_s * r) / raw, numpy.maximum(RG, raw)
-        on = (r * mu + t) / raw
-        end = through(table, raw, numpy.abs(on))
-        # The same stretch of the ray read upward, whichever way it goes: the smaller part over the larger
-        left = numpy.where(mu[..., None] > 0, start / numpy.maximum(end, 1e-300), end / numpy.maximum(start, 1e-300))
-        lit = numpy.minimum(left, 1.0) * through(table, numpy.broadcast_to(here, sun.shape), sun) * (sun >= grounded(here))[..., None]
-        now = numpy.concatenate([lit * numpy.exp(-(here - RG) / sky["hr"])[..., None], lit[..., :1] * numpy.exp(-(here - RG) / HM)[..., None]], axis=2)
-        if i:
-            total += (before + now) * (d * 0.01)[..., None]
-        before = now
-    return total * numpy.array((*sky["betaR"], BETA_M_SCA))
+    return inscatter(sky, table, r, *(numpy.broadcast_to(v, (MU, MU_S * NU)) for v in (mu, mu_s, nu)))
 
 
 def scattering_table(sky, table, layers):
@@ -271,6 +282,53 @@ def picture(sky, width=512, height=256):
 def in_the_glb(d):
     """A direction of the game's in the GLB's axes (y up)."""
     return -d[1], d[2], -d[0]
+
+
+# The level's own fog settings, which a map does not set (its dwsg, fo11_blank -760765905: Grif's gameFog.ts LEVEL_FOG)
+MIE_FADE, MIE_FOG = 20000.0, 400.0
+FAKE_LEFT, FAKE_COLOUR = 0.25, numpy.array((0.35153, 0.56471, 0.84687))
+UNIT = 3.048
+# The views the haze is worked out for: all round, a little up
+HAZE_VIEWS, HAZE_UP = 12, 0.05
+
+
+def haze(environment, distances):
+    """The game's haze at distances from the camera (meters): its light and what it leaves of what is behind it, (n, 3) each, on
+    the mean of the views all round; None for a map without. EXACT for a view: the "Screen Space Fog Pass" (compute shader
+    -717736853: Grif's gameFog.ts), without its thin volumetric fog."""
+    sky, fog = settings(environment), ((environment or {}).get("mapLighting") or {}).get("atmosphericFog")
+    names = ("offset", "nearFalloff", "intensity", "depthScale", "skyFogIntensity", "inscattering")
+    if sky is None or not isinstance(fog, dict) or any(not isinstance(fog.get(name), (int, float)) for name in names):
+        return None
+    offset, fade, intensity, depth, rayleigh_strength, inscattering = (float(fog[name]) for name in names)
+    table, s = transmittance_table(sky), numpy.array(sky["sun"])
+    turn = numpy.arange(HAZE_VIEWS) * 2.0 * math.pi / HAZE_VIEWS
+    flat = math.sqrt(1.0 - HAZE_UP ** 2)
+    n = numpy.stack([flat * numpy.cos(turn), flat * numpy.sin(turn), numpy.full(HAZE_VIEWS, HAZE_UP)], axis=1)[:, None]
+    seen = numpy.asarray(distances, dtype=float)[None] / UNIT * 0.328083992
+    shape = (HAZE_VIEWS, seen.shape[1])
+    # In km: where the camera is taken to be, and the pixel, as far along as the map's depth scale says
+    r = numpy.full(shape, 6366.3705)
+    mu, mu_s, nu = numpy.full(shape, HAZE_UP), numpy.full(shape, s[2]), numpy.broadcast_to(n @ s, shape)
+    far = numpy.broadcast_to(seen * depth / 1000.0, shape)
+    r1 = numpy.clip(numpy.sqrt(far * far + 2.0 * r * mu * far + r * r), RG, RT)
+    mu1, mu_s1 = numpy.clip((far + mu * r) / r1, -1.0, 1.0), (far * nu + mu_s * r) / r1
+    left = numpy.minimum(through(table, r, mu) / numpy.maximum(through(table, r1, mu1), 1e-30), 1.0)
+    near, beyond = inscatter(sky, table, r, mu, mu_s, nu), inscatter(sky, table, r1, mu1, mu_s1, nu)
+    between_them = numpy.maximum(near[..., :3] - beyond[..., :3] * left, 0.0)
+    share = numpy.clip(far * 1000.0 / max(fade * depth, 1.0), 0.0, 1.0)[..., None]
+    more = numpy.clip((seen - fade) * depth, 0.0, 1.0)[..., None] / max(fade * depth, 1.0) * 0.2
+    t = numpy.clip(left - share * left * offset - more, 0.0, 1.0)
+    p1 = (nu * nu + 1.0)[..., None]
+    rayleigh = rayleigh_strength * share * p1 * 0.0596831031 * sky["rayleighTint"] * (sky["rayleighMore"] + between_them)
+    phase = p1 * 0.0162772071 * numpy.power(numpy.maximum(1.6400001 - nu * 1.60000002, 1e-9), -1.5)[..., None]
+    mie_red = numpy.maximum(near[..., 3:] - beyond[..., 3:] * left[..., :1], 0.0)
+    mie = mie_red * between_them / numpy.maximum(between_them[..., :1], 1e-5) * sky["mie"] * numpy.array((1.0, 0.429629624, 0.175226569))
+    mie = MIE_FOG * numpy.clip(far * 1000.0 / (MIE_FADE * depth), 0.0, 1.0)[..., None] * phase * sky["mieTint"] * (sky["mieMore"] + mie)
+    kept = 1.0 - inscattering
+    rayleigh = rayleigh + (FAKE_COLOUR * rayleigh.mean(axis=2, keepdims=True) - rayleigh) * kept
+    t = t + (FAKE_LEFT - t) * kept * (seen > 0)[..., None]
+    return ((rayleigh + mie) * intensity).mean(axis=0), numpy.clip(intensity * (t - 1.0) + 1.0, 0.0, 1.0).mean(axis=0)
 
 
 def to_pq(light):

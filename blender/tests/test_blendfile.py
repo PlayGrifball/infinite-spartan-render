@@ -122,3 +122,70 @@ def test_the_skys_light_is_a_lamp_for_each_way_a_surface_faces():
     assert up.energy == pytest.approx(16 * math.pi * blendfile.SKY_REACH) and up.color == pytest.approx([1, 0.5, 0])
     assert side.energy == pytest.approx(0) and (up.use_shadow, up.specular_factor) == (False, 0.0)
     assert turned == [(0, 0, -1), (-1, 0, 0)]
+
+
+class Graph:
+    """A node tree as the haze needs one: nodes with sockets by name and number, and links that know both ends."""
+
+    def __init__(self):
+        self.nodes, self.links, self.sockets = SimpleNamespace(new=self.node), self, []
+        self.made, self.joined = [], []
+        self.interface = SimpleNamespace(new_socket=lambda name, in_out, socket_type: self.sockets.append((name, in_out)))
+
+    def node(self, kind):
+        names = ("Color", "Glow", "Strength", "Scale", "View Distance", "Is Camera Ray", "Base Color", "Emission Color", "Emission Strength")
+        socket = lambda name, owner: SimpleNamespace(name=name, default_value=0.0, links=[], node=owner)
+        node = SimpleNamespace(kind=kind)
+        node.inputs, node.outputs = (Things(socket(name, node) for name in names) for _ in range(2))
+        elements = Things(SimpleNamespace(position=p, color=None) for p in (0.0, 1.0))
+
+        def new(position):
+            elements.append(SimpleNamespace(position=position, color=None))
+            return elements[-1]
+        elements.new = new
+        node.color_ramp = SimpleNamespace(elements=elements)
+        self.made.append(node)
+        return node
+
+    def new(self, start, end):
+        link = SimpleNamespace(from_socket=start, to_socket=end)
+        end.links.append(link)
+        self.joined.append(link)
+
+    def remove(self, link):
+        link.to_socket.links.remove(link)
+        self.joined.remove(link)
+
+
+def in_haze(light, left):
+    trees = []
+    bpy = SimpleNamespace(data=SimpleNamespace(node_groups=SimpleNamespace(new=lambda name, kind: trees.append(Graph()) or trees[-1])))
+    tree = Graph()
+    shader, picture = tree.node("principled"), tree.node("picture")
+    shader.inputs["Emission Strength"].default_value = 4.0
+    tree.new(picture.outputs["Color"], shader.inputs["Base Color"])
+    count = blendfile.in_the_haze(bpy, [(tree, shader)], None if light is None else (light, left))
+    return count, trees, tree, shader, picture
+
+
+def test_a_surface_goes_through_the_haze():
+    n = len(blendfile.HAZE_AT)
+    light, left = numpy.linspace(0, 8, n)[:, None] * (0.25, 0.5, 1.0), numpy.linspace(0.6, 0.12, n)[:, None] * (1, 1, 1)
+    count, (group,), tree, shader, picture = in_haze(light, left)
+    node = tree.made[-1]
+    assert count == 1 and node.node_tree is group
+    assert node.inputs["Color"].links[0].from_socket is picture.outputs["Color"] and node.inputs["Strength"].default_value == 4.0
+    assert [link.from_socket for link in shader.inputs["Base Color"].links] == [node.outputs["Color"]]
+    assert shader.inputs["Emission Color"].links[0].from_socket is node.outputs["Glow"] and shader.inputs["Emission Strength"].default_value == 1.0
+    lit, dimmed = (made.color_ramp.elements for made in group.made if made.kind == "ShaderNodeValToRGB")
+    assert len(lit) == len(dimmed) == n and lit[-1].color == pytest.approx((0.25, 0.5, 1.0, 1.0))
+    # What is close is as it was: the lamps have the near haze in them
+    assert dimmed[0].color == (1.0, 1.0, 1.0, 1.0) and dimmed[-1].color[0] == pytest.approx(0.2)
+    assert (lit[0].position, lit[-1].position) == (pytest.approx(0, abs=0.01), 1.0)
+
+
+def test_a_map_without_haze_keeps_its_materials():
+    none = numpy.zeros((len(blendfile.HAZE_AT), 3))
+    for light in (None, none):
+        count, trees, _, shader, _ = in_haze(light, none)
+        assert (count, trees, shader.inputs["Emission Strength"].default_value) == (0, [], 4.0)

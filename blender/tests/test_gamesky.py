@@ -74,3 +74,18 @@ def test_a_surface_mirrors_the_levels_sky():
     assert gamesky.reflected(MAP) == pytest.approx(22 / 400)
     assert gamesky.reflected(LEVEL) == pytest.approx(1)
 
+
+
+def test_the_haze_hides_more_the_farther_and_is_blue():
+    fog = {"offset": 5, "nearFalloff": 300, "intensity": 1, "depthScale": 1500, "skyFogIntensity": 120, "inscattering": 0.5}
+    lighting = {**MAP["mapLighting"], "atmosphericFog": fog}
+    light, left = gamesky.haze({**MAP, "mapLighting": lighting}, [0, 0.01, 50, 400, 1600])
+    assert light[0] == pytest.approx([0, 0, 0]) and left[0] == pytest.approx([1, 1, 1])
+    # The game's own near haze: half way to a quarter, at any distance
+    assert left[1] == pytest.approx([0.625] * 3, abs=1e-3)
+    assert (numpy.diff(light, axis=0) > 0).all() and (numpy.diff(left, axis=0) <= 0).all()
+    assert light[-1][2] > light[-1][1] > light[-1][0]
+
+
+def test_a_map_without_fog_settings_has_no_haze():
+    assert gamesky.haze(None, [1]) is None and gamesky.haze(MAP, [1]) is None

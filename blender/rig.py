@@ -1035,12 +1035,13 @@ def fit_size(width, height, size):
 
 def _principled(trees):
     # Every Principled BSDF in these trees and the node groups they use, each tree once: (tree, node)
-    found, seen = [], set()
+    # (`seen` holds the trees too: Blender may give a dropped one's id to another)
+    found, seen = [], {}
 
     def visit(tree):
         if id(tree) in seen:
             return
-        seen.add(id(tree))
+        seen[id(tree)] = tree
         for node in tree.nodes:
             if node.type == "GROUP" and getattr(node, "node_tree", None) is not None:
                 visit(node.node_tree)

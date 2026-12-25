@@ -2,7 +2,7 @@
 the materials Ekur makes of the game's own in place of the pictures the GLB has of them, the see-through walls as the game draws
 them (walls.py), and the game's sky, sun and colours (gamesky.py). Every picture is packed in the file.
 
-Not in it: water, distance haze and the moving effects."""
+Not in it: the moving effects."""
 import math
 from pathlib import Path
 
@@ -22,6 +22,9 @@ SKY_REACH, SIDE_REACH, SUN_REACH = 0.08, 0.6, 0.6
 BRIGHTEST = 60.0
 # Where the view's curves have their points: the scene's light
 CURVE = (0.0, 0.004, 0.02, 0.06, 0.15, 0.3, 0.6, 1.0, 1.6, 2.4, 4.0, 6.0, 9.0, 16.0)
+
+# The distances the haze is worked out for, in meters: the first is what is close, which the lamps' reach has in it already
+HAZE_AT = (0.01, 15.0, 30.0, 60.0, 100.0, 150.0, 200.0, 300.0, 400.0, 600.0, 800.0, 1200.0, 1600.0, 2400.0, 3200.0)
 
 
 def keep_only(data, collection):
@@ -48,6 +51,74 @@ def pack(images, side=PICTURE_SIDE):
             lost += 1
             print(f"ISR_BLEND_NOT_PACKED {image.name}: {e}", flush=True)
     return lost
+
+
+def ramp(tree, at, colours):
+    """A node that gives the colour of a distance: `colours` (none over 1) at `at` (0 to 1)."""
+    made = tree.nodes.new("ShaderNodeValToRGB")
+    elements = made.color_ramp.elements
+    # (a ramp has two to begin with, at its ends)
+    elements.remove(elements[1])
+    for k, (where, colour) in enumerate(zip(at, colours)):
+        point = elements[0] if k == 0 else elements.new(where)
+        point.position, point.color = where, (*(float(c) for c in colour), 1.0)
+    return made
+
+
+def haze_group(bpy, light, left):
+    """The node group that puts a surface in the game's haze (gamesky.haze): its colour and its own light, dimmed with the distance
+    from the camera, and the haze's light on top of them."""
+    tree = bpy.data.node_groups.new("distance haze", "ShaderNodeTree")
+    for name, way, kind in (("Color", "INPUT", "Color"), ("Glow", "INPUT", "Color"), ("Strength", "INPUT", "Float"),
+                            ("Color", "OUTPUT", "Color"), ("Glow", "OUTPUT", "Color")):
+        tree.interface.new_socket(name=name, in_out=way, socket_type=f"NodeSocket{kind}")
+
+    def maths(kind, operation, first, second, socket=1):
+        node = tree.nodes.new(kind)
+        node.operation = operation
+        tree.links.new(first, node.inputs[0])
+        if isinstance(second, float):
+            node.inputs[socket].default_value = second
+        else:
+            tree.links.new(second, node.inputs[socket])
+        return node.outputs[0]
+
+    vectors = "ShaderNodeVectorMath"
+    given, out = tree.nodes.new("NodeGroupInput"), tree.nodes.new("NodeGroupOutput")
+    seen, ray = tree.nodes.new("ShaderNodeCameraData"), tree.nodes.new("ShaderNodeLightPath")
+    # By the root of the distance: the points close by are close together
+    along = maths("ShaderNodeMath", "POWER", maths("ShaderNodeMath", "DIVIDE", seen.outputs["View Distance"], HAZE_AT[-1]), 0.5)
+    at, most = [math.sqrt(d / HAZE_AT[-1]) for d in HAZE_AT], float(light.max())
+    lit, dimmed = ramp(tree, at, light / most), ramp(tree, at, numpy.minimum(left / left[0], 1.0))
+    for node in (lit, dimmed):
+        tree.links.new(along, node.inputs[0])
+    left_of_it = dimmed.outputs[0]
+    tree.links.new(maths(vectors, "MULTIPLY", given.outputs["Color"], left_of_it), out.inputs["Color"])
+    own = maths(vectors, "MULTIPLY", maths(vectors, "SCALE", given.outputs["Glow"], given.outputs["Strength"], 3), left_of_it)
+    # Only to the eye: the haze lights nothing
+    between = maths(vectors, "SCALE", maths(vectors, "SCALE", lit.outputs[0], most, 3), ray.outputs["Is Camera Ray"], 3)
+    tree.links.new(maths(vectors, "ADD", own, between), out.inputs["Glow"])
+    return tree
+
+
+def in_the_haze(bpy, shaders, haze):
+    """Puts every Principled BSDF of `shaders` ((tree, node) each) in the map's `haze` (gamesky.haze at HAZE_AT). How many."""
+    if haze is None or not haze[0].max() > 0:
+        return 0
+    group = haze_group(bpy, *haze)
+    for tree, shader in shaders:
+        node = tree.nodes.new("ShaderNodeGroup")
+        node.node_tree = group
+        for name, socket in (("Color", "Base Color"), ("Glow", "Emission Color"), ("Strength", "Emission Strength")):
+            own = shader.inputs[socket]
+            node.inputs[name].default_value = own.default_value
+            for link in list(own.links):
+                tree.links.new(link.from_socket, node.inputs[name])
+                tree.links.remove(link)
+        tree.links.new(node.outputs["Color"], shader.inputs["Base Color"])
+        tree.links.new(node.outputs["Glow"], shader.inputs["Emission Color"])
+        shader.inputs["Emission Strength"].default_value = 1.0
+    return len(shaders)
 
 
 def shines(towards):
