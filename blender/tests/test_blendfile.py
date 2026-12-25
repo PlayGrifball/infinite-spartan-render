@@ -120,7 +120,7 @@ def test_the_skys_light_is_a_lamp_for_each_way_a_surface_faces():
     blendfile.sky_lamps(bpy, scene, [((0, 1, 0), (16.0, 8.0, 0.0)), ((1, 0, 0), (0.0, 0.0, 0.0))], vector)
     up, side = (obj.data for obj in placed)
     assert up.energy == pytest.approx(16 * math.pi * blendfile.SKY_REACH) and up.color == pytest.approx([1, 0.5, 0])
-    assert side.energy == pytest.approx(0) and (up.use_shadow, up.specular_factor) == (False, 0.0)
+    assert side.energy == pytest.approx(0) and (up.use_shadow, up.specular_factor, side.use_shadow) == (True, 0.0, False)
     assert turned == [(0, 0, -1), (-1, 0, 0)]
 
 
@@ -192,11 +192,11 @@ def test_a_map_without_haze_keeps_its_materials():
 
 
 WATER = (("fog_cloudiness", (0.4,)), ("surface_porosity", (0.5,)), ("surface_energy_loss", (0.25,)), ("fog_opacity", (0.4,)),
-         ("fog_opacity_blend", (2.0,)), ("normalIntensityFar", (0.25,)), ("fog_color_btm", (0.0, 1.0, 2.0)))
+         ("fog_opacity_blend", (2.0,)), ("normalIntensityFar", (0.25,)), ("caustics_opacity", (0.5,)), ("caustics_color", (0.0, 0.0, 1.0)), ("fog_color_btm", (0.0, 1.0, 2.0)))
 
 
 def test_water_shows_what_is_under_it():
-    assert blendfile.under_water(WATER) == pytest.approx((0.225 * 0.6, 0.225 * 0.8, 0.225))
+    assert blendfile.under_water(WATER) == pytest.approx((0.225 * 0.6, 0.225 * 0.8, 0.225 * 1.5))
     socket = lambda name="": SimpleNamespace(name=name, links=[], default_value=None)
     made, joined = [], []
 
@@ -215,7 +215,7 @@ def test_water_shows_what_is_under_it():
     blendfile.see_into(material, WATER)
     assert deep.inputs[0].default_value == pytest.approx((0, 0.1 * blendfile.WATER_REACH, 1, 1))
     through, both = made
-    assert through.inputs["Color"].default_value[2] == pytest.approx(0.225)
+    assert through.inputs["Color"].default_value[2] == pytest.approx(0.225 * 1.5)
     assert joined == [(own, both.inputs[0]), (through.outputs[0], both.inputs[1]), (both.outputs[0], out.inputs["Surface"])]
     assert material.surface_render_method == "DITHERED" and waves.inputs[0].default_value == pytest.approx(0.2)
 

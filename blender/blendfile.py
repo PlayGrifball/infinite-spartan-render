@@ -23,8 +23,13 @@ SKY_REACH, SIDE_REACH, SUN_REACH = 0.08, 0.6, 0.6
 # FITTED on the same pictures: how much of the haze's light there is, and how many times its deep colour a water gives off (the
 # game's caustics and shallows are not in the file)
 HAZE_REACH, WATER_REACH = 0.6, 2.5
+# FITTED on the same pictures: how much of its light a glowing line shows. The view's curves take each colour by itself, which turns
+# a bright cyan white where the game's grade keeps it cyan
+GLOW_REACH = 0.2
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
+# How wide the sky's light from above comes from, in radians
+SKY_ANGLE = math.radians(150)
 # Where the view's curves have their points: the scene's light
 CURVE = (0.0, 0.004, 0.02, 0.06, 0.15, 0.3, 0.6, 1.0, 1.6, 2.4, 4.0, 6.0, 9.0, 16.0)
 
@@ -151,8 +156,10 @@ def under_water(values):
     of = dict(values)
     one = lambda name: of[name][0]
     share = (1.0 - one("fog_cloudiness")) * (1.0 - one("surface_porosity")) * (1.0 - one("surface_energy_loss"))
+    # The light its waves gather under it, on the whole (the caustics' picture is not in the file)
+    gathered = [1.0 + c * one("caustics_opacity") for c in of["caustics_color"]]
     tint = min(1.0, one("fog_opacity") * min(1.0, one("fog_opacity_blend")))
-    return tuple(min(1.0, max(0.0, share * (1.0 + (0.5 * deep - 1.0) * tint))) for deep in of["fog_color_btm"])
+    return tuple(min(1.0, max(0.0, share * more * (1.0 + (0.5 * deep - 1.0) * tint))) for deep, more in zip(of["fog_color_btm"], gathered))
 
 
 def see_into(material, values):
@@ -207,7 +214,8 @@ def sky_lamps(bpy, scene, lights, vector):
         lamp = bpy.data.lights.new("sky light", "SUN")
         lamp.energy = most * math.pi * SKY_REACH * (1.0 if towards[1] else SIDE_REACH)
         lamp.color = [c / most for c in strength] if most else (1.0, 1.0, 1.0)
-        lamp.use_shadow, lamp.specular_factor, lamp.angle = False, 0.0, 0.0
+        # The light from above is soft and shadowed: what lies under or between rocks is dark
+        lamp.use_shadow, lamp.specular_factor, lamp.angle = bool(towards[1]), 0.0, SKY_ANGLE if towards[1] else 0.0
         obj = bpy.data.objects.new("sky light", lamp)
         obj.rotation_mode = "QUATERNION"
         obj.rotation_quaternion = vector(shines(towards)).to_track_quat("-Z", "Y")
