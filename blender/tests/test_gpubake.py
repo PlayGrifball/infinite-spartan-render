@@ -157,8 +157,10 @@ def test_islands_grow_by_the_margin_and_keep_their_own_texels():
 
     gpubake.grown(pixels, covered, 2)
 
-    assert numpy.allclose(pixels[2:7, 2:7], (0.2, 0.4, 0.6, 1))
-    assert not pixels[0].any() and not pixels[:, 8].any()
+    away = abs(numpy.arange(9) - 4)
+    near = away[:, None] + away[None, :] <= 2
+    assert numpy.allclose(pixels[near], (0.2, 0.4, 0.6, 1)), "beside, not across a corner: as Blender grows them"
+    assert not pixels[~near].any()
     assert covered.sum() == 1, "the caller's own is left as it is"
 
 
@@ -169,10 +171,6 @@ def test_a_texel_between_two_islands_is_their_mean_and_a_corner_stays_inside():
     assert pixels[0, :, 0].tolist() == [0.0, 0.5, 1.0]
     empty = numpy.zeros((4, 4, 4), dtype=numpy.float32)
     assert not gpubake.grown(empty, numpy.zeros((4, 4), dtype=bool), 8).any()
-
-
-def test_colours_are_stored_as_srgb():
-    assert gpubake.encoded(numpy.array([0.0, 0.0031308, 0.2140411, 1.0, 5.0])) == pytest.approx([0, 0.04045, 0.5, 1, 1], abs=1e-4)
 
 
 def test_a_material_the_driver_could_not_make_is_seen():

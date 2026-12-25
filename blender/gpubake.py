@@ -10,6 +10,7 @@ through it) would come out different laid out flat: such a pass is baked by Cycl
 normal pass, which is the surface's direction.
 """
 import glob
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -28,8 +29,9 @@ SHAPED = {"NEW_GEOMETRY", "TANGENT", "OBJECT_INFO", "FRESNEL", "LAYER_WEIGHT", "
 SEE_THROUGH = {"BSDF_TRANSPARENT", "BSDF_GLASS", "BSDF_REFRACTION", "HOLDOUT", "EEVEE_SPECULAR"}
 # A Principled BSDF's layers over its emission: they dim it by the angle it is seen at
 OVER = ("Coat Weight", "Sheen Weight")
-# The colour Eevee paints a material it could not make
-BROKEN = (1.0, 0.0, 1.0)
+# Of a surface's colour, what Cycles' colour pass gives: the rest is taken by the mirror over it (measured on a plain
+# grey: 0.959 up to roughness 0.5, 0.982 at 1)
+UNDER_THE_MIRROR = 0.959
 EMISSION, STRENGTH, ALPHA = "Emission Color", "Emission Strength", "Alpha"
 
 
@@ -64,9 +66,10 @@ def choose(value, nodes, renderer):
 
 
 def _renderer():
+    """The driver's name. In the background Blender starts it with the first picture it draws: a small empty one."""
+    import bpy
     import gpu
-    if hasattr(gpu, "init"):
-        gpu.init()
+    bpy.ops.render.render(scene=_stage(bpy, 8).name)
     return gpu.platform.renderer_get()
 
 
@@ -141,51 +144,60 @@ def flat(tree, sockets):
     return True
 
 
+# What Cycles' margin ("extend") weighs a texel's neighbours by: those beside it twice those at its corners
+BESIDE = ((-1, 0), (1, 0), (0, -1), (0, 1))
+CORNERS = ((-1, -1), (-1, 1), (1, -1), (1, 1))
+
+
+def _neighbours(at, rows, columns, step):
+    """The texels one step from those at `at` (their places in the picture, row by row), and which lie inside it."""
+    y, x = numpy.divmod(at, columns)
+    y, x = y + step[0], x + step[1]
+    inside = (y >= 0) & (y < rows) & (x >= 0) & (x < columns)
+    return numpy.where(inside, y * columns + x, 0), inside
+
+
+def _rim(covered):
+    """The covered texels with an uncovered one beside them."""
+    inner = numpy.zeros_like(covered)
+    inner[1:-1, 1:-1] = covered[1:-1, 1:-1] & covered[:-2, 1:-1] & covered[2:, 1:-1] & covered[1:-1, :-2] & covered[1:-1, 2:]
+    return numpy.flatnonzero(covered & ~inner)
+
+
 def grown(pixels, covered, margin):
-    """The islands of a baked picture grown by `margin` texels into what no island covers, as Cycles' own margin
-    ("extend"): each new texel the mean of its neighbours that have a colour. `pixels` (rows, columns, channels) is changed."""
+    """The islands of a baked picture grown by `margin` texels into what no island covers, as Cycles' own margin: in each
+    round, every empty texel beside a filled one gets its neighbours' mean. `pixels` (rows, columns, channels) is changed."""
     rows, columns = covered.shape
-    has = covered.copy()
-    around = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1))
-    flat_pixels = pixels.reshape(rows * columns, -1)
-    # Only what lies beside an island is looked at in each round: the picture's edge texels, not all of it
-    edge = numpy.flatnonzero(has)
+    has = covered.ravel().copy()
+    texels = pixels.reshape(rows * columns, -1)
+    # Only what lies beside an island is looked at: the rims, not the whole picture
+    edge = _rim(covered)
     for _ in range(margin):
-        y, x = numpy.divmod(edge, columns)
-        near = []
-        for dy, dx in around:
-            ny, nx = y + dy, x + dx
-            inside = (ny >= 0) & (ny < rows) & (nx >= 0) & (nx < columns)
-            near.append((ny * columns + nx)[inside])
-        near = numpy.unique(numpy.concatenate(near)) if near else edge
-        near = near[~has.ravel()[near]]
-        if not near.size:
+        found = []
+        for step in BESIDE:
+            at, inside = _neighbours(edge, rows, columns, step)
+            found.append(at[inside & ~has[at]])
+        fresh = numpy.unique(numpy.concatenate(found))
+        if not fresh.size:
             break
-        y, x = numpy.divmod(near, columns)
-        total, count = numpy.zeros((near.size, flat_pixels.shape[1]), dtype=numpy.float32), numpy.zeros(near.size, dtype=numpy.float32)
-        for dy, dx in around:
-            ny, nx = y + dy, x + dx
-            inside = (ny >= 0) & (ny < rows) & (nx >= 0) & (nx < columns)
-            at = numpy.where(inside, ny * columns + nx, 0)
-            use = inside & has.ravel()[at]
-            total[use] += flat_pixels[at[use]]
-            count[use] += 1
-        flat_pixels[near] = total / count[:, None]
-        has.ravel()[near] = True
-        edge = near
+        total, weight = numpy.zeros((fresh.size, texels.shape[1]), dtype=numpy.float32), numpy.zeros(fresh.size, dtype=numpy.float32)
+        for steps, share in ((BESIDE, 2.0), (CORNERS, 1.0)):
+            for step in steps:
+                at, inside = _neighbours(fresh, rows, columns, step)
+                use = inside & has[at]
+                total[use] += share * texels[at[use]]
+                weight[use] += share
+        texels[fresh] = total / weight[:, None]
+        has[fresh] = True
+        edge = fresh
     return pixels
 
 
-def encoded(linear):
-    """Linear colours as sRGB stores them."""
-    linear = numpy.clip(linear, 0, 1)
-    return numpy.where(linear <= 0.0031308, linear * 12.92, 1.055 * numpy.power(linear, 1 / 2.4, where=linear > 0, out=numpy.zeros_like(linear)) - 0.055)
-
-
 def is_broken(pixels, covered):
-    """Whether a share of what was drawn is the colour of a material that could not be made (too many pictures for the driver)."""
-    drawn = pixels[covered][:, :3]
-    return bool(len(drawn)) and float(numpy.mean(numpy.all(numpy.abs(drawn - numpy.asarray(BROKEN)) < 1e-3, axis=1))) > 0.001
+    """Whether a share of what was drawn is the magenta Eevee paints a material it could not make (too many pictures for the
+    driver)."""
+    wrong = covered & (pixels[..., 0] > 0.999) & (pixels[..., 1] < 0.001) & (pixels[..., 2] > 0.999)
+    return numpy.count_nonzero(wrong) > 0.001 * numpy.count_nonzero(covered)
 
 
 def flat_mesh(bpy, data, layer):
@@ -231,7 +243,8 @@ def _stage(bpy, side):
         scene.collection.objects.link(camera)
         scene.camera = camera
         world = bpy.data.worlds.new("gpu-bake")
-        world.color = (0.0, 0.0, 0.0)
+        world.use_nodes = True
+        world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.0
         scene.world = world
         scene.render.engine = eevee(bpy)
         # One sample in the middle of each texel, as a bake reads it
@@ -240,8 +253,10 @@ def _stage(bpy, side):
         scene.render.film_transparent = True
         scene.render.resolution_percentage = 100
         scene.render.use_file_extension = False
-        settings = scene.render.image_settings
-        settings.file_format, settings.color_mode, settings.color_depth, settings.exr_codec = "OPEN_EXR", "RGBA", "32", "NONE"
+        # Bytes, as the picture baked into keeps them, uncompressed and without noise laid over them
+        scene.render.image_settings.file_format, scene.render.image_settings.color_mode = "TARGA_RAW", "RGBA"
+        scene.render.dither_intensity = 0.0
+        scene.view_settings.look = "None"
     scene.render.resolution_x = scene.render.resolution_y = side
     return scene
 
@@ -252,9 +267,9 @@ def eevee(bpy):
     return "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in engines else "BLENDER_EEVEE"
 
 
-def bake_emission(bpy, obj, image, margin):
-    """What `obj`'s materials give off, drawn on the GPU into `image` through its active UV layer. Raises Unsupported when
-    it would not be what Cycles bakes."""
+def bake_emission(bpy, obj, image, margin, share=1.0):
+    """What `obj`'s materials give off (`share` of it), drawn on the GPU into `image` through its active UV layer. Raises
+    Unsupported when it would not be what Cycles bakes."""
     materials = [slot.material for slot in obj.material_slots]
     if any(modifier.type != "ARMATURE" for modifier in obj.modifiers):
         raise Unsupported("a modifier that changes the mesh")
@@ -267,7 +282,10 @@ def bake_emission(bpy, obj, image, margin):
     for material in materials:
         mesh.materials.append(material)
     scene.collection.objects.link(stand)
-    handle, path = tempfile.mkstemp(suffix=".exr")
+    # Stored as the picture stores its colours, and the share taken off, by the renderer rather than texel by texel here
+    scene.view_settings.view_transform = "Standard" if image.colorspace_settings.name == "sRGB" else "Raw"
+    scene.view_settings.exposure = math.log2(share)
+    handle, path = tempfile.mkstemp(suffix=".tga")
     os.close(handle)
     drawn = None
     try:
@@ -280,12 +298,9 @@ def bake_emission(bpy, obj, image, margin):
         covered = pixels[..., 3] > 0.5
         if is_broken(pixels, covered):
             raise Unsupported("the driver could not make a material")
-        pixels[~covered] = 0.0
         grown(pixels, covered, margin)
-        if image.colorspace_settings.name == "sRGB":
-            pixels[..., :3] = encoded(pixels[..., :3])
         pixels[..., 3] = 1.0
-        image.pixels.foreach_set(numpy.clip(pixels, 0, 1).ravel())
+        image.pixels.foreach_set(pixels.ravel())
         image.update()
     finally:
         bpy.data.objects.remove(stand)
@@ -309,7 +324,7 @@ def bake(bpy, obj, image, kind, margin, trees, draw=bake_emission):
     if kind in READ_BY and device() == GPU:
         restore = rig.input_as_emission(trees, READ_BY[kind]) if READ_BY[kind] else _nothing
         try:
-            draw(bpy, obj, image, margin)
+            draw(bpy, obj, image, margin, UNDER_THE_MIRROR if kind == "DIFFUSE" else 1.0)
             return GPU
         except Unsupported:
             pass

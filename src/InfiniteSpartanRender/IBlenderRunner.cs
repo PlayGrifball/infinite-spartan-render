@@ -193,14 +193,11 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         {
             await RunOnceAsync(scriptPath, jobFile, job, outputPath, morePictures, output, Hear, timeoutSeconds, device, cancellationToken);
         }
-        catch (BlenderDiedException) when (device == RenderDevice.Auto && onCard && !known)
+        catch (InvalidOperationException) when (device == RenderDevice.Auto && onCard && !known)
         {
             await RunOnceAsync(scriptPath, jobFile, job, outputPath, morePictures, output, said, timeoutSeconds, RenderDevice.Cpu, cancellationToken);
         }
     }
-
-    // Blender ended without its file
-    private sealed class BlenderDiedException(string message) : InvalidOperationException(message);
 
     private async Task RunOnceAsync(string scriptPath, string jobFile, string job, string outputPath, IReadOnlyDictionary<string, string>? morePictures,
         string output, Action<string>? said, int timeoutSeconds, string device, CancellationToken cancellationToken)
@@ -260,7 +257,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             if (process.ExitCode == 0 && File.Exists(outputPath)) return;
             // Blender died on a more picture, after the picture asked for: that picture stands
             if (process.ExitCode != 0 && run.Stands(outputPath)) return;
-            throw new BlenderDiedException($"Blender exited with {process.ExitCode}: {run.TailText()}");
+            throw new InvalidOperationException($"Blender exited with {process.ExitCode}: {run.TailText()}");
         }
         finally
         {
