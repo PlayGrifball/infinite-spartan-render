@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 import contextlib
 import signal
-import subprocess
 import tempfile
 
 import addon_utils
@@ -30,6 +29,7 @@ import environment  # noqa: E402
 import gpubake  # noqa: E402
 import rocks  # noqa: E402
 import hardlight  # noqa: E402
+import lighter  # noqa: E402
 import lightprobes  # noqa: E402
 import lights  # noqa: E402
 import pieces  # noqa: E402
@@ -1088,30 +1088,16 @@ print("Environment: " + ("sun " + str(sky["sun"]["direction"]) if sky and "sun" 
 phase("export")
 OPTIMIZE = Path(__file__).resolve().parent / "optimize" / "court.mjs"
 NODE = os.environ.get("ISR_NODE", "node")
-
-
-def optimize(path):
-    """The exported GLB, made lighter by Node (optimize/court.mjs): instances for what only stands far from the court,
-    quantized and compressed meshes; and its phone copy beside it (post.phone_path), whose pictures are small. Never
-    fails the court (forge.optimize_court): the plain GLB stays when it does, with no phone copy."""
-    target = path + ".optimized"
-    print("ISR_COURT_CENTRE %.2f %.2f" % forge.ground_of(court.centre), flush=True)
-    files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
-    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=forge.OPTIMIZE_SECONDS, check=False, env=rig.with_threads(os.environ, CPUS))  # NOSONAR: our own script, fixed arguments
-    phone = post.phone_path(path)
-    for line in forge.optimize_court(run, forge.optimize_command(NODE, OPTIMIZE, path, target, forge.ground_of(court.centre), phone), target, files,
-                                     skip="the meshes are Draco-compressed already" if draco else None, phone=phone):
-        print(line, flush=True)
-
-
+# Told of the map while it is still in memory
+report = ["ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(skin.area, forge.nearest(skin.instances)) for skin in forge.baked_skins(materials.skins.values()))),
+          *materials.notes(), *materials.report(), f"Materials: {len(materials.made)} baked: {baked}",
+          f"ISR_COURT_PIECES reused {PIECES.reused} made {PIECES.made}", tally.everything(), tally.summary()]
+target, phone = out + ".optimized", post.phone_path(out)
 if not alone:
-    optimize(out)
-phase("optimize")
-print("ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(skin.area, forge.nearest(skin.instances)) for skin in forge.baked_skins(materials.skins.values()))), flush=True)
-for line in materials.notes() + materials.report():
-    print(line, flush=True)
-print(f"Materials: {len(materials.made)} baked: {baked}", flush=True)
-print(f"ISR_COURT_PIECES reused {PIECES.reused} made {PIECES.made}", flush=True)
-if tally.everything():
-    print(tally.everything(), flush=True)
-print(tally.summary(), flush=True)
+    print("ISR_COURT_CENTRE %.2f %.2f" % forge.ground_of(court.centre), flush=True)
+# The file is whole, and Blender has no more to do: what makes it lighter takes its place, with the memory it had
+lighter.take_over({
+    "path": out, "target": target, "phone": phone, "cpus": CPUS, "report": report,
+    "command": None if alone else [str(part) for part in forge.optimize_command(NODE, OPTIMIZE, out, target, forge.ground_of(court.centre), phone)],
+    "skip": "the meshes are Draco-compressed already" if draco else None,
+}, scratch=bpy.app.tempdir)
