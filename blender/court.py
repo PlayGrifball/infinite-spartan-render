@@ -27,6 +27,7 @@ import blendfile  # noqa: E402
 import effects  # noqa: E402
 import glbfile  # noqa: E402
 import environment  # noqa: E402
+import gamesky  # noqa: E402
 import gpubake  # noqa: E402
 import rocks  # noqa: E402
 import hardlight  # noqa: E402
