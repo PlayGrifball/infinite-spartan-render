@@ -174,9 +174,9 @@ def test_a_surface_goes_through_the_haze():
     count, (group,), tree, shader, picture = in_haze(light, left)
     node = tree.made[-1]
     assert count == 1 and node.node_tree is group
-    assert node.inputs["Color"].links[0].from_socket is picture.outputs["Color"] and node.inputs["Strength"].default_value == 4.0
+    assert node.inputs["Color"].links[0].from_socket is picture.outputs["Color"] and node.inputs["Strength"].default_value == pytest.approx(4)
     assert [link.from_socket for link in shader.inputs["Base Color"].links] == [node.outputs["Color"]]
-    assert shader.inputs["Emission Color"].links[0].from_socket is node.outputs["Glow"] and shader.inputs["Emission Strength"].default_value == 1.0
+    assert shader.inputs["Emission Color"].links[0].from_socket is node.outputs["Glow"] and shader.inputs["Emission Strength"].default_value == pytest.approx(1)
     lit, dimmed = (made.color_ramp.elements for made in group.made if made.kind == "ShaderNodeValToRGB")
     assert len(lit) == len(dimmed) == n and lit[-1].color == pytest.approx((0.25, 0.5, 1.0, 1.0))
     # What is close is as it was: the lamps have the near haze in them

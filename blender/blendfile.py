@@ -11,6 +11,8 @@ import numpy
 import gamesky
 
 SUN, SKY = "sun", "sky"
+# How strongly a Principled BSDF glows: its input
+STRENGTH = "Emission Strength"
 # A sun lamp of a map whose own is not known, in watts a square metre, and the angle the real one fills, in radians
 SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
 # The largest side of a picture in the file
@@ -66,7 +68,7 @@ def glow_in_full(tree, strength, made):
                 glow_in_full(made[key], strength, made)
             node.node_tree = made[key]
         elif node.type == "BSDF_PRINCIPLED":
-            own = node.inputs["Emission Strength"]
+            own = node.inputs[STRENGTH]
             times = tree.nodes.new("ShaderNodeMath")
             times.operation = "MULTIPLY"
             times.inputs[0].default_value, times.inputs[1].default_value = own.default_value, strength
@@ -131,7 +133,7 @@ def in_the_haze(bpy, shaders, haze):
     for tree, shader in shaders:
         node = tree.nodes.new("ShaderNodeGroup")
         node.node_tree = group
-        for name, socket in (("Color", "Base Color"), ("Glow", "Emission Color"), ("Strength", "Emission Strength")):
+        for name, socket in (("Color", "Base Color"), ("Glow", "Emission Color"), ("Strength", STRENGTH)):
             own = shader.inputs[socket]
             node.inputs[name].default_value = own.default_value
             for link in list(own.links):
@@ -139,7 +141,7 @@ def in_the_haze(bpy, shaders, haze):
                 tree.links.remove(link)
         tree.links.new(node.outputs["Color"], shader.inputs["Base Color"])
         tree.links.new(node.outputs["Glow"], shader.inputs["Emission Color"])
-        shader.inputs["Emission Strength"].default_value = 1.0
+        shader.inputs[STRENGTH].default_value = 1.0
     return len(shaders)
 
 
