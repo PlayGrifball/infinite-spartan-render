@@ -26,6 +26,8 @@ HAZE_REACH, WATER_REACH = 0.6, (1.7, 3.2, 3.8)
 # FITTED on the same pictures: the most of a colour a glowing line gives off. The view's curves take each colour by itself, which
 # turns a bright cyan white where the game's grade keeps it cyan
 MOST_GLOW = 4.6
+# FITTED on the same pictures: how much of the mirrored sky's light there is, a colour
+MIRROR_REACH = (1.7, 1.4, 2.0)
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
 # How wide the sky's light from above comes from, in radians
@@ -255,13 +257,18 @@ def sky(bpy, scene, picture, mirrored):
     world = bpy.data.worlds.new(SKY)
     world.use_nodes = True
     tree = world.node_tree
-    around, seen, share = (tree.nodes.new(kind) for kind in ("ShaderNodeTexEnvironment", "ShaderNodeLightPath", "ShaderNodeMapRange"))
+    around, seen, share, times = (tree.nodes.new(kind) for kind in ("ShaderNodeTexEnvironment", "ShaderNodeLightPath", "ShaderNodeVectorMath", "ShaderNodeVectorMath"))
     around.image = image
-    share.inputs["To Min"].default_value, share.inputs["To Max"].default_value = mirrored, 1.0
+    # All of it to the eye (1), and that share of it to a surface (0)
+    share.operation, times.operation = "MULTIPLY_ADD", "MULTIPLY"
+    part = [mirrored * reach for reach in MIRROR_REACH]
+    share.inputs[1].default_value, share.inputs[2].default_value = [1.0 - c for c in part], part
     background = next(node for node in tree.nodes if node.type == "BACKGROUND")
-    tree.links.new(around.outputs["Color"], background.inputs["Color"])
-    tree.links.new(seen.outputs["Is Camera Ray"], share.inputs["Value"])
-    tree.links.new(share.outputs["Result"], background.inputs["Strength"])
+    tree.links.new(seen.outputs["Is Camera Ray"], share.inputs[0])
+    tree.links.new(around.outputs["Color"], times.inputs[0])
+    tree.links.new(share.outputs[0], times.inputs[1])
+    tree.links.new(times.outputs[0], background.inputs["Color"])
+    background.inputs["Strength"].default_value = 1.0
     scene.world = world
 
 

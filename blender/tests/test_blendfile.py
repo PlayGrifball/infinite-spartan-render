@@ -96,9 +96,11 @@ def test_the_sky_is_seen_as_it_is_and_mirrored_less():
     bpy, scene, _, tree, image, linked = blender()
     blendfile.sky(bpy, scene, numpy.full((2, 4, 3), 1000.0, numpy.float32), 0.055)
     assert max(image.values) == blendfile.BRIGHTEST and len(image.values) == 2 * 4 * 4
-    share = next(node for node in tree.nodes if node.kind == "ShaderNodeMapRange")
-    assert (share.inputs["To Min"].default_value, share.inputs["To Max"].default_value) == (0.055, 1.0)
-    assert ("Is Camera Ray", "Value") in linked and scene.world.node_tree is tree
+    share = next(node for node in tree.nodes if getattr(node, "operation", None) == "MULTIPLY_ADD")
+    part = [0.055 * reach for reach in blendfile.MIRROR_REACH]
+    assert share.inputs[2].default_value == pytest.approx(part)
+    assert [a + b for a, b in zip(share.inputs[1].default_value, part)] == pytest.approx([1, 1, 1]), "to the eye it is whole"
+    assert "Is Camera Ray" in [start for start, _ in linked] and scene.world.node_tree is tree
 
 
 def test_the_view_has_the_games_grade_as_its_curves():
