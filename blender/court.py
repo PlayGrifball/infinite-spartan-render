@@ -24,6 +24,7 @@ import banners  # noqa: E402
 import beams  # noqa: E402
 import bitmap_curves  # noqa: E402
 import blendfile  # noqa: E402
+import boards  # noqa: E402
 import effects  # noqa: E402
 import glbfile  # noqa: E402
 import environment  # noqa: E402
@@ -34,6 +35,7 @@ import hardlight  # noqa: E402
 import lighter  # noqa: E402
 import lightprobes  # noqa: E402
 import lights  # noqa: E402
+import moving  # noqa: E402
 import pieces  # noqa: E402
 import fastmodel  # noqa: E402
 import forge  # noqa: E402
@@ -844,15 +846,23 @@ def wear_the_rocks():
     return worn
 
 
+def the_games_own(graph, glowing):
+    """The material Ekur builds of the game's, with its glow (`glowing`: blendfile.glow_in_full's groups)."""
+    made_before = graph in graphs
+    material = graph_material(graph)
+    if not made_before:
+        # (one that gives off no light in the game may have a glow in its graph: forge.UNLIT)
+        blendfile.glow_in_full(material.node_tree, graph.strength if graph.glow else 0.0, glowing)
+    return material
+
+
 def wear_the_games_own():
-    """For a Blender file: every piece wears the material Ekur builds of the game's (graph_material) as it is. The GLB has pictures baked from those in their place, which lose what is fine in them."""
+    """For a Blender file: every piece wears the material Ekur builds of the game's (graph_material) as it is.
+    The GLB has pictures baked from those in their place, which lose what is fine in them."""
     worn, glowing = 0, {}
     for skin in materials.skins.values():
         for slot, painted_with in skin.paints.items():
-            made_before = painted_with.graph in graphs
-            material = graph_material(painted_with.graph)
-            if not made_before and painted_with.graph.strength != 1:
-                blendfile.glow_in_full(material.node_tree, painted_with.graph.strength, glowing)
+            material = the_games_own(painted_with.graph, glowing)
             for instance in skin.instances:
                 # What Ekur's Forge map import has the materials read
                 if "UV1" in instance.data.uv_layers:
@@ -1048,11 +1058,23 @@ if BLEND:
     walls.in_order([obj for obj in collection.all_objects if obj.type == "MESH"], walls.layers(lights_worn, forge.hard_light_of), forge.GLASS_LAYER)
     for name in materials.waters:
         blendfile.see_into(bpy.data.materials[name], materials.waters[name].values)
-    for obj in collection.all_objects:
-        # The sun reaches the bed under the water, as in the game
-        if any(slot.material and slot.material.name in materials.waters for slot in obj.material_slots):
+        moving.waves(bpy.data.materials[name], materials.waters[name].values)
+    for obj in list(collection.all_objects):
+        # The light goes through the water and the see-through walls, as in the game
+        if any(slot.material and (slot.material.name in materials.waters or forge.hard_light_of(slot.material.name) is not None) for slot in obj.material_slots):
             obj.visible_shadow = False
     around = surroundings()
+    try:
+        listed = map_base.get_by_id(3)
+        flags = banners.placed(level.objects, banners.teams_of(listed.get_elements() if listed else [], environment.plain), forge.to_viewer, forge.usable)
+        dark = boards.hide(collection.all_objects, boards.unlit(scoreboard.read(scoreboard.graph_texts(environment.plain(map_base.get_by_id(7))))))
+        print(f"ISR_BLEND_BOARDS banners {boards.add_banners(bpy, collection, (around or {}).get('teamBanner'), flags)} unlit {dark}", flush=True)
+        played = effects.placed(level.objects, effects.settings_of(listed.get_elements() if listed else [], environment.plain), forge.to_viewer, forge.usable)
+        faded = gamesky.haze(around, [moving.AWAY])
+        streams = moving.add_streams(bpy, collection, around, played, lambda uri, plain: boards.picture(bpy, uri, plain), float(faded[1].mean()) if faded else 1.0)
+        print(f"ISR_BLEND_STREAMS {streams}", flush=True)
+    except Exception as e:  # noqa: BLE001 a file without its scoreboard's picture or its waterfall is still the map
+        print(f"No scoreboard or waterfall for the file: {type(e).__name__}: {e}", flush=True)
     pieces = {slot.material.name: slot.material for obj in collection.all_objects for slot in obj.material_slots
               if slot.material and slot.material.node_tree and forge.hard_light_of(slot.material.name) is None}
     print(f"ISR_BLEND_HAZE {blendfile.in_the_haze(bpy, rig._principled([m.node_tree for m in pieces.values()]), gamesky.haze(around, blendfile.HAZE_AT))}", flush=True)

@@ -2,7 +2,7 @@
 the materials Ekur makes of the game's own in place of the pictures the GLB has of them, the see-through walls as the game draws
 them (walls.py), and the game's sky, sun and colours (gamesky.py). Every picture is packed in the file.
 
-Not in it: the moving effects."""
+Not in it: a waterfall's steam and splashes, birds and dust."""
 import math
 from pathlib import Path
 
@@ -11,20 +11,27 @@ import numpy
 import gamesky
 
 SUN, SKY = "sun", "sky"
-# A Principled BSDF's inputs: its colour, and how strongly it glows
-COLOUR, STRENGTH = "Base Color", "Emission Strength"
+# A Principled BSDF's inputs: its colour, its glow's, and how strong that is
+COLOUR, GLOW, STRENGTH = "Base Color", "Emission Color", "Emission Strength"
 # A sun lamp of a map whose own is not known, in watts a square metre, and the angle the real one fills, in radians
 SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
 # The largest side of a picture in the file
 PICTURE_SIDE = 1024
 # FITTED on the game's own pictures of a court, whose light probes the file has not: how much of the sky's light reaches a surface that
 # faces up, how much less one that faces to a side, and how much of the sun's
-SKY_REACH, SIDE_REACH, SUN_REACH = 0.08, 0.6, 0.6
+SKY_REACH, SIDE_REACH, SUN_REACH = 0.12, 0.5, 0.6
 # FITTED on the same pictures: how much of the haze's light there is, and how many times its deep colour a water gives off (the
 # game's caustics and shallows are not in the file)
-HAZE_REACH, WATER_REACH = 0.6, 2.5
+HAZE_REACH, WATER_REACH = 0.6, (1.7, 3.2, 3.8)
+# FITTED on the same pictures: the most of a colour a glowing line gives off. The view's curves take each colour by itself, which
+# turns a bright cyan white where the game's grade keeps it cyan
+MOST_GLOW = 4.6
+# FITTED on the same pictures: how much of the mirrored sky's light there is, a colour
+MIRROR_REACH = (1.7, 1.4, 2.0)
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
+# How wide the sky's light from above comes from, in radians
+SKY_ANGLE = math.radians(150)
 # Where the view's curves have their points: the scene's light
 CURVE = (0.0, 0.004, 0.02, 0.06, 0.15, 0.3, 0.6, 1.0, 1.6, 2.4, 4.0, 6.0, 9.0, 16.0)
 
@@ -59,8 +66,9 @@ def pack(images, side=PICTURE_SIDE):
 
 
 def glow_in_full(tree, strength, made):
-    """Gives a graph's glow back what the bake has it without (forge.Graph.strength): a picture holds no more than 1. The materials
-    share Ekur's group, so each strength gets a copy of it (`made`: those there are, by group and strength)."""
+    """Gives a graph's glow back what the bake has it without (forge.Graph.strength): a picture holds no more than 1. What glows
+    faintly does as in the game, and nothing more than MOST_GLOW, in its own hue. The materials share Ekur's
+    group, so each strength gets a copy of it (`made`: those there are, by group and strength)."""
     for node in list(tree.nodes):
         if node.type == "GROUP" and node.node_tree and any(inner.type == "BSDF_PRINCIPLED" for inner in node.node_tree.nodes):
             key = node.node_tree.name, strength
@@ -69,13 +77,32 @@ def glow_in_full(tree, strength, made):
                 glow_in_full(made[key], strength, made)
             node.node_tree = made[key]
         elif node.type == "BSDF_PRINCIPLED":
-            own = node.inputs[STRENGTH]
-            times = tree.nodes.new("ShaderNodeMath")
-            times.operation = "MULTIPLY"
-            times.inputs[0].default_value, times.inputs[1].default_value = own.default_value, strength
-            for link in list(own.links):
-                tree.links.new(link.from_socket, times.inputs[0])
-            tree.links.new(times.outputs[0], own)
+            _held_glow(tree, node, strength)
+
+
+def _held_glow(tree, shader, strength):
+    """Multiplies the strength of a shader's glow, up to where its strongest colour is MOST_GLOW."""
+    def maths(operation, first, second):
+        made = tree.nodes.new("ShaderNodeMath")
+        made.operation = operation
+        for value, socket in zip((first, second), made.inputs):
+            if isinstance(value, (int, float)):
+                socket.default_value = value
+            else:
+                tree.links.new(value, socket)
+        return made.outputs[0]
+
+    own, colour = shader.inputs[STRENGTH], shader.inputs[GLOW]
+    whole = maths("MULTIPLY", own.links[0].from_socket if own.links else own.default_value, strength)
+    if colour.links:
+        parts = tree.nodes.new("ShaderNodeSeparateColor")
+        tree.links.new(colour.links[0].from_socket, parts.inputs[0])
+        brightest = maths("MAXIMUM", maths("MAXIMUM", parts.outputs[0], parts.outputs[1]), parts.outputs[2])
+    else:
+        brightest = max(colour.default_value[:3])
+    # (what gives off nothing is divided by next to nothing, not by 0)
+    whole = maths("MINIMUM", whole, maths("DIVIDE", MOST_GLOW, maths("MAXIMUM", brightest, 1e-4)))
+    tree.links.new(whole, own)
 
 
 def ramp(tree, at, colours):
@@ -134,14 +161,14 @@ def in_the_haze(bpy, shaders, haze):
     for tree, shader in shaders:
         node = tree.nodes.new("ShaderNodeGroup")
         node.node_tree = group
-        for name, socket in (("Color", COLOUR), ("Glow", "Emission Color"), ("Strength", STRENGTH)):
+        for name, socket in (("Color", COLOUR), ("Glow", GLOW), ("Strength", STRENGTH)):
             own = shader.inputs[socket]
             node.inputs[name].default_value = own.default_value
             for link in list(own.links):
                 tree.links.new(link.from_socket, node.inputs[name])
                 tree.links.remove(link)
         tree.links.new(node.outputs["Color"], shader.inputs[COLOUR])
-        tree.links.new(node.outputs["Glow"], shader.inputs["Emission Color"])
+        tree.links.new(node.outputs["Glow"], shader.inputs[GLOW])
         shader.inputs[STRENGTH].default_value = 1.0
     return len(shaders)
 
@@ -151,8 +178,10 @@ def under_water(values):
     of = dict(values)
     one = lambda name: of[name][0]
     share = (1.0 - one("fog_cloudiness")) * (1.0 - one("surface_porosity")) * (1.0 - one("surface_energy_loss"))
+    # The light its waves gather under it, on the whole (the caustics' picture is not in the file)
+    gathered = [1.0 + c * one("caustics_opacity") for c in of["caustics_color"]]
     tint = min(1.0, one("fog_opacity") * min(1.0, one("fog_opacity_blend")))
-    return tuple(min(1.0, max(0.0, share * (1.0 + (0.5 * deep - 1.0) * tint))) for deep in of["fog_color_btm"])
+    return tuple(min(1.0, max(0.0, share * more * (1.0 + (0.5 * deep - 1.0) * tint))) for deep, more in zip(of["fog_color_btm"], gathered))
 
 
 def see_into(material, values):
@@ -172,7 +201,7 @@ def see_into(material, values):
             node.inputs["Strength"].default_value *= dict(values)["normalIntensityFar"][0]
         elif node.type == "BSDF_PRINCIPLED":
             colour = node.inputs[COLOUR]
-            colour.default_value = (*(min(1.0, c * WATER_REACH) for c in colour.default_value[:3]), 1.0)
+            colour.default_value = (*(min(1.0, c * more) for c, more in zip(colour.default_value, WATER_REACH)), 1.0)
     # Dithered: the walls are drawn over it (walls.py)
     material.surface_render_method = "DITHERED"
 
@@ -207,7 +236,8 @@ def sky_lamps(bpy, scene, lights, vector):
         lamp = bpy.data.lights.new("sky light", "SUN")
         lamp.energy = most * math.pi * SKY_REACH * (1.0 if towards[1] else SIDE_REACH)
         lamp.color = [c / most for c in strength] if most else (1.0, 1.0, 1.0)
-        lamp.use_shadow, lamp.specular_factor, lamp.angle = False, 0.0, 0.0
+        # The light from above is soft and shadowed: what lies under or between rocks is dark
+        lamp.use_shadow, lamp.specular_factor, lamp.angle = bool(towards[1]), 0.0, SKY_ANGLE if towards[1] else 0.0
         obj = bpy.data.objects.new("sky light", lamp)
         obj.rotation_mode = "QUATERNION"
         obj.rotation_quaternion = vector(shines(towards)).to_track_quat("-Z", "Y")
@@ -227,13 +257,18 @@ def sky(bpy, scene, picture, mirrored):
     world = bpy.data.worlds.new(SKY)
     world.use_nodes = True
     tree = world.node_tree
-    around, seen, share = (tree.nodes.new(kind) for kind in ("ShaderNodeTexEnvironment", "ShaderNodeLightPath", "ShaderNodeMapRange"))
+    around, seen, share, times = (tree.nodes.new(kind) for kind in ("ShaderNodeTexEnvironment", "ShaderNodeLightPath", "ShaderNodeVectorMath", "ShaderNodeVectorMath"))
     around.image = image
-    share.inputs["To Min"].default_value, share.inputs["To Max"].default_value = mirrored, 1.0
+    # All of it to the eye (1), and that share of it to a surface (0)
+    share.operation, times.operation = "MULTIPLY_ADD", "MULTIPLY"
+    part = [mirrored * reach for reach in MIRROR_REACH]
+    share.inputs[1].default_value, share.inputs[2].default_value = [1.0 - c for c in part], part
     background = next(node for node in tree.nodes if node.type == "BACKGROUND")
-    tree.links.new(around.outputs["Color"], background.inputs["Color"])
-    tree.links.new(seen.outputs["Is Camera Ray"], share.inputs["Value"])
-    tree.links.new(share.outputs["Result"], background.inputs["Strength"])
+    tree.links.new(seen.outputs["Is Camera Ray"], share.inputs[0])
+    tree.links.new(around.outputs["Color"], times.inputs[0])
+    tree.links.new(share.outputs[0], times.inputs[1])
+    tree.links.new(times.outputs[0], background.inputs["Color"])
+    background.inputs["Strength"].default_value = 1.0
     scene.world = world
 
 
