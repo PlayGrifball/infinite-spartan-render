@@ -488,7 +488,8 @@ walls are drawn as the game draws them: the light bridge's two shaders and the g
 the game's own fields and pictures (`blender/walls.py`), moving with the file's time. The sky and the sun are the game's, worked out from
 the level's and the map's settings, and the file's view has the game's exposure and grade as its curves (`blender/gamesky.py`). Every
 solid surface goes through one node group, "distance haze": the game's atmospheric fog by the distance from the camera, on the mean
-of the views all round. The moving effects are not in it, and water is a still surface. `draco` and `lightProbes` change nothing in it.
+of the views all round. The moving effects are not in it, and water is a still surface
+that shows what is under it as deep water does, without the game's caustics and shallows. `draco` and `lightProbes` change nothing in it.
 
 **The queue.** When the slot frees it takes, of what is waiting: an animation file first (seconds, and a viewer waits
 for it); then a Spartan render a person asked for (`"priority": "asked"` in the body of `POST /spartans` or

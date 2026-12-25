@@ -121,6 +121,30 @@ def in_the_haze(bpy, shaders, haze):
     return len(shaders)
 
 
+def under_water(values):
+    """How much of the light from under it comes through deep water, a colour (the shader's own sums: water.py)."""
+    of = dict(values)
+    one = lambda name: of[name][0]
+    share = (1.0 - one("fog_cloudiness")) * (1.0 - one("surface_porosity")) * (1.0 - one("surface_energy_loss"))
+    tint = min(1.0, one("fog_opacity") * min(1.0, one("fog_opacity_blend")))
+    return tuple(min(1.0, max(0.0, share * (1.0 + (0.5 * deep - 1.0) * tint))) for deep in of["fog_color_btm"])
+
+
+def see_into(material, values):
+    """Has a water's material show what is under it, on top of its own deep colour (forge.water_look)."""
+    tree = material.node_tree
+    out = next(node for node in tree.nodes if node.type == "OUTPUT_MATERIAL")
+    surface = out.inputs["Surface"]
+    own = surface.links[0].from_socket
+    through, both = tree.nodes.new("ShaderNodeBsdfTransparent"), tree.nodes.new("ShaderNodeAddShader")
+    through.inputs["Color"].default_value = (*under_water(values), 1.0)
+    tree.links.new(own, both.inputs[0])
+    tree.links.new(through.outputs[0], both.inputs[1])
+    tree.links.new(both.outputs[0], surface)
+    # Dithered: the walls are drawn over it (walls.py)
+    material.surface_render_method, material.use_transparent_shadow = "DITHERED", True
+
+
 def shines(towards):
     """Which way the light of a sun goes, in Blender's axes (z up): `towards` points at it, in the GLB's (y up)."""
     x, y, z = towards

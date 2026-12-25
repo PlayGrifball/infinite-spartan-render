@@ -1058,6 +1058,8 @@ if BLEND:
     lights_worn = list(materials.hard_lights)
     print(f"ISR_BLEND_WALLS {walls.draw_all(bpy, lights_worn, forge.hard_light_of, forge.GLASS_LAYER)}", flush=True)
     walls.in_order([obj for obj in collection.all_objects if obj.type == "MESH"], walls.layers(lights_worn, forge.hard_light_of), forge.GLASS_LAYER)
+    for name in materials.waters:
+        blendfile.see_into(bpy.data.materials[name], materials.waters[name].values)
     around = surroundings()
     pieces = {slot.material.name: slot.material for obj in collection.all_objects for slot in obj.material_slots
               if slot.material and slot.material.node_tree and forge.hard_light_of(slot.material.name) is None}

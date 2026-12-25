@@ -189,3 +189,27 @@ def test_a_map_without_haze_keeps_its_materials():
     for light in (None, none):
         count, trees, _, shader, _ = in_haze(light, none)
         assert (count, trees, shader.inputs["Emission Strength"].default_value) == (0, [], 4.0)
+
+
+WATER = (("fog_cloudiness", (0.4,)), ("surface_porosity", (0.5,)), ("surface_energy_loss", (0.25,)), ("fog_opacity", (0.4,)),
+         ("fog_opacity_blend", (2.0,)), ("fog_color_btm", (0.0, 1.0, 2.0)))
+
+
+def test_water_shows_what_is_under_it():
+    assert blendfile.under_water(WATER) == pytest.approx((0.225 * 0.6, 0.225 * 0.8, 0.225))
+    socket = lambda name="": SimpleNamespace(name=name, links=[], default_value=None)
+    made, joined = [], []
+
+    def new(kind):
+        made.append(SimpleNamespace(kind=kind, type=kind, inputs=Things((socket("Color"), socket("Shader"))), outputs=[socket()]))
+        return made[-1]
+    own, out = socket("own"), SimpleNamespace(type="OUTPUT_MATERIAL", inputs=Things([socket("Surface")]))
+    out.inputs["Surface"].links.append(SimpleNamespace(from_socket=own))
+    nodes = Things([out])
+    nodes.new = new
+    material = SimpleNamespace(node_tree=SimpleNamespace(nodes=nodes, links=SimpleNamespace(new=lambda a, b: joined.append((a, b)))))
+    blendfile.see_into(material, WATER)
+    through, both = made
+    assert through.inputs["Color"].default_value[2] == pytest.approx(0.225)
+    assert joined == [(own, both.inputs[0]), (through.outputs[0], both.inputs[1]), (both.outputs[0], out.inputs["Surface"])]
+    assert material.surface_render_method == "DITHERED" and material.use_transparent_shadow
