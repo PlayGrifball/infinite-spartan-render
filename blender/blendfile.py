@@ -1,9 +1,9 @@
 """A map as a Blender file (.blend), for people who make things of their own with it (POST /blends): the scene court.py
 built for the GLB, with its pictures packed in the file.
 
-It shows what a plain glTF viewer shows of a court: the materials' baked pictures on Blender's own shader. What the replay
-viewer draws itself from the GLB's extensions (the coatings' fine layers, water, hard light, the sky) has no counterpart
-in it."""
+The court's see-through walls are the game's own (walls.py). The rest is what a plain glTF viewer shows of a court: the materials'
+baked pictures on Blender's own shader. What the replay viewer draws itself from the GLB's other extensions (the coatings' fine
+layers, water, the sky) has no counterpart in it."""
 from pathlib import Path
 
 SUN = "sun"
