@@ -695,8 +695,9 @@ public class CourtTests
     }
 
     // The courts in the cache, without their folder's generation marker.
+    // Without the folder's marker, which is written beside its place first
     private string[] CourtFiles() =>
-        Directory.GetFiles(Path.Combine(_cache, "courts")).Select(f => Path.GetFileName(f)!).Where(f => f != CacheGeneration.MarkerName).ToArray();
+        Directory.GetFiles(Path.Combine(_cache, "courts")).Select(f => Path.GetFileName(f)!).Where(f => f is not (CacheGeneration.MarkerName or CacheGeneration.MarkerName + ".partial")).ToArray();
 
     [Test]
     public async Task ARefusedMapAskedForAgain_IsAnsweredAsItFailed_WithoutAnotherExport()
