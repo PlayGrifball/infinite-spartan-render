@@ -4,7 +4,8 @@ over it and the pane of glass inside it, as nodes of Blender's own (nodemath.py)
 EXACT: the forward passes of the game's shaders 1814234000 (hard light) and 1924643363 (light beam), read from their
 bytecode, with each material's own fields and pictures (hardlight.py; Grif's hardLight.ts is the same port for a browser); the
 pane's opacity picture (1266253794). The game's time is the file's: its patterns move as the file is played.
-Its colours are before the camera's exposure, which a Blender file has none of: EXPOSURE stands in for it, as in the viewer.
+Its colours are before the camera's exposure, as the rest of the scene's are: the file's view has it (gamesky.shown). It is in the
+beam's opacity too: EXPOSURE.
 Not in it: the beam's fade near solid things, and that a pane mirrors nothing (Blender lights all alike)."""
 import math
 
@@ -188,15 +189,15 @@ def draw(material, light, images, glass):
     if light.shader == "lightBeam":
         view, normal = Wire(m, geometry.outputs["Incoming"], THREE), Wire(m, geometry.outputs["Normal"], THREE)
         colour, share = light_beam(m, fields, pictures, uv0, m.clamp(m.dot(view, normal)), seconds(m))
-        # Added to what is behind it. The camera's exposure is in its colour and once more in its opacity
-        m.put(colour * (share * front * EXPOSURE * EXPOSURE), glow.inputs["Color"])
+        # Added to what is behind it. The camera's exposure is in its opacity as well as in its colour, which the view gives it
+        m.put(colour * (share * front * EXPOSURE), glow.inputs["Color"])
         joined = m.node("ShaderNodeAddShader")
         tree.links.new(behind.outputs[0], joined.inputs[0])
         tree.links.new(glow.outputs[0], joined.inputs[1])
     else:
         colour, opacity = hard_light(m, fields, pictures, uv0, coordinates(m, hardlight.UVS[1]), coordinates(m, hardlight.SCALE_UV),
                                      parallax(m, hardlight.UVS[0], geometry), seconds(m))
-        m.put(colour * EXPOSURE, glow.inputs["Color"])
+        m.put(colour, glow.inputs["Color"])
         joined = m.node("ShaderNodeMixShader")
         m.put(opacity * front, joined.inputs[0])
         tree.links.new(behind.outputs[0], joined.inputs[1])

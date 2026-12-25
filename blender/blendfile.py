@@ -1,14 +1,27 @@
-"""A map as a Blender file (.blend), for people who make things of their own with it (POST /blends): the scene court.py
-built for the GLB, with its pictures packed in the file.
+"""A map as a Blender file (.blend), for people who make things of their own with it (POST /blends): the scene court.py built, with
+the materials Ekur makes of the game's own in place of the pictures the GLB has of them, the see-through walls as the game draws
+them (walls.py), and the game's sky, sun and colours (gamesky.py). Every picture is packed in the file.
 
-The court's see-through walls are the game's own (walls.py). The rest is what a plain glTF viewer shows of a court: the materials'
-baked pictures on Blender's own shader. What the replay viewer draws itself from the GLB's other extensions (the coatings' fine
-layers, water, the sky) has no counterpart in it."""
+Not in it: water, distance haze and the moving effects."""
+import math
 from pathlib import Path
 
-SUN = "sun"
-# Radiation of the sun lamp, in watts a square metre, and the angle the game's sun fills (the real one's), in radians
+import numpy
+
+import gamesky
+
+SUN, SKY = "sun", "sky"
+# A sun lamp of a map whose own is not known, in watts a square metre, and the angle the real one fills, in radians
 SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
+# The largest side of a picture in the file
+PICTURE_SIDE = 1024
+# How bright the sky's light is on the scene, of what it is behind it. FITTED on the game's own pictures of a court: the game lights a map
+# by its baked light probes, not by the sky's picture
+SKY_LIGHT = 0.3
+# The glare around the sun is no brighter in the picture than this: the lamp is the sun
+BRIGHTEST = 60.0
+# Where the view's curves have their points: the scene's light
+CURVE = (0.0, 0.004, 0.02, 0.06, 0.15, 0.3, 0.6, 1.0, 1.6, 2.4, 4.0, 6.0, 9.0, 16.0)
 
 
 def keep_only(data, collection):
@@ -18,14 +31,19 @@ def keep_only(data, collection):
     data.batch_remove([image for image in data.images if not image.users])
 
 
-def pack(images):
-    """Every picture into the file: a path to the data folder is nothing to who opens it. How many could not be."""
+def pack(images, side=PICTURE_SIDE):
+    """Every picture into the file, no larger than `side`: a path to the data folder is nothing to who opens it. How many could
+    not be."""
     lost = 0
     for image in images:
-        if image.packed_file or not image.has_data and image.source == "GENERATED":
+        if image.packed_file or not image.users or image.source not in ("FILE", "GENERATED"):
             continue
         try:
+            most = max(image.size)
+            if most > side:
+                image.scale(*(max(1, round(n * side / most)) for n in image.size))
             image.pack()
+            image.buffers_free()
         except RuntimeError as e:
             lost += 1
             print(f"ISR_BLEND_NOT_PACKED {image.name}: {e}", flush=True)
@@ -38,11 +56,15 @@ def shines(towards):
     return -x, z, -y
 
 
-def light(bpy, scene, towards, vector):
-    """A sun where the map's own stands (`towards` it, in the GLB's axes), so the file is not dark when it is opened. A map
-    whose sun is not known gets one from above."""
+def light(bpy, scene, towards, vector, strength=None):
+    """A sun where the map's own stands (`towards` it, in the GLB's axes), of the light the game gives it. A map whose sun is not known
+    gets one from above, so the file is not dark when it is opened."""
     lamp = bpy.data.lights.new(SUN, "SUN")
     lamp.energy, lamp.angle = SUN_STRENGTH, SUN_ANGLE
+    if strength:
+        # The game shades with no 1 / pi, and Blender with it
+        most = max(strength)
+        lamp.energy, lamp.color = most * math.pi, [c / most for c in strength]
     sun = bpy.data.objects.new(SUN, lamp)
     if towards:
         sun.rotation_mode = "QUATERNION"
@@ -50,13 +72,58 @@ def light(bpy, scene, towards, vector):
     scene.collection.objects.link(sun)
 
 
-def save(bpy, scene, collection, path, towards, vector):
-    """The scene as the Blender file `path`: the map in its collection, a sun, and its pictures."""
+def sky(bpy, scene, picture):
+    """The game's sky around the scene: as it is to the eye, and SKY_LIGHT of it as light on the map."""
+    height, width = picture.shape[:2]
+    image = bpy.data.images.new(SKY, width, height, alpha=False, float_buffer=True)
+    image.colorspace_settings.name = "Linear Rec.709"
+    image.pixels.foreach_set(numpy.dstack([numpy.minimum(picture, BRIGHTEST), numpy.ones((height, width, 1), numpy.float32)]).ravel())
+    image.file_format = "OPEN_EXR"
+    image.update()
+    world = bpy.data.worlds.new(SKY)
+    world.use_nodes = True
+    tree = world.node_tree
+    around, seen, share = (tree.nodes.new(kind) for kind in ("ShaderNodeTexEnvironment", "ShaderNodeLightPath", "ShaderNodeMapRange"))
+    around.image = image
+    share.inputs["To Min"].default_value, share.inputs["To Max"].default_value = SKY_LIGHT, 1.0
+    background = next(node for node in tree.nodes if node.type == "BACKGROUND")
+    tree.links.new(around.outputs["Color"], background.inputs["Color"])
+    tree.links.new(seen.outputs["Is Camera Ray"], share.inputs["Value"])
+    tree.links.new(share.outputs["Result"], background.inputs["Strength"])
+    scene.world = world
+
+
+def view(scene, shown):
+    """The file's view as the game's display shows a frame: `shown(light)` is what a grey of the scene's is on the screen, a column a
+    colour (gamesky.shown), as the view's own curves."""
+    settings = scene.view_settings
+    scene.display_settings.display_device = "sRGB"
+    settings.view_transform, settings.look, settings.exposure, settings.gamma = "Standard", "None", 0.0, 1.0
+    settings.use_curve_mapping = True
+    mapping = settings.curve_mapping
+    mapping.use_clip = False
+    values = shown(CURVE)
+    for k in range(3):
+        points = mapping.curves[k].points
+        while len(points) < len(CURVE):
+            points.new(0.0, 0.0)
+        for point, at, value in zip(points, CURVE, values[:, k]):
+            point.location, point.handle_type = (at, float(value)), "VECTOR"
+    mapping.update()
+
+
+def save(bpy, scene, collection, path, environment, vector):
+    """The scene as the Blender file `path`: the map in its collection, the game's sky, sun and colours, and every picture."""
     keep_only(bpy.data, collection)
-    light(bpy, scene, towards, vector)
+    told = gamesky.settings(environment)
+    light(bpy, scene, gamesky.in_the_glb(told["sun"]) if told else None, vector, told and told["sunLight"])
+    if told:
+        sky(bpy, scene, gamesky.picture(told))
+    if (environment or {}).get("display"):
+        view(scene, lambda light: gamesky.shown(environment["display"], light))
+    bpy.data.orphans_purge(do_recursive=True)
     lost = pack(bpy.data.images)
     scene.render.engine = "BLENDER_EEVEE"
-    bpy.data.orphans_purge(do_recursive=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True, check_existing=False)
     print(f"ISR_BLEND objects {len(collection.all_objects)} meshes {len(bpy.data.meshes)} pictures {len(bpy.data.images)} "
           f"not_packed {lost} bytes {Path(path).stat().st_size}", flush=True)
