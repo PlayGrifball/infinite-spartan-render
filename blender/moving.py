@@ -14,6 +14,8 @@ LINEAR = DISTORTION
 STREAM = "energyStream"
 # A stream's strength goes by the camera's distance: as it is from a map's court, over the effect's own range, and how far that is in meters
 FROM_AFAR, AWAY = 0.3, 180.0
+# FITTED on the game's own pictures of a court: how much of its light there is (the haze's own light over it is not drawn)
+REACH = 2.5
 
 
 def function_at(function, x):
@@ -102,7 +104,7 @@ def add_streams(bpy, collection, around, placed, load, through):
             name = f"waterfall {count}"
             material = bpy.data.materials.new(name)
             material.use_nodes = True
-            strength = function_at(layer["intensity"], FROM_AFAR) * layer["alpha"] * function_at(layer["alpha2"], FROM_AFAR) * through
+            strength = function_at(layer["intensity"], FROM_AFAR) * layer["alpha"] * function_at(layer["alpha2"], FROM_AFAR) * through * REACH
             draw(material, layer, [c * strength for c in colour], [load(uri, i == LINEAR) for i, uri in enumerate(wanted)])
             mesh = bpy.data.meshes.new(name)
             mesh.from_pydata([(x, -z, y) for x, y, z in stands(points, layer, one, effects["unitMeters"]).tolist()], [], triangles.tolist())

@@ -2,7 +2,7 @@
 the materials Ekur makes of the game's own in place of the pictures the GLB has of them, the see-through walls as the game draws
 them (walls.py), and the game's sky, sun and colours (gamesky.py). Every picture is packed in the file.
 
-Not in it: the moving effects."""
+Not in it: a waterfall's steam and splashes, birds and dust."""
 import math
 from pathlib import Path
 
