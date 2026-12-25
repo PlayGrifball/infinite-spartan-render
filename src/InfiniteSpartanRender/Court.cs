@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http.Features;
 
@@ -27,6 +28,9 @@ public sealed record CourtRequest
     public double? Radius { get; init; }
     // Draco-compressed meshes: a file several times smaller, which a three.js GLTFLoader reads only with a DRACOLoader set.
     public bool Draco { get; init; }
+    // A Blender file (.blend) in place of the GLB: what POST /blends asks for, never the body itself.
+    [JsonIgnore]
+    public bool Blend { get; init; }
 
     // The radius a court is exported at and named by: whole engine units, so 30, 30.001 and 30.002 are one court and
     // one export, not three. (A method: a property would be part of the request's schema.)
@@ -45,6 +49,8 @@ public sealed record CourtRequest
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(Encoding.UTF8.GetBytes($"court\n{renderer}\n{WholeRadius()?.ToString("R", CultureInfo.InvariantCulture) ?? "whole"}\n{Draco}\n"));
+        // Only a Blender file: the id of a court stays what it was
+        if (Blend) hash.AppendData("blend\n"u8);
         hash.AppendData(Map ?? []);
         // Only a court that has them: the id of one without stays what it was
         if (LightProbes is { Length: > 0 } probes)
@@ -58,8 +64,8 @@ public sealed record CourtRequest
 
 // The job file court.py reads: where the map file is, the radius (null: the whole map) and whether to compress the meshes, and how much the
 // court may be before the script refuses it (0: no limit): the map's objects within the radius, the pictures to bake
-// and their pixels together. LightProbes is where the map's light probes are, null for a court without them.
-public sealed record CourtJob(string Map, double? Radius, bool Draco, int MaxObjects = 0, int MaxPictures = 0, long MaxPixels = 0, string? LightProbes = null);
+// and their pixels together. LightProbes is where the map's light probes are, null for a court without them. Blend: a Blender file, not a GLB.
+public sealed record CourtJob(string Map, double? Radius, bool Draco, int MaxObjects = 0, int MaxPictures = 0, long MaxPixels = 0, string? LightProbes = null, bool Blend = false);
 
 // What became of the map's objects within the radius: Placed are in the GLB, Skipped are the ones whose model file the
 // data folder lacks, and the rest have nothing to show (Forge's own markers, such as spawns). Models is how many
@@ -120,6 +126,8 @@ public static class CourtEndpoint
 {
     // The map and its light probes as base64 (4 characters for 3 bytes) and the JSON around them.
     public const long MaxBodyBytes = (CourtRequest.MaxMapBytes + 2L) / 3 * 4 + (CourtRequest.MaxLightProbesBytes + 2L) / 3 * 4 + 4096;
+
+    public const string BlendType = "application/x-blender";
 
     public const string TooLarge = "map is at most 32 MB";
     public const string ProbesTooLarge = "lightProbes is at most 32 MB";

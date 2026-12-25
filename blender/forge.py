@@ -41,6 +41,11 @@ def read_light_probes(text):
     return str(path) if path else None
 
 
+def read_blend(text):
+    """Whether the job asks for a Blender file and not a GLB."""
+    return json.loads(text).get("Blend") is True
+
+
 # What is made alone, without a map (GET /objects/...), by the node it is in its own file: the ball of a ball game, and the
 # armor ability on a Spartan's lower back that Grifball gives its players
 BALL_NODE, THRUSTER_NODE = "ball", "thruster"

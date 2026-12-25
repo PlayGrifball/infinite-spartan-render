@@ -190,6 +190,107 @@ public class CourtTests
         }
     }
 
+    private async Task<string> PostBlend(object? body = null) =>
+        (await (await _client.PostAsJsonAsync("/blends", body ?? Whole())).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+
+    private async Task BlendDone(string id)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            if ((await _client.GetFromJsonAsync<JsonElement>($"/blends/{id}")).GetProperty("state").GetString() == "done") return;
+            await Task.Delay(20);
+        }
+        throw new TimeoutException("the Blender file never was done");
+    }
+
+    [Test]
+    public async Task AMapPostedForABlenderFile_IsExportedAsOne_AndServedAsOne()
+    {
+        var response = await _client.PostAsJsonAsync("/blends", Whole());
+        var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        await BlendDone(id);
+        var file = await _client.GetAsync($"/blends/{id}/file");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
+            Assert.That(response.Headers.Location!.ToString(), Is.EqualTo($"/blends/{id}"));
+            Assert.That(_runner.Courts.Single().Job.Blend, Is.True);
+            Assert.That(_runner.LastPath, Does.EndWith(".blend"), "Blender's own extension");
+            Assert.That(file.Content.Headers.ContentType!.MediaType, Is.EqualTo("application/x-blender"));
+            Assert.That(file.Content.Headers.ContentDisposition!.FileName, Is.EqualTo($"map-{id}.blend"));
+            Assert.That(CourtFiles(), Is.EquivalentTo(new[] { id + ".blend", id + ".json" }));
+        }
+    }
+
+    [Test]
+    public async Task ABlenderFileAndACourtOfOneMap_AreTwoFiles_AndNeitherAnswersForTheOther()
+    {
+        _runner.Counts = new CourtCounts(215, 111, 17, 35) { Extent = 400 };
+        var court = await Post(Whole());
+        await WhenIn(court, "done");
+        var blend = await PostBlend();
+        await BlendDone(blend);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(blend, Is.Not.EqualTo(court));
+            foreach (var path in new[] { $"/courts/{blend}", $"/courts/{blend}/file", $"/blends/{court}", $"/blends/{court}/file" })
+                Assert.That((await _client.GetAsync(path)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound), path);
+        }
+    }
+
+    [Test]
+    public async Task ABodyThatSaysBlend_IsStillACourt()
+    {
+        var id = await Post(new { map = Convert.ToBase64String(MapBytes), blend = true });
+        await WhenIn(id, "done");
+
+        Assert.That(_runner.Courts.Single().Job.Blend, Is.False);
+    }
+
+    [Test]
+    public async Task ABlenderFileDoneBeforeARestart_IsStillServed_AndNotMadeAgain()
+    {
+        var id = await PostBlend();
+        await BlendDone(id);
+        Start();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((await _client.GetAsync($"/blends/{id}/file")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await PostBlend(), Is.EqualTo(id));
+            Assert.That(_runner.Calls, Is.EqualTo(1));
+        }
+    }
+
+    [Test]
+    public async Task TheSweep_DropsAnOldBlenderFileWithItsCounts_AndNeverTheCountsBeforeIt()
+    {
+        var id = await PostBlend();
+        await BlendDone(id);
+        var service = _factory.Services.GetRequiredService<RenderService>();
+        File.SetLastWriteTimeUtc(Path.Combine(_cache, "courts", id + ".json"), DateTime.UtcNow.AddDays(-40));
+        service.Sweep(DateTimeOffset.UtcNow);
+        Assert.That(CourtFiles(), Is.EquivalentTo(new[] { id + ".blend", id + ".json" }));
+
+        foreach (var file in Directory.GetFiles(Path.Combine(_cache, "courts"), id + ".*")) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-40));
+        service.Sweep(DateTimeOffset.UtcNow);
+        Assert.That(CourtFiles(), Is.Empty);
+    }
+
+    [Test]
+    public async Task APartOfAMap_IsABlenderFileOfItsOwn()
+    {
+        _runner.Counts = new CourtCounts(215, 111, 17, 35) { Extent = 400 };
+        var part = await PostBlend(Body(radius: 20));
+        await BlendDone(part);
+        var whole = await PostBlend();
+        await BlendDone(whole);
+
+        Assert.That((part == whole, _runner.Calls), Is.EqualTo((false, 2)));
+    }
+
     [Test]
     public async Task TheRunnerIsGivenTheMapAsAFile_TheRadiusAndTheCompression_AndTheFileGoesAfterTheRun()
     {

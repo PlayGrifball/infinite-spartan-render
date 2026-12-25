@@ -38,7 +38,16 @@ public sealed partial class RenderService
     // Courts have a folder of their own in the cache, so a court's id never answers for a Spartan's file.
     private string CourtFolder => Path.Combine(options.Value.CacheDirectory, CacheGeneration.CourtsFolder);
 
-    public string CourtPath(string id) => Path.Combine(CourtFolder, id + ".glb");
+    // A court's file; for an id POST /blends gave, the Blender file. The two never share an id (CourtRequest.Id).
+    public string CourtPath(string id) => IsBlend(id) ? BlendPath(id) : Path.Combine(CourtFolder, id + ".glb");
+
+    private string BlendPath(string id) => Path.Combine(CourtFolder, id + ".blend");
+
+    // The Blender files this process was asked for: one not made yet is known by nothing else.
+    private readonly ConcurrentDictionary<string, bool> _blends = new();
+
+    // Whether an id is a Blender file's (POST /blends), not a court's.
+    public bool IsBlend(string id) => _blends.ContainsKey(id) || File.Exists(BlendPath(id));
 
     // Its phone copy (pictures no larger than a phone shows), when the export made one
     public string CourtPhonePath(string id) => PhonePath(CourtPath(id));
@@ -170,8 +179,8 @@ public sealed partial class RenderService
     {
         if (file.EndsWith(".phone.glb", StringComparison.Ordinal) && file[..^".phone.glb".Length] + ".glb" is var model && File.Exists(model))
             return File.GetLastWriteTimeUtc(model);
-        if (Path.GetExtension(file) == ".json" && Path.GetDirectoryName(file) == CourtFolder && Path.ChangeExtension(file, ".glb") is var glb && File.Exists(glb))
-            return File.GetLastWriteTimeUtc(glb);
+        if (Path.GetExtension(file) == ".json" && Path.GetDirectoryName(file) == CourtFolder && CourtPath(Path.GetFileNameWithoutExtension(file)) is var made && File.Exists(made))
+            return File.GetLastWriteTimeUtc(made);
         return File.GetLastWriteTimeUtc(file);
     }
 
@@ -199,8 +208,10 @@ public sealed partial class RenderService
     {
         var id = request.Id(_courtRenderer.Value);
         var asked = id;
+        if (request.Blend) _blends[id] = true;
         string? wholeId = null;
-        if (request.WholeRadius() is { } radius)
+        // (not of a Blender file: a part of a map is a file of its own)
+        if (!request.Blend && request.WholeRadius() is { } radius)
         {
             // A radius known to leave none of the map out is the whole map: one court, one export and one file
             wholeId = (request with { Radius = null }).Id(_courtRenderer.Value);
@@ -232,7 +243,7 @@ public sealed partial class RenderService
         var o = options.Value;
         var map = CourtMapPath(id);
         var job = new CourtJob(map, request.WholeRadius(), request.Draco, o.CourtMaxObjects, o.CourtMaxPictures, o.CourtMaxMegapixels * 1_000_000L,
-            request.LightProbes is { Length: > 0 } ? map + ".lightprobes" : null);
+            request.LightProbes is { Length: > 0 } ? map + ".lightprobes" : null, request.Blend);
         if (WriteCourtInput(id, job, request) && _work.TryAdd(new QueuedCourt(id, job, Activity.Current?.Context ?? default, caller, wholeId), WorkClass.Court))
             return new CourtStatus(id, JobState.Queued, null, null);
         Interlocked.Decrement(ref _courtsWaiting);
@@ -265,7 +276,7 @@ public sealed partial class RenderService
     {
         var (id, court, parent, caller, wholeId) = job;
         // Ends in the real extension: Blender's exporter appends one when it is missing.
-        var partial = Path.Combine(CourtFolder, id + ".partial.glb");
+        var partial = Path.Combine(CourtFolder, id + (court.Blend ? ".partial.blend" : ".partial.glb"));
         Interlocked.Decrement(ref _courtsWaiting);
         _courts[id] = new JobStatus(id, JobState.Running, null, DateTimeOffset.UtcNow);
         using var activity = RenderTelemetry.Source.StartActivity("court", ActivityKind.Internal, parent);
