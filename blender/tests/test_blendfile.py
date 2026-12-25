@@ -248,3 +248,45 @@ def test_a_glow_is_given_back_once_however_many_materials_share_the_group():
         assert (floor.operation, floor.inputs[0].default_value, most.inputs[0].default_value) == ("MAXIMUM", 0.5, blendfile.MOST_GLOW)
         assert held.operation == "MINIMUM" and [s.links[0].from_socket.node for s in held.inputs[:2]] == [times, most]
         assert tree.nodes[0].inputs["Emission Strength"].links[0].from_socket is held.outputs[0]
+
+
+def test_the_grime_is_read_through_its_own_layer():
+    def group(name, nodes):
+        tree = SimpleNamespace(name=name, nodes=nodes)
+        tree.copy = lambda: group(f"{name}.001", [SimpleNamespace(**vars(node)) for node in nodes])
+        return tree
+    scaling = group("scaling", [SimpleNamespace(type="UVMAP", uv_map="UV0")])
+    swatch = group("swatch", [SimpleNamespace(type="GROUP", node_tree=scaling), SimpleNamespace(type="TEX_IMAGE")])
+
+    def material():
+        zone, grime = (SimpleNamespace(type="GROUP", node_tree=swatch, inputs={}) for _ in range(2))
+        shader = SimpleNamespace(type="GROUP", node_tree=group("shader", []), inputs={"Grime Norm Out": SimpleNamespace(links=[SimpleNamespace(from_node=grime)])})
+        return SimpleNamespace(node_tree=SimpleNamespace(nodes=[zone, grime, shader])), zone, grime
+    (one, zone, grime), (two, _, other) = material(), material()
+    plain = SimpleNamespace(node_tree=SimpleNamespace(nodes=[SimpleNamespace(type="BSDF_PRINCIPLED")]))
+    assert blendfile.grime_by_its_own([one, two, plain], "own") == 2
+    assert grime.node_tree.nodes[0].node_tree.nodes[0].uv_map == "own" and other.node_tree is grime.node_tree
+    assert zone.node_tree.nodes[0].node_tree.nodes[0].uv_map == "UV0", "a zone's swatch repeats as before"
+
+
+def test_a_piece_without_the_layer_gets_its_plain_one():
+    class Layers(dict):
+        def new(self, name, do_init):
+            self[name] = layer([])
+            return self[name]
+
+    def layer(values):
+        made = SimpleNamespace(values=values)
+        made.data = SimpleNamespace(foreach_get=lambda _, into: into.__setitem__(slice(None), made.values), foreach_set=lambda _, given: setattr(made, "values", list(given)))
+        return made
+    plain, scaled, bare = (SimpleNamespace(loops=[0], uv_layers=Layers(given)) for given in ({"UV1": layer([1, 2])}, {"UV1": layer([1, 2]), "own": layer([3, 4])}, {}))
+    blendfile.with_layer([plain, scaled, bare], "own", "UV1")
+    assert (plain.uv_layers["own"].values, scaled.uv_layers["own"].values, dict(bare.uv_layers)) == ([1, 2], [3, 4], {})
+
+
+def test_what_is_engraved_is_lit_deeper_once():
+    line = SimpleNamespace(type="NORMAL_MAP", inputs={"Strength": SimpleNamespace(default_value=1.0)})
+    shared = SimpleNamespace(name="shader", nodes=[line, SimpleNamespace(type="TEX_IMAGE")])
+    tree = SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", node_tree=shared, inputs={"Grime Norm Out": None}), SimpleNamespace(type="GROUP", node_tree=shared, inputs={})])
+    assert blendfile.deepen([tree, tree]) == 1
+    assert line.inputs["Strength"].default_value == pytest.approx(blendfile.DEPTH)

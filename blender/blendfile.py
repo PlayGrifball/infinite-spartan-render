@@ -11,6 +11,8 @@ import numpy
 import gamesky
 
 SUN, SKY = "sun", "sky"
+# What the grime's normal map goes into, of Ekur's group of the layered materials
+GRIME = "Grime Norm Out"
 # A Principled BSDF's inputs: its colour, its glow's, and how strong that is
 COLOUR, GLOW, STRENGTH = "Base Color", "Emission Color", "Emission Strength"
 # A sun lamp of a map whose own is not known, in watts a square metre, and the angle the real one fills, in radians
@@ -27,7 +29,9 @@ HAZE_REACH, WATER_REACH = 0.6, (1.7, 3.2, 3.8)
 # turns a bright cyan white where the game's grade keeps it cyan
 MOST_GLOW = 4.6
 # FITTED on the same pictures: how much of the mirrored sky's light there is, a colour
-MIRROR_REACH = (1.7, 1.4, 2.0)
+MIRROR_REACH = (1.3, 1.33, 1.65)
+# FITTED on the same pictures: how much deeper the lines in a block's surface are lit than Blender lights them
+DEPTH = 1.6
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
 # How wide the sky's light from above comes from, in radians
@@ -103,6 +107,74 @@ def _held_glow(tree, shader, strength):
     # (what gives off nothing is divided by next to nothing, not by 0)
     whole = maths("MINIMUM", whole, maths("DIVIDE", MOST_GLOW, maths("MAXIMUM", brightest, 1e-4)))
     tree.links.new(whole, own)
+
+
+def deepen(trees):
+    """Lights what is engraved in a layered material's surface as deep as the game shows it. `trees`: the materials' own; the groups they
+    share are done once. How many."""
+    done = {}
+    for tree in trees:
+        for group in (node.node_tree for node in _layered(tree)):
+            if group.name in done:
+                continue
+            done[group.name] = group
+            for node in group.nodes:
+                if node.type == "NORMAL_MAP":
+                    node.inputs["Strength"].default_value *= DEPTH
+    return len(done)
+
+
+def _reads(node):
+    """Whether a node is a group that reads a UV layer itself."""
+    return node.type == "GROUP" and node.node_tree and any(inner.type == "UVMAP" for inner in node.node_tree.nodes)
+
+
+def _copied(tree, made):
+    """The copy of a node group, one however often it is asked for (`made`: those there are), and whether it is new."""
+    new = tree.name not in made
+    if new:
+        made[tree.name] = tree.copy()
+    return made[tree.name], new
+
+
+def _read_through(swatch, layer, made):
+    """A swatch's group, copied, with its pictures read through the UV layer `layer`."""
+    own, new = _copied(swatch, made)
+    for node in filter(_reads, own.nodes if new else ()):
+        node.node_tree, _ = _copied(node.node_tree, made)
+        for inner in node.node_tree.nodes:
+            if inner.type == "UVMAP":
+                inner.uv_map = layer
+    return own
+
+
+def _layered(tree):
+    """A tree's nodes that are Ekur's group of the layered materials."""
+    return [node for node in tree.nodes if node.type == "GROUP" and node.node_tree and GRIME in node.inputs]
+
+
+def grime_by_its_own(materials, layer):
+    """Has the grime of every material read through the UV layer `layer`: the game lays it once over the whole of a piece (a tower's
+    engraved panels are its), where Ekur repeats it as it does the swatches. How many materials."""
+    made, swatches = {}, []
+    for material in materials:
+        for shader in _layered(material.node_tree):
+            swatches += [link.from_node for link in shader.inputs[GRIME].links if link.from_node.type == "GROUP"]
+    for swatch in swatches:
+        swatch.node_tree = _read_through(swatch.node_tree, layer, made)
+    return len(swatches)
+
+
+def with_layer(meshes, layer, otherwise):
+    """Gives every mesh without the UV layer `layer` one, as its layer `otherwise` is: an unscaled piece's grime is read through that."""
+    for mesh in meshes:
+        if layer in mesh.uv_layers or otherwise not in mesh.uv_layers:
+            continue
+        values = numpy.empty(len(mesh.loops) * 2, numpy.float32)
+        mesh.uv_layers[otherwise].data.foreach_get("uv", values)
+        added = mesh.uv_layers.new(name=layer, do_init=False)
+        if added:
+            added.data.foreach_set("uv", values)
 
 
 def ramp(tree, at, colours):
