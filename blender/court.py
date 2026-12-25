@@ -707,6 +707,8 @@ scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
 scene.cycles.samples = 1
 scene.cycles.use_denoising = False
+CPUS = rig.read_cpu_limit("/sys/fs/cgroup/cpu.max")
+rig.limit_threads(scene.render, CPUS)
 phase("map")
 
 materials = forge.Materials(DATA, catalog.get("root_categories"), level.materials, SimpleNamespace(
@@ -1018,7 +1020,7 @@ def optimize(path):
     target = path + ".optimized"
     print("ISR_COURT_CENTRE %.2f %.2f" % forge.ground_of(court.centre), flush=True)
     files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
-    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=forge.OPTIMIZE_SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
+    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=forge.OPTIMIZE_SECONDS, check=False, env=rig.with_threads(os.environ, CPUS))  # NOSONAR: our own script, fixed arguments
     phone = post.phone_path(path)
     for line in forge.optimize_court(run, forge.optimize_command(NODE, OPTIMIZE, path, target, forge.ground_of(court.centre), phone), target, files,
                                      skip="the meshes are Draco-compressed already" if draco else None, phone=phone):

@@ -1786,3 +1786,15 @@ def test_the_game_s_pictures_are_let_go_of_once_they_take_too_much():
     assert rig.release_pictures(pictures, keep=held - 1) == held
     assert read.freed == deep.freed == ["card", "memory"]
     assert not any(x.freed for x in [*ours, unread]), "what was made here has no file to be read from again"
+
+
+@pytest.mark.parametrize(("cpus", "threads"), [(8, "8"), (64, "16")])
+def test_pictures_are_encoded_on_the_container_s_cpus(cpus, threads):
+    given = {"HOME": "/work"}
+    assert rig.with_threads(given, cpus) == {"HOME": "/work", "UV_THREADPOOL_SIZE": threads}
+    assert given == {"HOME": "/work"}
+
+
+def test_without_a_limit_the_machine_s_cpus_are_taken(monkeypatch):
+    monkeypatch.setattr(rig.os, "cpu_count", lambda: None)
+    assert rig.with_threads({}, None) == {"UV_THREADPOOL_SIZE": "4"}

@@ -854,7 +854,7 @@ def optimize_lite(path):
     target = path + ".optimized"
     phone = post.phone_path(path)
     files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
-    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
+    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False, env=rig.with_threads(os.environ, sc.render.threads))  # NOSONAR: our own script, fixed arguments
     for line in post.run_step(run, [NODE, str(LITE_STEP), path, target, "--phone", phone], target, files, "ISR_LITE", phone=phone):
         print(line, flush=True)
 
@@ -865,7 +865,7 @@ PICTURES_STEP = LITE_STEP.with_name("pictures.mjs")
 def pack_pictures(paths):
     """The written models' PNG pictures as lossless WebP (optimize/pictures.mjs, post.pack_pictures)."""
     files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=os.replace, remove=lambda p: Path(p).unlink(missing_ok=True))
-    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
+    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False, env=rig.with_threads(os.environ, sc.render.threads))  # NOSONAR: our own script, fixed arguments
     for line in post.pack_pictures(run, [NODE, str(PICTURES_STEP)], paths, files):
         print(line, flush=True)
     phase("pictures")

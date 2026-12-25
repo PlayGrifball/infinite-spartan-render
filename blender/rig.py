@@ -383,6 +383,12 @@ def limit_threads(render, cpus):
         render.threads = cpus
 
 
+def with_threads(environment, cpus):
+    """The environment for the Node steps: as many pictures encoded at once as the container has CPUs. Node's own pool, which
+    its picture library works in, has four threads whatever the machine."""
+    return {**environment, "UV_THREADPOOL_SIZE": str(min(cpus or os.cpu_count() or 4, 16))}
+
+
 def has_light(rgba):
     return any(any(rgba[channel::4]) for channel in range(3))
 

@@ -29,8 +29,8 @@ const COMPONENTS = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 export const TEXCOORD_STEP_BITS = 16;
 /** The largest whole number of steps the filter's 24-bit signed mantissa holds. */
 const LARGEST_MANTISSA = 2 ** 23 - 1;
-/** How many pictures are encoded at once. */
-const AT_ONCE = 4;
+/** How many pictures are encoded at once: as many as Node's pool has threads (the scripts give it the container's CPUs). */
+const AT_ONCE = Number(process.env.UV_THREADPOOL_SIZE) || 4;
 /** WebP's effort (0 to 6): the last levels take most of the time for the last percent. */
 const EFFORT = 4;
 
