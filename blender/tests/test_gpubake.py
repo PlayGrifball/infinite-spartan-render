@@ -262,3 +262,14 @@ def test_after_the_last_bake_the_card_lets_go_of_its_pictures_and_materials(stag
     assert [x.name for x in scenes] == ["Scene"]
     assert len(freed) == int(stage)
     assert materials == [worn], "one still worn is exported"
+
+
+def test_a_piece_s_next_pass_grows_as_its_first_and_another_piece_as_its_own():
+    covered, other = numpy.zeros((8, 8), dtype=bool), numpy.zeros((8, 8), dtype=bool)
+    covered[2, 2] = other[5, 5] = True
+    for at, colour in ((covered, 0.25), (covered, 0.75), (other, 0.5)):
+        pixels = numpy.zeros((8, 8, 4), dtype=numpy.float32)
+        pixels[at] = colour
+        gpubake.grown(pixels, at, 1)
+        assert numpy.unique(pixels).tolist() == [0.0, colour]
+        assert numpy.count_nonzero(pixels[..., 0]) == 5

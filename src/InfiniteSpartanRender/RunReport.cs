@@ -62,8 +62,11 @@ public sealed partial class RunReport(string output, Activity? span, ILogger log
         {
             span?.SetTag("render.memory.peak", _peak.Bytes);
             span?.SetTag("render.memory.peak_phase", _peak.Phase);
+            if (!logger.IsEnabled(LogLevel.Information)) return;
             var bakes = string.Join(", ", _bakes.OrderBy(b => b.Key, StringComparer.Ordinal).Select(b => $"{b.Value.Count} on the {b.Key} in {Number(b.Value.Seconds)} s"));
-            LogRun(logger, output, outcome, _time.Elapsed.TotalSeconds, Listed(_phases), Megabytes(_peak.Bytes), _peak.Phase, Megabytes(_pictures), Megabytes(_card), bakes, Listed(_parts));
+            var (seconds, phases, parts) = (_time.Elapsed.TotalSeconds, Listed(_phases), Listed(_parts));
+            var (peak, pictures, card) = (Megabytes(_peak.Bytes), Megabytes(_pictures), Megabytes(_card));
+            LogRun(logger, output, outcome, seconds, phases, peak, _peak.Phase, pictures, card, bakes, parts);
         }
     }
 

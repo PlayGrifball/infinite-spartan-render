@@ -25,8 +25,9 @@ public class RunReportTests
     [Test]
     public void APhaseLineWithoutMemory_IsStillAPhase()
     {
-        Assert.That(PhaseTiming.TryParse("ISR_PHASE bake 1.5", out _, out _, out var memory), Is.True);
-        Assert.That(memory, Is.Null);
+        var parsed = PhaseTiming.TryParse("ISR_PHASE bake 1.5", out _, out _, out var memory);
+
+        Assert.That((parsed, memory), Is.EqualTo((true, (PhaseMemory?)null)));
     }
 
     [Test]
@@ -83,11 +84,9 @@ public class RunReportTests
         report.Phase("export", 2, new(1, 20, 3, 4));
         report.Bake(new("gpu", "emit", 256, 0.5, new Dictionary<string, double> { ["draw"] = 0.25 }));
 
-        Assert.That(seen, Is.EquivalentTo(new[]
-        {
-            "spartan_render.phase_duration 2 export", "spartan_render.phase_memory 20 export", "spartan_render.phase_pictures 3 export",
-            "spartan_render.phase_card_memory 4 export", "spartan_render.bake_duration 0.5 gpu emit 256", "spartan_render.bake_part_duration 0.25 draw 256",
-        }));
+        Assert.That(string.Join('\n', seen.Order(StringComparer.Ordinal)), Is.EqualTo(string.Join('\n',
+            "spartan_render.bake_duration 0.5 gpu emit 256", "spartan_render.bake_part_duration 0.25 draw 256", "spartan_render.phase_card_memory 4 export",
+            "spartan_render.phase_duration 2 export", "spartan_render.phase_memory 20 export", "spartan_render.phase_pictures 3 export")));
 
         void Note(Instrument instrument, IFormattable value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
         {

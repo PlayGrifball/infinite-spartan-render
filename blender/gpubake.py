@@ -173,12 +173,12 @@ def _rim(covered):
     return numpy.flatnonzero(covered & ~inner)
 
 
-def grown(pixels, covered, margin):
-    """The islands of a baked picture grown by `margin` texels into what no island covers, as Cycles' own margin: in each
-    round, every empty texel beside a filled one gets its neighbours' mean. `pixels` (rows, columns, channels) is changed."""
+def _margin(covered, margin):
+    """How the islands of a picture grow by `margin` texels: for each round, the texels filled and, for each neighbour they
+    have, (which of them have it, its place, how much it weighs); and what each one's weights come to."""
     rows, columns = covered.shape
     has = covered.ravel().copy()
-    texels = pixels.reshape(rows * columns, -1)
+    rounds = []
     # Only what lies beside an island is looked at: the rims, not the whole picture
     edge = _rim(covered)
     for _ in range(margin):
@@ -189,16 +189,39 @@ def grown(pixels, covered, margin):
         fresh = numpy.unique(numpy.concatenate(found))
         if not fresh.size:
             break
-        total, weight = numpy.zeros((fresh.size, texels.shape[1]), dtype=numpy.float32), numpy.zeros(fresh.size, dtype=numpy.float32)
+        weight, given = numpy.zeros(fresh.size, dtype=numpy.float32), []
         for steps, share in ((BESIDE, 2.0), (CORNERS, 1.0)):
             for step in steps:
                 at, inside = _neighbours(fresh, rows, columns, step)
-                use = inside & has[at]
-                total[use] += share * texels[at[use]]
+                use = numpy.flatnonzero(inside & has[at])
+                given.append((use, at[use], share))
                 weight[use] += share
-        texels[fresh] = total / weight[:, None]
+        rounds.append((fresh, given, weight[:, None]))
         has[fresh] = True
         edge = fresh
+    return rounds
+
+
+_last_margin = None
+
+
+def _margin_of(covered, margin):
+    """_margin, kept from the bake before: a piece's passes all cover the same texels."""
+    global _last_margin
+    if _last_margin is None or _last_margin[1] != margin or not numpy.array_equal(_last_margin[0], covered):
+        _last_margin = (covered.copy(), margin, _margin(covered, margin))
+    return _last_margin[2]
+
+
+def grown(pixels, covered, margin):
+    """The islands of a baked picture grown by `margin` texels into what no island covers, as Cycles' own margin: in each
+    round, every empty texel beside a filled one gets its neighbours' mean. `pixels` (rows, columns, channels) is changed."""
+    texels = pixels.reshape(covered.size, -1)
+    for fresh, given, weight in _margin_of(covered, margin):
+        total = numpy.zeros((fresh.size, texels.shape[1]), dtype=numpy.float32)
+        for use, at, share in given:
+            total[use] += share * texels[at]
+        texels[fresh] = total / weight
     return pixels
 
 
