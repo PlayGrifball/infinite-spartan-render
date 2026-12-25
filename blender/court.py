@@ -38,20 +38,14 @@ import retile  # noqa: E402
 import telescope  # noqa: E402
 import water  # noqa: E402
 import rig  # noqa: E402
+import telemetry  # noqa: E402
 import scoreboard  # noqa: E402
 import shadowmeshes  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
 MOD = "bl_ext.user_default.ekur"
 
-_last = time.monotonic()
-
-
-def phase(name):
-    global _last
-    now = time.monotonic()
-    print(f"ISR_PHASE {name} {now - _last:.2f}", flush=True)
-    _last = now
+phase = telemetry.Phases(lambda: bpy.data.images)
 
 
 def refuse(reason, lasting=True):

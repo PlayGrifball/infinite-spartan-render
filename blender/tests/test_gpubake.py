@@ -197,7 +197,7 @@ def baked(monkeypatch, device, kind, draw):
     bsdf.inputs["Roughness"].default_value = 0.7
     tree = Tree(bsdf)
     shown = []
-    used = gpubake.bake(blender, SimpleNamespace(name="piece"), "image", kind, 8, [tree],
+    used = gpubake.bake(blender, SimpleNamespace(name="piece"), SimpleNamespace(size=(512, 512)), kind, 8, [tree],
                         draw=lambda *_: shown.append(bsdf.inputs["Emission Color"].default_value) or draw())
     assert bsdf.inputs["Emission Color"].default_value == pytest.approx(0.0), "the material is as it was"
     return used, shown, blender.baked

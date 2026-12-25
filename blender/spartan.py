@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import tempfile
 import sys
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,6 +26,7 @@ import gpubake  # noqa: E402
 import lite  # noqa: E402
 import post  # noqa: E402
 import rig  # noqa: E402
+import telemetry  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
 WEAPONS = Path(os.environ.get("ISR_WEAPONS") or Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent / "weapons.json")
@@ -41,14 +41,7 @@ OWN_CLIPS = clips.own_clips()
 MOD = "bl_ext.user_default.ekur"
 HASHED = re.compile(r"-?\d+_-?\d+_-?\d+(\.\d+)?")
 
-_t0 = _last = time.monotonic()
-
-
-def phase(name):
-    global _last
-    now = time.monotonic()
-    print(f"ISR_PHASE {name} {now - _last:.2f}", flush=True)
-    _last = now
+phase = telemetry.Phases(lambda: bpy.data.images)
 
 
 loadout_path, out = sys.argv[sys.argv.index("--") + 1:][:2]

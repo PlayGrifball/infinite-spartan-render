@@ -96,7 +96,7 @@ public static class RenderDevice
     };
 }
 
-public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data) : IBlenderRunner
+public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data, ILogger<BlenderRunner>? logger = null) : IBlenderRunner
 {
     // Blender's Python ignores PYTHON* variables unless told otherwise; with them, PYTHONPYCACHEPREFIX can move the
     // bytecode off a read-only root instead of each import trying to mkdir __pycache__ beside the add-on.
@@ -242,11 +242,11 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
 
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Blender did not start");
             var tail = new Queue<string>();
-            var span = Activity.Current;
+            var report = new RunReport(output, Activity.Current, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<BlenderRunner>.Instance);
             // The run gets one picture's time; the more pictures theirs once the picture asked for is drawn
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-            var run = new RunState(morePictures, output, span, said, () => ExtendFor(timeout, timeoutSeconds * (morePictures?.Count ?? 0)));
+            var run = new RunState(morePictures, report, said, () => ExtendFor(timeout, timeoutSeconds * (morePictures?.Count ?? 0)));
             process.OutputDataReceived += (_, e) => run.Read(e.Data);
             process.ErrorDataReceived += (_, e) => run.Read(e.Data);
             process.BeginOutputReadLine();
@@ -259,12 +259,14 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             catch (OperationCanceledException)
             {
                 process.Kill(entireProcessTree: true);
+                report.Tell("was stopped");
                 if (cancellationToken.IsCancellationRequested) throw;
                 // Blender hung on a more picture, after the picture asked for: that picture stands
                 if (run.Stands(outputPath)) return;
                 throw new TimeoutException($"Blender did not finish in time ({timeoutSeconds} seconds a picture)");
             }
 
+            report.Tell($"exited with {process.ExitCode}");
             if (process.ExitCode == 0 && File.Exists(outputPath)) return;
             // Blender died on a more picture, after the picture asked for: that picture stands
             if (process.ExitCode != 0 && run.Stands(outputPath)) return;
@@ -287,7 +289,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
     // What a run's output says (written by Blender's output threads, read after it ends): whether the picture asked for
     // was drawn (its render phase ended; the more pictures' are other_*) or the model written (its export phase ended; its
     // light model's is lite), which more pictures were (ISR_DRAWN name), and the last lines, for a failure's message.
-    private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures, string output, Activity? span, Action<string>? said, Action pictureDrawn)
+    private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures, RunReport report, Action<string>? said, Action pictureDrawn)
     {
         private readonly Lock _lock = new();
         private readonly Queue<string> _tail = new();
@@ -299,10 +301,14 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         public void Read(string? line)
         {
             if (line is null) return;
-            if (PhaseTiming.TryParse(line, out var phase, out var seconds))
+            if (BakeTiming.Parse(line) is { } bake)
             {
-                RenderTelemetry.PhaseDuration.Record(seconds, new KeyValuePair<string, object?>("phase", phase), new KeyValuePair<string, object?>("output", output));
-                span?.AddEvent(new ActivityEvent($"phase {phase}", tags: new ActivityTagsCollection { ["seconds"] = seconds }));
+                report.Bake(bake);
+                return;
+            }
+            if (PhaseTiming.TryParse(line, out var phase, out var seconds, out var memory))
+            {
+                report.Phase(phase, seconds, memory);
                 if (phase is not ("render" or "export")) return;
                 lock (_lock) _drawn = true;
                 pictureDrawn();

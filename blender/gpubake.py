@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy
 
 import rig
+import telemetry
 
 AUTO, GPU, CPU = "auto", "gpu", "cpu"
 # Drawn by the processor all the same: no faster than Cycles
@@ -275,7 +276,7 @@ def eevee(bpy):
     return "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in engines else "BLENDER_EEVEE"
 
 
-def bake_emission(bpy, obj, image, margin):
+def bake_emission(bpy, obj, image, margin, timed):
     """What `obj`'s materials give off, drawn on the GPU into `image` through its active UV layer. Raises Unsupported when
     it would not be what Cycles bakes."""
     materials = [slot.material for slot in obj.material_slots]
@@ -284,8 +285,9 @@ def bake_emission(bpy, obj, image, margin):
     if any(m is None or not m.node_tree or not flat(m.node_tree, (EMISSION, STRENGTH)) for m in materials):
         raise Unsupported("a material that depends on more than its texture coordinates")
     side = image.size[0]
-    scene = _stage(bpy, side)
-    mesh = flat_mesh(bpy, obj.data, obj.data.uv_layers.active.name)
+    with timed.part("mesh"):
+        scene = _stage(bpy, side)
+        mesh = flat_mesh(bpy, obj.data, obj.data.uv_layers.active.name)
     stand = bpy.data.objects.new("gpu-bake", mesh)
     for material in materials:
         mesh.materials.append(material)
@@ -297,18 +299,23 @@ def bake_emission(bpy, obj, image, margin):
     drawn = None
     try:
         scene.render.filepath = path
-        bpy.ops.render.render(write_still=True, scene=scene.name)
-        drawn = bpy.data.images.load(path, check_existing=False)
-        pixels = numpy.empty(side * side * 4, dtype=numpy.float32)
-        drawn.pixels.foreach_get(pixels)
+        # The driver makes the materials' shaders in this, the first time it draws them
+        with timed.part("draw"):
+            bpy.ops.render.render(write_still=True, scene=scene.name)
+        with timed.part("read"):
+            drawn = bpy.data.images.load(path, check_existing=False)
+            pixels = numpy.empty(side * side * 4, dtype=numpy.float32)
+            drawn.pixels.foreach_get(pixels)
         pixels = pixels.reshape(side, side, 4)
         covered = pixels[..., 3] > 0.5
         if is_broken(pixels, covered):
             raise Unsupported("the driver could not make a material")
-        grown(pixels, covered, margin)
-        pixels[..., 3] = 1.0
-        image.pixels.foreach_set(pixels.ravel())
-        image.update()
+        with timed.part("margin"):
+            grown(pixels, covered, margin)
+        with timed.part("store"):
+            pixels[..., 3] = 1.0
+            image.pixels.foreach_set(pixels.ravel())
+            image.update()
     finally:
         bpy.data.objects.remove(stand)
         bpy.data.meshes.remove(mesh)
@@ -338,12 +345,14 @@ def _nothing():
 def bake(bpy, obj, image, kind, margin, trees, draw=bake_emission):
     """One pass (`kind`, as Blender names it) of `obj`'s materials (`trees`) into `image`, which their active nodes show:
     on the GPU when there is one and the pass would come out the same, by Cycles otherwise. Gives the device that baked it."""
+    timed = telemetry.Bake()
     if kind in READ_BY and device() == GPU:
         shown = rig.input_as_emission(trees, READ_BY[kind]) if READ_BY[kind] else _nothing
         # The roughness pass is a mean over what reflects: nothing weighs it
         weighed = rig.emission_as_baked(trees, seen_through=kind != "ROUGHNESS", under_mirror=kind == "DIFFUSE")
         try:
-            draw(bpy, obj, image, margin)
+            draw(bpy, obj, image, margin, timed)
+            timed.tell(GPU, kind, image.size[0])
             return GPU
         except Unsupported as e:
             _tell(kind, e)
@@ -358,6 +367,7 @@ def bake(bpy, obj, image, kind, margin, trees, draw=bake_emission):
         bpy.ops.object.bake(type=kind, margin=margin, margin_type="EXTEND", **({"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {}))
     finally:
         restore()
+    timed.tell(CPU, kind, image.size[0])
     return CPU
 
 
