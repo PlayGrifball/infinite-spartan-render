@@ -17,6 +17,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
+import { kept } from './kept.mjs';
 
 const MESHOPT = 'EXT_meshopt_compression';
 const WEBP = 'EXT_texture_webp';
@@ -69,8 +70,10 @@ export function packCoordinates(floats) {
 export async function losslessWebp(png, effort = EFFORT) {
   const BITS_AT = 24; // in a PNG's header
   if (png[BITS_AT] > 8) return null;
-  const webp = await sharp(png).webp({ lossless: true, exact: true, effort }).toBuffer().catch(() => null);
-  return webp && webp.length < png.length ? webp : null;
+  return kept(png, `webp ${effort}`, async () => {
+    const webp = await sharp(png).webp({ lossless: true, exact: true, effort }).toBuffer().catch(() => null);
+    return webp && webp.length < png.length ? webp : null;
+  });
 }
 
 /** Reads a file's buffer views and accessors as they are stored: a filtered view's words before its filter, so that

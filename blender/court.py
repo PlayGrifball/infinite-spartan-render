@@ -31,6 +31,7 @@ import rocks  # noqa: E402
 import hardlight  # noqa: E402
 import lightprobes  # noqa: E402
 import lights  # noqa: E402
+import pieces  # noqa: E402
 import fastmodel  # noqa: E402
 import forge  # noqa: E402
 import kept  # noqa: E402
@@ -410,7 +411,8 @@ def graph_material(graph):
     return graphs[graph]
 
 
-unwrapped = set()
+# What each unwrapped mesh's bakes depend on of it, by its name
+unwrapped = {}
 # The coatings the court's near baked surfaces wear (forge.coated), and the meshes that wear one: those keep the layers
 # the coating is read through (the game's UV0 and UV1) beside the bake's
 COATINGS = infinite_coating.Table()
@@ -466,19 +468,25 @@ def lit(image):
 def bake(mesh, slots, side, glow, work=None):
     """The pictures of a mesh whose slots {slot: forge.Graph} show Ekur's graphs: its colours, when it gives off light its
     emission, and when it is metal in some places only its occlusion, roughness and metal, by the Principled input each
-    feeds. The mesh gets its bake coordinates the first time."""
+    feeds. The mesh gets its bake coordinates the first time. A piece baked so for an earlier map is not baked again."""
     data = mesh.data
     if mesh.name not in unwrapped:
-        unwrapped.add(mesh.name)
         # What Ekur's Forge map import has the materials read; the Thruster is no Forge object: its own pictures lie on UV0
         if "UV1" in data.uv_layers and alone != forge.THRUSTER_NODE:
             data.uv_layers["UV1"].active_render = True
-        rig.bake_layer(data.uv_layers, BAKE_UV)
-        rig.unwrap_part(mesh, BAKE_UV, bpy.data, masters.objects.link, select_only, bpy.ops)
+        unwrapped[mesh.name] = unwrap(mesh)
         phase("unwrap")
     rig.bake_layer(data.uv_layers, BAKE_UV)
     while len(mesh.material_slots) < 1:
         data.materials.append(None)
+    # (a material the map paints itself is told by what it is, not by its number, which is the map's own)
+    key = pieces.key_of(unwrapped[mesh.name], [(slot, tuple(graph._replace(custom=0)), painted(graph.custom)) for slot, graph in sorted(slots.items())], side, glow, work)
+    if alone:
+        key = None
+    kept_pictures = PIECES.pictures(key)
+    if kept_pictures is not None:
+        phase("bake_reused")
+        return {what: file_picture(path, space, f"{mesh.name} {what}") for what, (path, space) in kept_pictures.items()}
     for index, slot in enumerate(mesh.material_slots):
         slot.material = graph_material(slots[index]) if index in slots else blank
     select_only(mesh)
@@ -493,7 +501,64 @@ def bake(mesh, slots, side, glow, work=None):
             # A mesh's occlusion (red), roughness (green) and metal (blue) in one picture, as glTF reads them: Blender bakes no metal
             pictures[ROUGH] = bake_pass(bakes, "surface", "Non-Color", side, work or side)
     rig.release_pictures(bpy.data.images)
-    return pictures
+    # The graphs are of no more use on the mesh: an object is painted on its own slots
+    for slot in mesh.material_slots:
+        slot.material = blank
+    return keep(key, pictures)
+
+
+def painted(custom):
+    """What a map's own material is (its layers, grime and scratches), without the number it goes by; None for none."""
+    material = materials.custom.get(custom)
+    if material is None:
+        return custom or None
+    said = {name: value for name, value in vars(material).items() if name != "name"}
+    return json.dumps(said, sort_keys=True, default=vars)
+
+
+PIECES = pieces.Pieces(os.environ.get("ISR_COURT_CACHE"))
+
+
+def unwrap(mesh):
+    """Gives a mesh its bake coordinates, an earlier map's when it had the same mesh. Returns what its bakes depend on of it."""
+    data = mesh.data
+    key = pieces.mesh_key(numpy, data, [layer.name for layer in data.uv_layers])
+    layer = rig.bake_layer(data.uv_layers, BAKE_UV)
+    made = PIECES.coordinates(key)
+    if made is None or not rig.load_uvs(layer.data, made):
+        rig.unwrap_part(mesh, BAKE_UV, bpy.data, masters.objects.link, select_only, bpy.ops)
+        # (looked up again: the trip through edit mode rebuilt the layers)
+        PIECES.keep_coordinates(key, rig.uvs_bytes(data.uv_layers[BAKE_UV].data))
+    return key
+
+
+def file_picture(path, space, name):
+    image = bpy.data.images.load(str(path), check_existing=False)
+    image.name = name
+    image.colorspace_settings.name = space
+    return image
+
+
+def keep(key, made):
+    """Keeps a piece's pictures for the next map, and has this one read them from there: out of memory until the export."""
+    def writer(image):
+        def write(part):
+            image.filepath_raw, image.file_format = str(part), "PNG"
+            image.save()
+
+        return write
+
+    spaces = {what: image.colorspace_settings.name for what, image in made.items()}
+    files = PIECES.keep_pictures(key, {what: (writer(image), spaces[what]) for what, image in made.items()})
+    if files is None:
+        return made
+    read = {}
+    for what, image in made.items():
+        name = image.name
+        bpy.data.images.remove(image)
+        read[what] = file_picture(files[what], spaces[what], name)
+    phase("bake_kept")
+    return read
 
 
 def bakes_of(mesh, names):
@@ -1034,6 +1099,7 @@ print("ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(sk
 for line in materials.notes() + materials.report():
     print(line, flush=True)
 print(f"Materials: {len(materials.made)} baked: {baked}", flush=True)
+print(f"ISR_COURT_PIECES reused {PIECES.reused} made {PIECES.made}", flush=True)
 if tally.everything():
     print(tally.everything(), flush=True)
 print(tally.summary(), flush=True)
