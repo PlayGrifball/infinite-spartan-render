@@ -1657,6 +1657,12 @@ class ShaderNodes(list):
         self.append(made)
         return made
 
+    def remove(self, node):
+        # Blender drops a removed node's links with it
+        super().remove(node)
+        ends = [*node.inputs, *node.outputs]
+        self.links[:] = [link for link in self.links if not any(link.from_socket is x or link.to_socket is x for x in ends)]
+
 
 class Inputs(dict):
     """Sockets by name or by place, as Blender's are."""
@@ -1671,6 +1677,7 @@ class Inputs(dict):
 class ShaderTree:
     def __init__(self, *nodes):
         self.nodes, self.links = ShaderNodes(nodes), FakeLinks()
+        self.nodes.links = self.links
 
     def value(self, socket):
         source = next((link.from_socket for link in self.links if link.to_socket is socket), None)

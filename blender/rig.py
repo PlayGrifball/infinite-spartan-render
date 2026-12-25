@@ -1121,6 +1121,9 @@ class Shown:
     All of `names` are wired in at once, each times a number that is 1 for the one shown: another is shown by changing
     numbers, where wiring each in turn is a new shader for the graphics driver to make. `back` puts the trees back."""
 
+    # (by name: Blender lists sockets that cannot be asked for)
+    READ = ("Base Color", "Roughness", "Metallic", "Specular IOR Level", "Alpha", EMISSION_COLOUR, EMISSION_STRENGTH)
+
     def __init__(self, trees, names):
         self.numbers, self.undo = {name: [] for name in names}, []
         for tree, node in _principled(trees):
@@ -1143,7 +1146,7 @@ class Shown:
             made.append(_node(tree, kind, operation, *terms))
             return made[-1].outputs[0]
 
-        given = {name: _given(tree, node.inputs[name]) for name in node.inputs.keys()}
+        given = {name: _given(tree, node.inputs[name]) for name in self.READ}
         alpha, last = given["Alpha"], None
         for name in names:
             number = tree.nodes.new("ShaderNodeValue")
