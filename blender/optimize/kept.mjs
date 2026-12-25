@@ -1,6 +1,6 @@
 // What a picture was encoded to, kept between runs: maps and Spartans hold many of the same pictures, and encoding them is
 // most of this step's time. In the folder the scripts keep what they make of the game's pictures in (kept.py), or nowhere.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -21,7 +21,7 @@ export async function kept(bytes, how, make, where = folder()) {
     return made.length ? made : null;
   } catch { /* not kept yet */ }
   const made = await make();
-  const part = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.part`;
+  const part = `${file}.${randomUUID()}.part`;
   try {
     await mkdir(where, { recursive: true });
     await writeFile(part, made ?? NONE);

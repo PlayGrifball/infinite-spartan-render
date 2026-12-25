@@ -487,6 +487,11 @@ def bake(mesh, slots, side, glow, work=None):
     if kept_pictures is not None:
         phase("bake_reused")
         return {what: file_picture(path, space, f"{mesh.name} {what}") for what, (path, space) in kept_pictures.items()}
+    return keep(key, bake_graphs(mesh, slots, side, glow, work or side))
+
+
+def bake_graphs(mesh, slots, side, glow, work):
+    """bake, by drawing them."""
     for index, slot in enumerate(mesh.material_slots):
         slot.material = graph_material(slots[index]) if index in slots else blank
     select_only(mesh)
@@ -494,17 +499,17 @@ def bake(mesh, slots, side, glow, work=None):
     uneven = any(graph.uneven for graph in slots.values())
     glow = glow or alone == forge.THRUSTER_NODE
     with bakes_of(mesh, ["colour"] + ["glow"] * glow + ["surface"] * uneven) as bakes:
-        pictures[COLOUR] = bake_colour(bakes, side, work or side, uneven)
+        pictures[COLOUR] = bake_colour(bakes, side, work, uneven)
         if glow:
-            pictures.update(bake_emission(bakes, side, work or side))
+            pictures.update(bake_emission(bakes, side, work))
         if uneven:
             # A mesh's occlusion (red), roughness (green) and metal (blue) in one picture, as glTF reads them: Blender bakes no metal
-            pictures[ROUGH] = bake_pass(bakes, "surface", "Non-Color", side, work or side)
+            pictures[ROUGH] = bake_pass(bakes, "surface", "Non-Color", side, work)
     rig.release_pictures(bpy.data.images)
     # The graphs are of no more use on the mesh: an object is painted on its own slots
     for slot in mesh.material_slots:
         slot.material = blank
-    return keep(key, pictures)
+    return pictures
 
 
 def painted(custom):
