@@ -27,6 +27,7 @@ import blendfile  # noqa: E402
 import effects  # noqa: E402
 import glbfile  # noqa: E402
 import environment  # noqa: E402
+import gamesky  # noqa: E402
 import gpubake  # noqa: E402
 import rocks  # noqa: E402
 import hardlight  # noqa: E402
@@ -826,7 +827,45 @@ if problem:
 # whole map's thousands of objects would be read again for each picture
 scene.collection.children.unlink(collection)
 
-baked = materials.bake()
+def wear_the_rocks():
+    """For a Blender file: every rock wears its layers (rocks.Graph) as they are."""
+    worn = 0
+    for stone in materials.stones.values():
+        material = rock_material(stone.paint.rock, ROCK_LAYER)
+        # What it gives off is its occlusion and roughness, for the bake to read: no light
+        shader = material.node_tree.nodes[PRINCIPLED]
+        for link in list(shader.inputs[EMISSION].links):
+            material.node_tree.links.remove(link)
+        shader.inputs[rocks.STRENGTH].default_value = 0.0
+        for instance, slot in stone.instances():
+            rock_coordinates(instance)
+            paint(instance, slot, material)
+            worn += 1
+    return worn
+
+
+def wear_the_games_own():
+    """For a Blender file: every piece wears the material Ekur builds of the game's (graph_material) as it is. The GLB has pictures baked from those in their place, which lose what is fine in them."""
+    worn, glowing = 0, {}
+    for skin in materials.skins.values():
+        for slot, painted_with in skin.paints.items():
+            made_before = painted_with.graph in graphs
+            material = graph_material(painted_with.graph)
+            if not made_before and painted_with.graph.strength != 1:
+                blendfile.glow_in_full(material.node_tree, painted_with.graph.strength, glowing)
+            for instance in skin.instances:
+                # What Ekur's Forge map import has the materials read
+                if "UV1" in instance.data.uv_layers:
+                    instance.data.uv_layers["UV1"].active_render = True
+                paint(instance, slot, material)
+                worn += 1
+    worn += wear_the_rocks()
+    phase("materials_worn")
+    return worn
+
+
+BLEND = forge.read_blend(Path(job_path).read_text())  # NOSONAR
+baked = wear_the_games_own() if BLEND else materials.bake()
 
 
 def as_it_is(layers, shader):
@@ -870,6 +909,10 @@ def coatings_worn(obj):
     """The coatings a mesh object's materials wear; none when it has no set their swatches repeat over."""
     if infinite_coating.UV not in obj.data.uv_layers:
         return []
+    if BLEND:
+        # The game's own material on it is read through the same two sets
+        both = infinite_coating.FORGE_UV in obj.data.uv_layers
+        return [slot.material for slot in obj.material_slots if both and slot.material in graphs.values()]
     worn = [infinite_coating.coating_of(slot.material.name) for slot in obj.material_slots if slot.material]
     return [COATINGS.coatings[k] for k in worn if k is not None]
 
@@ -939,7 +982,12 @@ print(f"ISR_COURT_TELESCOPING {build_telescoping(list(collection.all_objects))}"
 print("ISR_COURT_RETILED {} meshes {}".format(*retile_scaled(list(collection.all_objects))), flush=True)
 lit_meshes = hard_light_meshes(list(collection.all_objects), list(materials.hard_lights))
 hard_meshes = set().union(*lit_meshes.values()) if lit_meshes else set()
-for mesh in bpy.data.meshes:
+if BLEND:
+    # A mesh built anew (build_telescoping) has its first set as the one that is read
+    for obj in collection.all_objects:
+        if obj.type == "MESH" and "UV1" in obj.data.uv_layers:
+            obj.data.uv_layers["UV1"].active_render = True
+for mesh in () if BLEND else bpy.data.meshes:  # (a Blender file's materials read the game's own sets)
     if mesh.name in lit_meshes.get("hardLight", ()):
         # A hard light's panel keeps its own two sets and the scales, which the extension is read through
         rig.keep_only_uv(mesh.uv_layers, hardlight.UVS[0], also=(hardlight.UVS[1], hardlight.SCALE_UV))
@@ -971,30 +1019,44 @@ for candidate in bpy.data.objects:
 phase("scene")
 
 # The export holds the whole map's meshes: neither the game's pictures nor what baked them is needed beside them
-rig.release_pictures(bpy.data.images, 0)
-gpubake.finish(bpy, graphs.values())
-graphs.clear()
+if not BLEND:
+    rig.release_pictures(bpy.data.images, 0)
+    gpubake.finish(bpy, graphs.values())
+    graphs.clear()
 # Told of the map while it is still in memory
 report = ["ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(skin.area, forge.nearest(skin.instances)) for skin in forge.baked_skins(materials.skins.values()))),
           *materials.notes(), *materials.report(), f"Materials: {len(materials.made)} baked: {baked}",
           f"ISR_COURT_PIECES reused {PIECES.reused} made {PIECES.made}", tally.everything(), tally.summary()]
 
 
-def sun_of_the_map():
-    """Where the sun of the level the map is made on stands (environment.py); None when the data folder does not say."""
+def surroundings():
+    """The environment of the level the map is made on, with the map's own settings (environment.py); None when the data
+    folder has none."""
     try:
-        return environment.read_environment(DATA, map_base.get_by_id(1).get_by_id(0).get_by_id(0).value)["sun"]["direction"]
-    except Exception as e:  # noqa: BLE001 the lamp is a nicety: a file without the map's own sun is still the map
-        print(f"No sun for the file: {type(e).__name__}: {e}", flush=True)
+        set_by_the_map = map_base.get_by_id(1)
+        return environment.with_map(environment.read_environment(DATA, set_by_the_map.get_by_id(0).get_by_id(0).value), None,
+                                    environment.plain(set_by_the_map.get_by_id(39)))
+    except Exception as e:  # noqa: BLE001 a file without the map's sky and sun is still the map
+        print(f"No surroundings for the file: {type(e).__name__}: {e}", flush=True)
         return None
 
 
-if forge.read_blend(Path(job_path).read_text()):  # NOSONAR
+if BLEND:
     # The see-through walls as the game's shaders draw them (walls.py)
     lights_worn = list(materials.hard_lights)
     print(f"ISR_BLEND_WALLS {walls.draw_all(bpy, lights_worn, forge.hard_light_of, forge.GLASS_LAYER)}", flush=True)
     walls.in_order([obj for obj in collection.all_objects if obj.type == "MESH"], walls.layers(lights_worn, forge.hard_light_of), forge.GLASS_LAYER)
-    blendfile.save(bpy, scene, collection, out, sun_of_the_map(), Vector)
+    for name in materials.waters:
+        blendfile.see_into(bpy.data.materials[name], materials.waters[name].values)
+    for obj in collection.all_objects:
+        # The sun reaches the bed under the water, as in the game
+        if any(slot.material and slot.material.name in materials.waters for slot in obj.material_slots):
+            obj.visible_shadow = False
+    around = surroundings()
+    pieces = {slot.material.name: slot.material for obj in collection.all_objects for slot in obj.material_slots
+              if slot.material and slot.material.node_tree and forge.hard_light_of(slot.material.name) is None}
+    print(f"ISR_BLEND_HAZE {blendfile.in_the_haze(bpy, rig._principled([m.node_tree for m in pieces.values()]), gamesky.haze(around, blendfile.HAZE_AT))}", flush=True)
+    blendfile.save(bpy, scene, collection, out, around, Vector)
     phase("export")
     for line in filter(None, report):
         print(line, flush=True)
