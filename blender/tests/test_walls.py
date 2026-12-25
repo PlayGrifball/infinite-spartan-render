@@ -157,10 +157,10 @@ def test_plain_numbers_make_no_node():
     assert tree.made == []
 
 
-def test_a_panes_faces_go_out_and_its_other_corners_stay():
+def test_a_wall_is_thinnest_across_and_its_faces_enclose_the_panels():
     box = [(x, y, z) for x in (0, 10) for y in (-0.01, 0.01) for z in (0, 4)]
     assert walls.thin_axis(box) == 1
-    assert walls.moved_out([c[1] for c in box], 0.04) == pytest.approx([c[1] + (0.04 if c[1] > 0 else -0.04) for c in box])
+    assert walls.enclosing([-0.01, 0.01, 0.01], -0.05, 0.03, 0.02) == pytest.approx([-0.07, 0.05, 0.05])
 
 
 def test_a_material_tells_its_layer():
@@ -168,38 +168,39 @@ def test_a_material_tells_its_layer():
     assert [layer(SimpleNamespace(name=name)) for name in "abcd"] == ["hardLight", "glass", None, None]
 
 
-class Point(list):
-    """A mathutils Vector, as far as in_order goes."""
+class Placed:
+    """A mathutils Matrix, as far as in_order goes: a scale, then a place."""
 
-    @property
-    def length(self):
-        return math.sqrt(sum(v * v for v in self))
-
-
-class Grown:
-    def __init__(self, by):
-        self.by = by
+    def __init__(self, scale=1.0, at=(0.0, 0.0, 0.0)):
+        self.scale, self.at = scale, at
 
     def to_3x3(self):
-        return self
+        return [[self.scale if i == k else 0.0 for k in range(3)] for i in range(3)]
 
     def __matmul__(self, point):
-        return Point(self.by * v for v in point)
+        return [self.scale * v + a for v, a in zip(point, self.at)]
 
 
-def wall(shader, thick, scale=1.0):
-    vertices = [SimpleNamespace(co=[x, y, z]) for x in (0.0, 10.0) for y in (-thick, thick) for z in (0.0, 4.0)]
+def wall(shader, thick, scale=1.0, at=(0.0, 0.0, 0.0)):
+    vertices = [SimpleNamespace(co=[x / scale, y / scale, z / scale]) for x in (0.0, 10.0) for y in (-thick, thick) for z in (0.0, 4.0)]
     mesh = SimpleNamespace(vertices=vertices)
     mesh.copy = lambda: mesh
-    return SimpleNamespace(data=mesh, matrix_world=Grown(scale), material_slots=[SimpleNamespace(material=shader), SimpleNamespace(material=None)])
+    return SimpleNamespace(data=mesh, matrix_world=Placed(scale, at), material_slots=[SimpleNamespace(material=shader), SimpleNamespace(material=None)])
 
 
-def test_the_pane_is_before_the_beam_and_the_beam_before_the_hard_light():
-    panel, beam, pane, floor = wall("hardLight", 0.03), wall("lightBeam", 0.031), wall("glass", 0.005, scale=2.0), wall(None, 0.5)
-    walls.in_order([panel, beam, pane, floor], lambda shader: shader, "glass", Point)
-    face = lambda obj, scale=1.0: max(vertex.co[1] for vertex in obj.data.vertices) * scale
-    assert [face(panel), face(floor), face(beam)] == pytest.approx([0.03, 0.5, 0.041])
-    assert face(pane, 2.0) == pytest.approx(0.07), "0.06 m of the world, whatever the object's scale"
+def faces(obj):
+    places = [(obj.matrix_world @ vertex.co)[1] for vertex in obj.data.vertices]
+    return [min(places), max(places)]
+
+
+def test_each_walls_pane_and_beam_are_just_outside_its_own_panel():
+    near, far = wall("hardLight", 0.05), wall("hardLight", 0.1, at=(0.0, 90.0, 0.0))
+    # Off to one side in the panel, as a map has them, and of another scale
+    pane, beam, floor = wall("glass", 0.005, scale=3.0, at=(0.0, 0.03, 0.0)), wall("lightBeam", 0.05, at=(0.0, 90.001, 0.0)), wall(None, 0.5)
+    walls.in_order([near, far, pane, beam, floor], lambda shader: shader, "glass")
+    assert faces(near) == pytest.approx([-0.05, 0.05]) and faces(floor) == pytest.approx([-0.5, 0.5])
+    assert faces(pane) == pytest.approx([-0.07, 0.07])
+    assert faces(beam) == pytest.approx([89.89, 90.11])
 
 
 def flat(name="wall"):

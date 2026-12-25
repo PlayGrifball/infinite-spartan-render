@@ -17,8 +17,8 @@ SRGB = frozenset(("pattern", "circuits", "energy", "edgeNoise", "border", "diffu
 # The game's stand-in for a picture a material has none of: one grey, but for its last texel (hardLight.ts STAND_IN_SIDE)
 STAND_IN_SIDE = 16
 PULSE_POWER = 5.0
-# How far the two faces of a layer are moved out, in meters, by its shader: the layers of a wall lie 4 to 36 mm apart
-BEAM_OUT, PANE_OUT = 0.01, 0.06
+# How far outside the hard light's faces a wall's other layers have theirs, in meters
+BEAM_OUT, PANE_OUT = 0.01, 0.02
 # How Eevee draws a see-through material: DITHERED ones first, with their depth, then the BLENDED ones over them
 DITHERED, BLENDED = "DITHERED", "BLENDED"
 
@@ -235,26 +235,37 @@ def thin_axis(corners):
     return min(range(3), key=lambda i: max(c[i] for c in corners) - min(c[i] for c in corners))
 
 
-def moved_out(values, by):
-    """The places of a thin box's corners along its thin axis, each face `by` farther from its middle."""
+def enclosing(values, least, most, by):
+    """The places of a thin box's corners across it, its two faces `by` outside of `least` and `most`."""
     middle = (min(values) + max(values)) / 2
-    return [value + (by if value > middle else -by) for value in values]
+    return [most + by if value > middle else least - by for value in values]
 
 
-def in_order(objects, shader_of, glass, vector):
+def in_order(objects, shader_of, glass):
     """Has the hard light behind the beam and the pane from wherever a wall is seen, as the game draws it whichever is nearer
-    (its material's sort offset: hardLight.ts HARD_LIGHT_SORT_OFFSET). In the map the pane stands inside the panel: here each
-    layer's faces are moved out past those of the one behind it, for Cycles, and for Eevee, which draws the hard light first.
-    `shader_of(material)` names a wall's layer."""
-    out = {glass: PANE_OUT, "lightBeam": BEAM_OUT}
+    (its material's sort offset: hardLight.ts HARD_LIGHT_SORT_OFFSET). In the map the pane stands inside the panel, a little
+    to one side: here the faces of a wall's other layers are put just outside those of its own panel, the nearest, for Cycles,
+    and for Eevee, which draws the hard light first. `shader_of(material)` names a wall's layer."""
+    out, walls = {glass: PANE_OUT, "lightBeam": BEAM_OUT}, []
     for obj in objects:
         shaders = {shader_of(slot.material) for slot in obj.material_slots if slot.material}
-        by = max((out.get(shader, 0.0) for shader in shaders), default=0.0)
-        if not by or "hardLight" in shaders:
+        if shaders & {*out, "hardLight"}:
+            corners = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+            middle = [sum(corner[i] for corner in corners) / len(corners) for i in range(3)]
+            walls.append((obj, shaders, corners, middle))
+    panels = [(corners, middle) for _, shaders, corners, middle in walls if "hardLight" in shaders]
+    for obj, shaders, corners, middle in walls:
+        if "hardLight" in shaders or not panels:
             continue
+        panel, _ = min(panels, key=lambda other: math.dist(other[1], middle))
+        axis = thin_axis([vertex.co for vertex in obj.data.vertices])
+        # The way across the wall, and how much of the world one step of the mesh's own along it is
+        across = [obj.matrix_world.to_3x3()[i][axis] for i in range(3)]
+        length = math.hypot(*across)
+        place = lambda corner: sum(a * c for a, c in zip(across, corner)) / length
+        faces = [place(corner) for corner in panel]
+        here = [place(corner) for corner in corners]
         obj.data = obj.data.copy()
-        vertices = obj.data.vertices
-        axis = thin_axis([vertex.co for vertex in vertices])
-        length = (obj.matrix_world.to_3x3() @ vector([float(i == axis) for i in range(3)])).length
-        for vertex, value in zip(vertices, moved_out([vertex.co[axis] for vertex in vertices], by / length)):
-            vertex.co[axis] = value
+        by = max(out[shader] for shader in shaders if shader in out)
+        for vertex, was, now in zip(obj.data.vertices, here, enclosing(here, min(faces), max(faces), by)):
+            vertex.co[axis] += (now - was) / length
