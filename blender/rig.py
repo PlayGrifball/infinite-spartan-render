@@ -1086,24 +1086,19 @@ def _cut(tree, socket):
 
 
 def metallic_as_emission(trees):
-    # Blender bakes no metallic pass: one EMIT bake shows it (input_as_emission)
-    return input_as_emission(trees, "Metallic")
-
-
-def input_as_emission(trees, name):
-    # For one EMIT bake, every Principled BSDF shows its input `name` (texture or value) as its emission, at strength 1,
-    # whatever feeds its strength: in Ekur's layered shader that is how much each place glows, which left the metal of
-    # all that does not glow at none. Returns the function that puts its own emission back.
+    # Blender bakes no metallic pass: for one EMIT bake, every Principled BSDF shows its Metallic (texture or value) as
+    # its emission, at strength 1, whatever feeds its strength: in Ekur's layered shader that is how much each place
+    # glows, which left the metal of all that does not glow at none. Returns the function that puts its own emission back.
     undo = []
     for tree, node in _principled(trees):
-        shown, colour, strength = node.inputs[name], node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH]
+        metallic, colour, strength = node.inputs["Metallic"], node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH]
         undo += [_cut(tree, colour), _cut(tree, strength)]
-        sources = [link.from_socket for link in _into(tree, shown)]
+        sources = [link.from_socket for link in _into(tree, metallic)]
         if sources:
             tree.links.new(sources[0], colour)
         else:
-            value = shown.default_value
-            colour.default_value = tuple(value) if hasattr(value, "__len__") else (value, value, value, 1.0)
+            m = metallic.default_value
+            colour.default_value = (m, m, m, 1.0)
         strength.default_value = 1.0
 
     def restore():
@@ -1118,64 +1113,119 @@ def input_as_emission(trees, name):
 MIRROR_TAKES = 0.082
 
 
-def emission_as_baked(trees, seen_through=True, under_mirror=False):
-    """Has each Principled BSDF give off what Cycles bakes of its emission where that is drawn as a picture: opaque, and
-    less by how much shows through it (`seen_through`: Cycles weighs what it bakes by the alpha) and by what its mirror
-    takes of its colour (`under_mirror`). Returns the function that puts all of it back."""
-    undo = []
-    for tree, node in _principled(trees):
-        alpha, weights = node.inputs["Alpha"], []
-        showing = _given(tree, alpha)
-        if seen_through and showing != 1:
-            weights.append((showing, 1.0, 0.0))
-        if under_mirror:
-            weights.append((_given(tree, node.inputs["Specular IOR Level"]), -MIRROR_TAKES, 1.0))
-        undo.append(_cut(tree, alpha))
-        alpha.default_value = 1.0
-        if weights:
-            undo.append(_weigh(tree, node.inputs[EMISSION_STRENGTH], weights))
+class Shown:
+    """Has every Principled BSDF of these trees give off one of what it is baked for, chosen by `show`: `colour`, `rough`,
+    `metal`, `surface` (occlusion, roughness and metal as red, green and blue) or `glow`, as Cycles bakes it: less by how much
+    shows through it (all but `rough`, a mean over what reflects) and, its colour, by what its mirror takes.
 
-    def restore():
-        for back in reversed(undo):
+    All of `names` are wired in at once, each times a number that is 1 for the one shown: another is shown by changing
+    numbers, where wiring each in turn is a new shader for the graphics driver to make. `back` puts the trees back."""
+
+    def __init__(self, trees, names):
+        self.numbers, self.undo = {name: [] for name in names}, []
+        for tree, node in _principled(trees):
+            self._wire(tree, node, names)
+
+    def show(self, name):
+        for other, numbers in self.numbers.items():
+            for number in numbers:
+                number.outputs[0].default_value = float(other == name)
+
+    def back(self):
+        for back in reversed(self.undo):
             back()
+        self.undo = []
 
-    return restore
+    def _wire(self, tree, node, names):
+        made = []
+
+        def math(operation, *terms, kind="ShaderNodeMath"):
+            made.append(_node(tree, kind, operation, *terms))
+            return made[-1].outputs[0]
+
+        given = {name: _given(tree, node.inputs[name]) for name in node.inputs.keys()}
+        alpha, last = given["Alpha"], None
+        for name in names:
+            number = tree.nodes.new("ShaderNodeValue")
+            made.append(number)
+            self.numbers[name].append(number)
+            weight = number.outputs[0]
+            if name != "rough" and alpha != 1:
+                weight = math("MULTIPLY", weight, alpha)
+            if name == "colour":
+                weight = math("MULTIPLY", weight, math("MULTIPLY_ADD", given["Specular IOR Level"], -MIRROR_TAKES, 1.0))
+            if name == "glow":
+                weight = math("MULTIPLY", weight, given[EMISSION_STRENGTH])
+            shown = math(None, *self._looks(tree, given, name, math), kind="ShaderNodeCombineColor") if name not in ("colour", "glow") else given["Base Color" if name == "colour" else EMISSION_COLOUR]
+            part = _scaled(tree, made, shown, weight)
+            last = part if last is None else math("ADD", last, part, kind="ShaderNodeVectorMath")
+        colour, strength, opaque = node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH], node.inputs["Alpha"]
+        self.undo += [_removing(tree, made), _cut(tree, colour), _cut(tree, strength), _cut(tree, opaque)]
+        strength.default_value = opaque.default_value = 1.0
+        tree.links.new(last, colour)
+
+    @staticmethod
+    def _looks(tree, given, name, math):
+        """The red, green and blue of a pass that is no colour of its own."""
+        if name != "surface":
+            return (given["Roughness" if name == "rough" else "Metallic"],) * 3
+        wear = _wear(tree)
+        occlusion = 1.0 if wear is None else math(None, wear, kind="ShaderNodeSeparateColor")
+        return occlusion, given["Roughness"], given["Metallic"]
+
+
+def see_through(tree):
+    """Whether a Principled BSDF of this tree lets something show through it, by its own value or by a picture given from
+    outside its group (a decal's; Ekur's armour works its own out, and is whole)."""
+    for inner, node in _principled([tree]):
+        alpha = _given(inner, node.inputs["Alpha"])
+        source = next((link.from_node for link in _into(inner, node.inputs["Alpha"])), None)
+        if (source is None and alpha != 1) or getattr(source, "type", None) in ("GROUP_INPUT", "TEX_IMAGE"):
+            return True
+    return False
 
 
 def _given(tree, socket):
     """What a socket is given: the socket linked into it, or its own value."""
     links = _into(tree, socket)
-    return links[0].from_socket if links else socket.default_value
+    return links[0].from_socket if links else getattr(socket, "default_value", None)
 
 
-def _math(tree, operation, *terms):
-    """A math node of these terms, each a socket or a value."""
-    node = tree.nodes.new("ShaderNodeMath")
-    node.operation = operation
+def _feed(tree, socket, term):
+    """Gives a socket a value (a number, or a colour's) or what another socket has."""
+    if isinstance(term, (int, float)) or (hasattr(term, "__len__") and not hasattr(term, "default_value")):
+        # (a colour's four into a vector's three)
+        socket.default_value = term if isinstance(term, (int, float)) else tuple(term)[:len(socket.default_value)]
+    else:
+        tree.links.new(term, socket)
+
+
+def _node(tree, kind, operation, *terms):
+    """A new node of these terms, in the order of its inputs."""
+    node = tree.nodes.new(kind)
+    if operation:
+        node.operation = operation
     for socket, term in zip(node.inputs, terms):
-        if isinstance(term, (int, float)):
-            socket.default_value = term
-        else:
-            tree.links.new(term, socket)
+        _feed(tree, socket, term)
     return node
 
 
-def _weigh(tree, strength, weights):
-    """Multiplies what an emission strength is given by each weight: (source or value, times, plus)."""
-    last = _given(tree, strength)
-    back, made = _cut(tree, strength), []
-    for source, times, plus in weights:
-        made.append(_math(tree, "MULTIPLY_ADD", source, times, plus))
-        made.append(_math(tree, "MULTIPLY", made[-1].outputs[0], last))
-        last = made[-1].outputs[0]
-    tree.links.new(last, strength)
+def _scaled(tree, made, colour, weight):
+    """A colour times a number."""
+    node = tree.nodes.new("ShaderNodeVectorMath")
+    node.operation = "SCALE"
+    made.append(node)
+    _feed(tree, node.inputs[0], colour)
+    _feed(tree, node.inputs["Scale"], weight)
+    return node.outputs[0]
 
-    def undo():
-        for node in made:
+
+def _removing(tree, nodes):
+    def remove():
+        for node in nodes:
             tree.nodes.remove(node)
-        back()
 
-    return undo
+    return remove
 
 
 def surface_as_emission(trees):

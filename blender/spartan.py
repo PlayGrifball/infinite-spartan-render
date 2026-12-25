@@ -658,13 +658,18 @@ def unwrap(obj):
 
 def bake_object(obj, passes, size, images):
     unwrap(obj)
-    rig.bake_alone(bpy.data.objects, obj, lambda: bake_passes(obj, passes, size, images))
+    bake_passes(obj, passes, size, images)
     rig.release_pictures(bpy.data.images)
 
 
 def bake_passes(obj, passes, size, images):
     mats = [s.material for s in obj.material_slots if s.material]
-    for key, bake_type, space in passes:
+    with gpubake.Bakes(bpy, obj, [m.node_tree for m in mats], [name for _, name, _ in passes]) as bakes:
+        bake_each(obj, passes, size, images, mats, bakes)
+
+
+def bake_each(obj, passes, size, images, mats, bakes):
+    for key, name, space in passes:
         img = bpy.data.images.new(f"{obj.name}_{key}", size, size, alpha=False)
         img.colorspace_settings.name = space
         images[key] = img
@@ -674,13 +679,7 @@ def bake_passes(obj, passes, size, images):
             node.image = img
             temp.append((m, node))
             m.node_tree.nodes.active = node
-        # Blender has no metallic pass: the metal pass is an emission bake of each shader's Metallic
-        trees = [m.node_tree for m in mats]
-        restore = rig.metallic_as_emission(trees) if key == "metal" else (lambda: None)
-        try:
-            gpubake.bake(bpy, obj, img, bake_type, 8, trees)
-        finally:
-            restore()
+        bakes.bake(name, img, 8)
         phase("bake")
         for m, node in temp:
             m.node_tree.nodes.remove(node)
@@ -720,8 +719,8 @@ def bake_to_plain_materials(size):
     sc.cycles.device = "CPU"
     sc.cycles.samples = 1
     sc.cycles.use_denoising = False
-    passes = (("color", "DIFFUSE", "sRGB"), ("rough", "ROUGHNESS", "Non-Color"), ("normal", "NORMAL", "Non-Color"), ("emit", "EMIT", "sRGB"),
-              ("metal", "EMIT", "Non-Color"))
+    passes = (("color", "colour", "sRGB"), ("rough", "rough", "Non-Color"), ("normal", "normal", "Non-Color"), ("emit", "glow", "sRGB"),
+              ("metal", "metal", "Non-Color"))
     body_height = extent([x for x in keep if x not in weapon_of])
     for obj in keep:
         if rig.blade_only(obj.material_slots, blades):

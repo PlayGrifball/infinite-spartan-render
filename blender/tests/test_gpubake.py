@@ -137,12 +137,16 @@ def test_texture_coordinates_are_the_mesh_s_own(output, flat):
     assert seen(tree) is flat
 
 
-def test_a_layer_over_the_glow_or_another_shader_is_left_to_cycles():
+@pytest.mark.parametrize("kind", ["BSDF_TRANSPARENT", "BSDF_DIFFUSE", "BSDF_METALLIC", "ADD_SHADER", "EMISSION"])
+def test_a_material_of_another_shader_is_left_to_cycles(kind):
+    assert not seen(Tree(shader(), Node(kind)))
+
+
+def test_a_layer_over_the_glow_is_left_to_cycles():
     for name, value in (("Coat Weight", 1.0), ("Sheen Weight", 0.2)):
         bsdf = shader()
         bsdf.inputs[name].default_value = value
         assert not seen(Tree(bsdf)), name
-    assert not seen(Tree(shader(), Node("BSDF_TRANSPARENT")))
     mask, bsdf = Node("TEX_IMAGE"), shader()
     tree = Tree(mask, bsdf)
     tree.join(mask, "Color", bsdf, "Coat Weight")
@@ -185,49 +189,83 @@ def test_a_material_the_driver_could_not_make_is_seen():
 class Blender:
     def __init__(self):
         self.baked = []
-        self.ops = SimpleNamespace(object=SimpleNamespace(bake=lambda **how: self.baked.append(how)))
+        self.data = SimpleNamespace(objects=[])
+        self.ops = SimpleNamespace(object=SimpleNamespace(bake=lambda **how: self.baked.append(how["type"]) or self.extra.append(how.get("pass_filter"))))
+        self.extra = []
 
 
-def baked(monkeypatch, device, kind, draw):
+class Switch:
+    """Stands in for rig.Shown, which has tests of its own (test_rig.py)."""
+    made = []
+
+    def __init__(self, trees, names):
+        self.names, self.showed, self.put_back = list(names), [], 0
+        Switch.made.append(self)
+
+    def show(self, name):
+        self.showed.append(name)
+
+    def back(self):
+        self.put_back += 1
+
+
+def piece(monkeypatch, device, names, draw=lambda *_: None, side=512, tree=None, modifiers=()):
+    """Bakes a piece's passes; gives what baked each, what Blender's own bakes were, and the switches wired."""
     monkeypatch.setattr(gpubake, "_chosen", device)
-    # How the glow is weighed has tests of its own (test_rig.py)
-    monkeypatch.setattr(gpubake.rig, "emission_as_baked", lambda trees, **how: lambda: None)
-    blender, bsdf = Blender(), shader()
-    bsdf.inputs["Base Color"].default_value = (0.1, 0.2, 0.3, 1.0)
-    bsdf.inputs["Roughness"].default_value = 0.7
-    tree = Tree(bsdf)
-    shown = []
-    used = gpubake.bake(blender, SimpleNamespace(name="piece"), SimpleNamespace(size=(512, 512)), kind, 8, [tree],
-                        draw=lambda *_: shown.append(bsdf.inputs["Emission Color"].default_value) or draw())
-    assert bsdf.inputs["Emission Color"].default_value == pytest.approx(0.0), "the material is as it was"
-    return used, shown, blender.baked
+    monkeypatch.setattr(gpubake.rig, "Shown", Switch)
+    Switch.made = []
+    tree = tree or Tree(shader())
+    blender = Blender()
+    obj = SimpleNamespace(name="piece", modifiers=modifiers, type="MESH", hide_render=False, material_slots=[SimpleNamespace(material=SimpleNamespace(node_tree=tree))])
+    with gpubake.Bakes(blender, obj, [tree], names, draw=draw) as bakes:
+        used = [bakes.bake(name, SimpleNamespace(size=(side, side)), 8) for name in names]
+    assert all(switch.put_back == 1 for switch in Switch.made), "the material is as it was"
+    return used, blender, Switch.made
 
 
-@pytest.mark.parametrize(("kind", "colour"), [("DIFFUSE", (0.1, 0.2, 0.3, 1.0)), ("ROUGHNESS", (0.7, 0.7, 0.7, 1.0)), ("EMIT", 0.0)])
-def test_on_the_card_a_pass_is_drawn_as_what_the_material_gives_off(monkeypatch, kind, colour):
-    used, shown, by_cycles = baked(monkeypatch, "gpu", kind, lambda: None)
-    assert (used, by_cycles) == ("gpu", [])
-    assert shown == [pytest.approx(colour)]
+def test_a_piece_s_passes_are_wired_once_on_the_card_and_its_directions_are_cycles_own(monkeypatch):
+    used, blender, switches = piece(monkeypatch, "gpu", ["colour", "rough", "normal", "glow", "metal"])
+    assert used == ["gpu", "gpu", "cpu", "gpu", "gpu"]
+    assert blender.baked == ["NORMAL"]
+    assert [(s.names, s.showed) for s in switches] == [(["colour", "rough", "glow", "metal"], ["colour", "rough", "glow", "metal"])]
 
 
-def test_a_pass_the_card_cannot_draw_is_baked_by_cycles(monkeypatch):
-    def refuses():
-        raise gpubake.Unsupported("a decal")
-
-    def fails():
-        raise RuntimeError("out of memory")
-
-    for draw in (refuses, fails):
-        used, _, by_cycles = baked(monkeypatch, "gpu", "DIFFUSE", draw)
-        assert used == "cpu"
-        assert by_cycles == [{"type": "DIFFUSE", "margin": 8, "margin_type": "EXTEND", "pass_filter": {"COLOR"}}]
+def test_on_the_cpu_every_pass_is_blender_s_own(monkeypatch):
+    used, blender, switches = piece(monkeypatch, "cpu", ["colour", "rough", "normal", "glow", "metal"])
+    assert used == ["cpu"] * 5 and not switches
+    assert blender.baked == ["DIFFUSE", "ROUGHNESS", "NORMAL", "EMIT", "EMIT"]
+    assert blender.extra == [{"COLOR"}, None, None, None, None]
 
 
-@pytest.mark.parametrize(("device", "kind"), [("cpu", "DIFFUSE"), ("cpu", "EMIT"), ("gpu", "NORMAL")])
-def test_the_cpu_and_the_surface_s_directions_are_cycles_own(monkeypatch, device, kind):
-    used, shown, by_cycles = baked(monkeypatch, device, kind, lambda: None)
-    assert (used, shown) == ("cpu", [])
-    assert [how["type"] for how in by_cycles] == [kind]
+def test_a_pass_the_card_cannot_draw_is_baked_by_cycles_with_the_material_as_it_was(monkeypatch):
+    for error in (gpubake.Unsupported("a shader too large"), RuntimeError("out of memory")):
+        def fails(*_, error=error):
+            raise error
+
+        used, blender, switches = piece(monkeypatch, "gpu", ["colour"], draw=fails)
+        assert (used, blender.baked, len(switches)) == (["cpu"], ["DIFFUSE"], 1)
+
+
+def test_only_the_passes_a_material_s_shape_has_a_part_in_are_cycles_own(monkeypatch):
+    bsdf, geometry = shader(), Node("NEW_GEOMETRY", outputs=("Normal",))
+    tree = Tree(bsdf, geometry)
+    tree.join(geometry, "Normal", bsdf, "Base Color")
+    used, blender, _ = piece(monkeypatch, "gpu", ["colour", "surface"], tree=tree)
+    assert (used, blender.baked) == (["cpu", "gpu"], ["DIFFUSE"])
+
+
+@pytest.mark.parametrize(("side", "device"), [(64, "cpu"), (128, "cpu"), (256, "gpu")])
+def test_a_small_decal_keeps_cycles_edges(monkeypatch, side, device):
+    bsdf = shader()
+    bsdf.inputs["Alpha"].default_value = 0.5
+    used, _, _ = piece(monkeypatch, "gpu", ["colour"], side=side, tree=Tree(bsdf))
+    assert used == [device]
+
+
+def test_a_mesh_that_a_modifier_changes_is_cycles_own(monkeypatch):
+    for kind, device in (("ARMATURE", "gpu"), ("SUBSURF", "cpu")):
+        used, _, _ = piece(monkeypatch, "gpu", ["glow"], modifiers=[SimpleNamespace(type=kind)])
+        assert used == [device]
 
 
 @pytest.mark.parametrize(("device", "full", "engine", "samples"), [("gpu", False, "BLENDER_EEVEE", 64), ("gpu", True, "BLENDER_EEVEE", 128), ("cpu", False, "CYCLES", 48), ("cpu", True, "CYCLES", 128)])

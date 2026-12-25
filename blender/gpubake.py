@@ -25,8 +25,8 @@ SOFTWARE = ("llvmpipe", "softpipe", "swrast", "software")
 # What a node reads besides texture coordinates and pictures
 SHAPED = {"NEW_GEOMETRY", "TANGENT", "OBJECT_INFO", "FRESNEL", "LAYER_WEIGHT", "VECT_TRANSFORM", "AMBIENT_OCCLUSION", "BEVEL", "NORMAL_MAP", "BUMP",
           "CAMERA", "LIGHT_PATH", "HAIR_INFO", "PARTICLE_INFO", "WIREFRAME", "ATTRIBUTE", "VERTEX_COLOR", "DISPLACEMENT", "VECTOR_DISPLACEMENT"}
-# Shaders that show what is behind them, which a single sample draws as noise
-SEE_THROUGH = {"BSDF_TRANSPARENT", "BSDF_GLASS", "BSDF_REFRACTION", "HOLDOUT", "EEVEE_SPECULAR"}
+# A material is drawn by what its Principled BSDFs are given: one that has a shader of another kind is not
+SHADERS = {"EMISSION", "SUBSURFACE_SCATTERING", "HOLDOUT", "EEVEE_SPECULAR", "ADD_SHADER", "MIX_SHADER", "BACKGROUND", "PRINCIPLED_VOLUME"}
 # A Principled BSDF's layers over its emission: they dim it by the angle it is seen at
 OVER = ("Coat Weight", "Sheen Weight")
 EMISSION, STRENGTH = "Emission Color", "Emission Strength"
@@ -114,7 +114,7 @@ def flat(tree, sockets):
     and no other shader has a part in it. A group is taken as a whole: whatever feeds it, or any of its outputs, counts."""
     trees = _trees(tree)
     nodes = [(inner, node) for inner, _ in trees.values() for node in inner.nodes]
-    if any(node.type in SEE_THROUGH or _dimmed(inner, node) for inner, node in nodes):
+    if any(_another_shader(node) or _dimmed(inner, node) for inner, node in nodes):
         return False
     left = [(inner, fed) for inner, node in nodes if node.type == "BSDF_PRINCIPLED" for fed in _links_into(inner, node, sockets)]
     seen = set()
@@ -127,6 +127,10 @@ def flat(tree, sockets):
             return False
         left += _feeding(trees, inner, node)
     return True
+
+
+def _another_shader(node):
+    return node.type in SHADERS or (node.type.startswith("BSDF_") and node.type != "BSDF_PRINCIPLED")
 
 
 def _dimmed(tree, node):
@@ -300,20 +304,14 @@ def eevee(bpy):
 
 
 def bake_emission(bpy, obj, image, margin, timed):
-    """What `obj`'s materials give off, drawn on the GPU into `image` through its active UV layer. Raises Unsupported when
-    it would not be what Cycles bakes."""
-    materials = [slot.material for slot in obj.material_slots]
-    if any(modifier.type != "ARMATURE" for modifier in obj.modifiers):
-        raise Unsupported("a modifier that changes the mesh")
-    if any(m is None or not m.node_tree or not flat(m.node_tree, (EMISSION, STRENGTH)) for m in materials):
-        raise Unsupported("a material that depends on more than its texture coordinates")
+    """What `obj`'s materials give off, drawn on the GPU into `image` through its active UV layer."""
     side = image.size[0]
     with timed.part("mesh"):
         scene = _stage(bpy, side)
         mesh = flat_mesh(bpy, obj.data, obj.data.uv_layers.active.name)
     stand = bpy.data.objects.new("gpu-bake", mesh)
-    for material in materials:
-        mesh.materials.append(material)
+    for slot in obj.material_slots:
+        mesh.materials.append(slot.material)
     scene.collection.objects.link(stand)
     # Stored as the picture stores its colours, by the renderer rather than texel by texel here
     scene.view_settings.view_transform = "Standard" if image.colorspace_settings.name == "sRGB" else "Raw"
@@ -347,51 +345,93 @@ def bake_emission(bpy, obj, image, margin, timed):
         Path(path).unlink(missing_ok=True)
 
 
-# What each of Cycles' passes reads of a Principled BSDF: shown as its emission, the GPU draws it. EMIT is emission already
-READ_BY = {"DIFFUSE": "Base Color", "ROUGHNESS": "Roughness", "EMIT": None}
+# What is baked of a material: Blender's own pass of it, what the CPU's bake needs done to its trees first, and the
+# inputs of a Principled BSDF the GPU draws it from (none: Cycles alone does it, as the surface's direction)
+PASSES = {
+    # The colour pass of a metal is black: its base colour is baked with metal off
+    "colour": ("DIFFUSE", rig.metal_off, ("Base Color", "Alpha", "Specular IOR Level")),
+    "rough": ("ROUGHNESS", None, ("Roughness",)),
+    "metal": ("EMIT", rig.metallic_as_emission, ("Metallic", "Alpha")),
+    "surface": ("EMIT", rig.surface_as_emission, ("Roughness", "Metallic", "Alpha")),
+    "glow": ("EMIT", None, (EMISSION, STRENGTH, "Alpha")),
+    "normal": ("NORMAL", None, None),
+}
+# The largest side at which a decal (something that lets what is behind it show) is left to Cycles: drawn this small, the
+# card smooths its edges into brighter ones
+SMALL_DECAL = 128
+
+
+class Bakes:
+    """The bakes of one piece, `obj`, whose materials' trees are `trees`, for the passes `names` (PASSES): used as a context,
+    which puts the materials back. Each pass is drawn on the GPU when there is one and it would come out the same, and baked
+    by Cycles otherwise. `draw` stands in for the GPU's part in a test."""
+
+    def __init__(self, bpy, obj, trees, names, draw=bake_emission):
+        self.bpy, self.obj, self.trees, self.draw = bpy, obj, trees, draw
+        self.shown, self.names, self.decal = None, [], False
+        if device() != GPU:
+            return
+        if any(slot.material is None for slot in obj.material_slots) or any(modifier.type != "ARMATURE" for modifier in obj.modifiers):
+            _tell("all", "a mesh that is changed, or has no material")
+            return
+        for name in names:
+            if PASSES[name][2] and all(flat(tree, PASSES[name][2]) for tree in trees):
+                self.names.append(name)
+            elif PASSES[name][2]:
+                _tell(name, "a material that reads more than its texture coordinates, or of another shader")
+        self.decal = any(rig.see_through(tree) for tree in trees)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self._back()
+
+    def _back(self):
+        if self.shown is not None:
+            self.shown.back()
+            self.shown = None
+
+    def bake(self, name, image, margin):
+        """One pass into `image`, which the materials' active nodes show. Gives the device that baked it."""
+        timed = telemetry.Bake()
+        kind, side = PASSES[name][0], image.size[0]
+        if name in self.names and not (self.decal and side <= SMALL_DECAL):
+            try:
+                with timed.part("wire"):
+                    self.shown = self.shown or rig.Shown(self.trees, self.names)
+                    self.shown.show(name)
+                self.draw(self.bpy, self.obj, image, margin, timed)
+                timed.tell(GPU, kind, side)
+                return GPU
+            except Unsupported as e:
+                _tell(name, e)
+            except (RuntimeError, MemoryError) as e:
+                print("ISR_GPU_BAKE_FAILED", self.obj.name, e, flush=True)
+        if name != "normal":
+            # (what a surface's direction is made of is not touched)
+            self._back()
+        change = PASSES[name][1]
+        restore = change(self.trees) if change else None
+        try:
+            # No pass reads another object
+            rig.bake_alone(self.bpy.data.objects, self.obj, lambda: self.bpy.ops.object.bake(
+                type=kind, margin=margin, margin_type="EXTEND", **({"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {})))
+        finally:
+            if restore:
+                restore()
+        timed.tell(CPU, kind, side)
+        return CPU
 
 
 _told = set()
 
 
-def _tell(kind, why):
-    """Says once a run why a pass of this kind went to Cycles."""
-    if (kind, str(why)) not in _told:
-        _told.add((kind, str(why)))
-        print("ISR_BAKED_ON_CPU", kind, why, flush=True)
-
-
-def _nothing():
-    """Puts back a tree that was not changed."""
-
-
-def bake(bpy, obj, image, kind, margin, trees, draw=bake_emission):
-    """One pass (`kind`, as Blender names it) of `obj`'s materials (`trees`) into `image`, which their active nodes show:
-    on the GPU when there is one and the pass would come out the same, by Cycles otherwise. Gives the device that baked it."""
-    timed = telemetry.Bake()
-    if kind in READ_BY and device() == GPU:
-        shown = rig.input_as_emission(trees, READ_BY[kind]) if READ_BY[kind] else _nothing
-        # The roughness pass is a mean over what reflects: nothing weighs it
-        weighed = rig.emission_as_baked(trees, seen_through=kind != "ROUGHNESS", under_mirror=kind == "DIFFUSE")
-        try:
-            draw(bpy, obj, image, margin, timed)
-            timed.tell(GPU, kind, image.size[0])
-            return GPU
-        except Unsupported as e:
-            _tell(kind, e)
-        except (RuntimeError, MemoryError) as e:
-            print("ISR_GPU_BAKE_FAILED", obj.name, e, flush=True)
-        finally:
-            weighed()
-            shown()
-    # The colour pass of a metal is black: its base colour is baked with metal off
-    restore = rig.metal_off(trees) if kind == "DIFFUSE" else _nothing
-    try:
-        bpy.ops.object.bake(type=kind, margin=margin, margin_type="EXTEND", **({"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {}))
-    finally:
-        restore()
-    timed.tell(CPU, kind, image.size[0])
-    return CPU
+def _tell(name, why):
+    """Says once a run why a pass went to Cycles."""
+    if (name, str(why)) not in _told:
+        _told.add((name, str(why)))
+        print("ISR_BAKED_ON_CPU", name, why, flush=True)
 
 
 def finish(bpy, materials):

@@ -423,11 +423,12 @@ def coating(mesh, graph, far=False):
     return index
 
 
-def bake_pass(mesh, kind, space, side, work, margin=16):
-    """One bake of a mesh's materials into a new picture of `work` px a side, through its bake coordinates, scaled
+def bake_pass(bakes, name, space, side, work, margin=16):
+    """One bake (gpubake.PASSES) of a mesh's materials (`bakes`) into a new picture of `work` px a side, through its bake coordinates, scaled
     down to `side`: texels no island of a small picture covers are not left black. The `margin` is wide for the islands
     thinner than a texel, which cover none: at 4 a bevel beside a glowing plate read black, small triangles on a court's lines."""
-    image = bpy.data.images.new(f"{mesh.name} {kind}", work, work, alpha=False)
+    mesh = bakes.obj
+    image = bpy.data.images.new(f"{mesh.name} {name}", work, work, alpha=False)
     image.colorspace_settings.name = space
     trees = [slot.material.node_tree for slot in mesh.material_slots]
     targets = []
@@ -437,7 +438,7 @@ def bake_pass(mesh, kind, space, side, work, margin=16):
         tree.nodes.active = node
         targets.append((tree, node))
     try:
-        gpubake.bake(bpy, mesh, image, kind, margin, trees)
+        bakes.bake(name, image, margin)
     finally:
         for tree, node in targets:
             tree.nodes.remove(node)
@@ -474,47 +475,40 @@ def bake(mesh, slots, side, glow, work=None):
     select_only(mesh)
     pictures = {}
     uneven = any(graph.uneven for graph in slots.values())
-    pictures[COLOUR] = bake_colour(mesh, side, work or side, uneven)
-    if glow or alone == forge.THRUSTER_NODE:
-        pictures.update(bake_emission(mesh, side, work or side))
-    if uneven:
-        pictures[ROUGH] = bake_surface(mesh, side, work or side)
+    glow = glow or alone == forge.THRUSTER_NODE
+    with bakes_of(mesh, ["colour"] + ["glow"] * glow + ["surface"] * uneven) as bakes:
+        pictures[COLOUR] = bake_colour(bakes, side, work or side, uneven)
+        if glow:
+            pictures.update(bake_emission(bakes, side, work or side))
+        if uneven:
+            # A mesh's occlusion (red), roughness (green) and metal (blue) in one picture, as glTF reads them: Blender bakes no metal
+            pictures[ROUGH] = bake_pass(bakes, "surface", "Non-Color", side, work or side)
     rig.release_pictures(bpy.data.images)
     return pictures
 
 
-def bake_emission(mesh, side, work):
+def bakes_of(mesh, names):
+    return gpubake.Bakes(bpy, mesh, [slot.material.node_tree for slot in mesh.material_slots], names)
+
+
+def bake_emission(bakes, side, work):
     """What a mesh gives off, by the input it feeds; nothing when that is black."""
-    image = rig.bake_alone(bpy.data.objects, mesh, lambda: bake_pass(mesh, "EMIT", "sRGB", side, work))
+    image = bake_pass(bakes, "glow", "sRGB", side, work)
     if lit(image):
         return {EMISSION: image}
     bpy.data.images.remove(image)
     return {}
 
 
-def bake_colour(mesh, side, work, uneven):
+def bake_colour(bakes, side, work, uneven):
     """A mesh's colours. Ekur darkens them by the wear picture's occlusion. Where that has a picture of its own (`uneven`:
     bake_surface), it is the lights' alone, as in the game: under the thickest grime it is none at all, and the grime's
     colour would be black."""
-    made = []
-    restore = rig.occlusion_off([slot.material.node_tree for slot in mesh.material_slots]) if uneven else (lambda: None)
+    restore = rig.occlusion_off(bakes.trees) if uneven else (lambda: None)
     try:
-        rig.bake_alone(bpy.data.objects, mesh, lambda: made.append(bake_pass(mesh, "DIFFUSE", "sRGB", side, work)))
+        return bake_pass(bakes, "colour", "sRGB", side, work)
     finally:
         restore()
-    return made[0]
-
-
-def bake_surface(mesh, side, work):
-    """A mesh's occlusion (red), roughness (green) and metal (blue) in one picture, as glTF reads them: Blender bakes no
-    metal, so all three are baked as if they were a light (rig.surface_as_emission)."""
-    made = []
-    restore = rig.surface_as_emission([slot.material.node_tree for slot in mesh.material_slots])
-    try:
-        rig.bake_alone(bpy.data.objects, mesh, lambda: made.append(bake_pass(mesh, "EMIT", "Non-Color", side, work)))
-    finally:
-        restore()
-    return made[0]
 
 
 # A rock baked whole (forge.Rock): the game's two sets of coordinates, which its pictures are read through; its
@@ -616,12 +610,13 @@ def bake_rock(mesh, slot, rock, side):
         mesh.data.materials.append(None)
     select_only(mesh)
     pictures = {}
-    for layered, passes in ((True, ((COLOUR, "DIFFUSE", "sRGB"), (ROUGH, "EMIT", "Non-Color"))), (False, ((BUMPS, "NORMAL", "Non-Color"), (None, "EMIT", "Non-Color")))):
+    for layered, passes in ((True, ((COLOUR, "colour", "sRGB"), (ROUGH, "glow", "Non-Color"))), (False, ((BUMPS, "normal", "Non-Color"), (None, "glow", "Non-Color")))):
         material = rock_material(rock, side * ROCK_WORK, layered)
         for index, worn in enumerate(mesh.material_slots):
             worn.material = material if index == slot else blank
-        for key, kind, space in passes:
-            rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({key: bake_pass(mesh, kind, space, side, side * ROCK_WORK)}))
+        with bakes_of(mesh, [name for _, name, _ in passes]) as bakes:
+            for key, name, space in passes:
+                pictures[key] = bake_pass(bakes, name, space, side, side * ROCK_WORK)
     rocks_baked.append((rock, pictures.pop(None)))
     rig.release_pictures(bpy.data.images)
     return pictures
