@@ -361,6 +361,20 @@ def bake(bpy, obj, image, kind, margin, trees, draw=bake_emission):
     return CPU
 
 
+def finish(bpy, materials):
+    """Lets go of what the bakes held, once the last is done: the scene they were drawn in, what the card has of every
+    picture (it may have no memory of its own, and then takes the machine's), and the `materials` that were baked, with
+    their shaders. One still worn stays."""
+    scene = bpy.data.scenes.get("gpu-bake")
+    if scene is not None:
+        bpy.data.scenes.remove(scene)
+        for image in bpy.data.images:
+            image.gl_free()
+    for material in list(materials):
+        if material.users == 0:
+            bpy.data.materials.remove(material)
+
+
 # How many samples of a picture Eevee takes: its edges and its soft shadows are smooth at this many
 PICTURE_SAMPLES = {False: 64, True: 128}
 

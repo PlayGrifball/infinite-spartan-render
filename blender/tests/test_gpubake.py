@@ -242,3 +242,23 @@ def test_the_still_pictures_are_drawn_on_the_device_chosen(monkeypatch, device, 
 
     assert scene.render.engine == engine
     assert (scene.eevee.taa_render_samples if device == "gpu" else scene.cycles.samples) == samples
+
+
+class Kept(list):
+    def get(self, name):
+        return next((x for x in self if x.name == name), None)
+
+
+@pytest.mark.parametrize("stage", [True, False])
+def test_after_the_last_bake_the_card_lets_go_of_its_pictures_and_materials(stage):
+    freed = []
+    scenes = Kept([SimpleNamespace(name="Scene")] + ([SimpleNamespace(name="gpu-bake")] if stage else []))
+    worn, baked = SimpleNamespace(users=2), SimpleNamespace(users=0)
+    materials = Kept([worn, baked])
+    images = [SimpleNamespace(gl_free=lambda: freed.append(1))]
+
+    gpubake.finish(SimpleNamespace(data=SimpleNamespace(scenes=scenes, images=images, materials=materials)), [worn, baked])
+
+    assert [x.name for x in scenes] == ["Scene"]
+    assert len(freed) == int(stage)
+    assert materials == [worn], "one still worn is exported"

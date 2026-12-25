@@ -892,8 +892,10 @@ for candidate in bpy.data.objects:
     candidate.select_set(candidate.name in collection.objects)
 phase("scene")
 
-# The export holds the whole map's meshes: the game's pictures are not needed beside them
+# The export holds the whole map's meshes: neither the game's pictures nor what baked them is needed beside them
 rig.release_pictures(bpy.data.images, 0)
+gpubake.finish(bpy, graphs.values())
+graphs.clear()
 bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
 if picture_curves.unknown:
     print(f"ISR_COURT_CURVE_UNKNOWN {len(picture_curves.unknown)}: {sorted(picture_curves.unknown)[:10]}", flush=True)
