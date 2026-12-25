@@ -903,33 +903,36 @@ def build_telescoping(objects):
 
 
 def retile_scaled(objects):
-    """The scaled objects that wear a coating get a mesh of their own, its UV0 stretched as their scales stretch each
+    """The scaled objects that wear a coating get a mesh made for their size, its UV0 stretched as their scales stretch each
     face (retile.retiled), as the game's shader reads it: a scaled block's swatches repeat by the block's size (the court's
     floor: square panels an engine unit a side), where a mesh scaled as it is carries them along. Its other layers (UV1, the bake's)
     stay as they are: the pictures they read unwrap the object whatever its size. It gets a layer of UV1
     stretched so too (retile.grimed): the game reads a coating's grime through that, and the replay reads off it how much
     each face is stretched, which the game's frame for the swatches' normals takes no part of (exact: pixel shader
-    1172209746 makes it from UV0 as the mesh has it). How many got one."""
-    count = 0
+    1172209746 makes it from UV0 as the mesh has it). Objects of one mesh and one size share the new mesh: a map is
+    built of the same few blocks, and one of 5,000 pieces has about 800 sizes of them. How many objects got one, and
+    how many were made."""
+    count, made = 0, {}
     for obj in objects:
         worn = coatings_worn(obj) if obj.type == "MESH" and retile.scaled(obj.scale) else []
         if not worn:
             continue
-        shared = obj.data.name
-        obj.data = obj.data.copy()
-        mesh = obj.data
-        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, infinite_coating.GRIME_UV,
-                     [retile.option(own.name if own else None) for own in mesh.materials])
-        if shared in coated_meshes:
-            coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
+        shared, scale = obj.data.name, tuple(obj.scale)
+        if (shared, scale) not in made:
+            mesh = made[shared, scale] = obj.data.copy()
+            retile.apply(mesh, infinite_coating.UV, scale, infinite_coating.FORGE_UV, infinite_coating.GRIME_UV,
+                         [retile.option(own.name if own else None) for own in mesh.materials])
+            if shared in coated_meshes:
+                coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
+        obj.data = made[shared, scale]
         count += 1
-    return count
+    return count, len(made)
 
 
 # Before the telescoping objects are built, which takes how from them: their shadow meshes are built the same way
 built = {obj.name: [tuple(obj[forge.PIECES][i:i + 4]) for i in range(0, 12, 4)] for obj in collection.all_objects if forge.PIECES in obj}
 print(f"ISR_COURT_TELESCOPING {build_telescoping(list(collection.all_objects))}", flush=True)
-print(f"ISR_COURT_RETILED {retile_scaled(list(collection.all_objects))}", flush=True)
+print("ISR_COURT_RETILED {} meshes {}".format(*retile_scaled(list(collection.all_objects))), flush=True)
 lit_meshes = hard_light_meshes(list(collection.all_objects), list(materials.hard_lights))
 hard_meshes = set().union(*lit_meshes.values()) if lit_meshes else set()
 for mesh in bpy.data.meshes:
