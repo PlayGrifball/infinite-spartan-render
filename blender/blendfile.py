@@ -27,7 +27,9 @@ HAZE_REACH, WATER_REACH = 0.6, (1.7, 3.2, 3.8)
 # turns a bright cyan white where the game's grade keeps it cyan
 MOST_GLOW = 4.6
 # FITTED on the same pictures: how much of the mirrored sky's light there is, a colour
-MIRROR_REACH = (1.7, 1.4, 2.0)
+MIRROR_REACH = (1.3, 1.33, 1.65)
+# FITTED on the same pictures: how much deeper the lines in a block's surface are lit than Blender lights them
+DEPTH = 2.0
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
 # How wide the sky's light from above comes from, in radians
@@ -103,6 +105,60 @@ def _held_glow(tree, shader, strength):
     # (what gives off nothing is divided by next to nothing, not by 0)
     whole = maths("MINIMUM", whole, maths("DIVIDE", MOST_GLOW, maths("MAXIMUM", brightest, 1e-4)))
     tree.links.new(whole, own)
+
+
+def deepen(trees):
+    """Lights what is engraved in a layered material's surface as deep as the game shows it. `trees`: the materials' own; the groups they
+    share are done once. How many."""
+    done = {}
+    for tree in trees:
+        for group in (node.node_tree for node in tree.nodes if node.type == "GROUP" and node.node_tree and "Grime Norm Out" in node.inputs):
+            if group.name in done:
+                continue
+            done[group.name] = group
+            for node in group.nodes:
+                if node.type == "NORMAL_MAP":
+                    node.inputs["Strength"].default_value *= DEPTH
+    return len(done)
+
+
+def _reads(node):
+    """Whether a node is a group that reads a UV layer itself."""
+    return node.type == "GROUP" and node.node_tree and any(inner.type == "UVMAP" for inner in node.node_tree.nodes)
+
+
+def grime_by_its_own(materials, layer):
+    """Has the grime of every material read through the UV layer `layer`: the game lays it once over the whole of a piece (a tower's
+    engraved panels are its), where Ekur repeats it as it does the swatches. How many materials."""
+    made, count = {}, 0
+    for material in materials:
+        given = [node.inputs["Grime Norm Out"].links for node in material.node_tree.nodes if node.type == "GROUP" and "Grime Norm Out" in node.inputs]
+        for link in [link for links in given for link in links if link.from_node.type == "GROUP"]:
+            swatch = link.from_node
+            if swatch.node_tree.name not in made:
+                own = made[swatch.node_tree.name] = swatch.node_tree.copy()
+                for node in filter(_reads, own.nodes):
+                    if layer not in made:
+                        made[layer] = node.node_tree.copy()
+                        for inner in made[layer].nodes:
+                            if inner.type == "UVMAP":
+                                inner.uv_map = layer
+                    node.node_tree = made[layer]
+            swatch.node_tree = made[swatch.node_tree.name]
+            count += 1
+    return count
+
+
+def with_layer(meshes, layer, otherwise):
+    """Gives every mesh without the UV layer `layer` one, as its layer `otherwise` is: an unscaled piece's grime is read through that."""
+    for mesh in meshes:
+        if layer in mesh.uv_layers or otherwise not in mesh.uv_layers:
+            continue
+        values = numpy.empty(len(mesh.loops) * 2, numpy.float32)
+        mesh.uv_layers[otherwise].data.foreach_get("uv", values)
+        added = mesh.uv_layers.new(name=layer, do_init=False)
+        if added:
+            added.data.foreach_set("uv", values)
 
 
 def ramp(tree, at, colours):

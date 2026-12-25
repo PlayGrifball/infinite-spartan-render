@@ -486,8 +486,8 @@ and every picture is packed in the file (`blender/blendfile.py`), with a sun whe
 the materials Ekur makes of the game's own, not the pictures the GLB has of them, and its rocks the game's layers. The court's see-through
 walls are drawn as the game draws them: the light bridge's two shaders and the glass pane's opacity, ported to Blender's nodes with
 the game's own fields and pictures (`blender/walls.py`), moving with the file's time. The sky and the sun are the game's, worked out from
-the level's and the map's settings, and the file's view has the game's exposure and grade as its curves (`blender/gamesky.py`). Every
-solid surface goes through one node group, "distance haze": the game's atmospheric fog by the distance from the camera, on the mean
+the level's and the map's settings, and the file's view has the game's exposure and grade as its curves (`blender/gamesky.py`). A block's grime, which holds a
+tower's engraved panels, is read through its own coordinates, as the game does. Every solid surface goes through one node group, "distance haze": the game's atmospheric fog by the distance from the camera, on the mean
 of the views all round. Water shows what is
 under it as deep water does, without the game's caustics and shallows, and its waves move; a waterfall's long streaks are the
 game's own shader (`blender/moving.py`), without its steam and splashes; the scoreboard shows no score yet, with its teams'

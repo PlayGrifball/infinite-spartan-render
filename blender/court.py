@@ -1077,6 +1077,9 @@ if BLEND:
         print(f"No scoreboard or waterfall for the file: {type(e).__name__}: {e}", flush=True)
     pieces = {slot.material.name: slot.material for obj in collection.all_objects for slot in obj.material_slots
               if slot.material and slot.material.node_tree and forge.hard_light_of(slot.material.name) is None}
+    blendfile.with_layer({obj.data for obj in collection.all_objects if obj.type == "MESH"}, infinite_coating.GRIME_UV, infinite_coating.FORGE_UV)
+    print(f"ISR_BLEND_GRIME {blendfile.grime_by_its_own(list(pieces.values()), infinite_coating.GRIME_UV)} "
+          f"deepened {blendfile.deepen([m.node_tree for m in pieces.values()])}", flush=True)
     print(f"ISR_BLEND_HAZE {blendfile.in_the_haze(bpy, rig._principled([m.node_tree for m in pieces.values()]), gamesky.haze(around, blendfile.HAZE_AT))}", flush=True)
     blendfile.save(bpy, scene, collection, out, around, Vector)
     phase("export")
