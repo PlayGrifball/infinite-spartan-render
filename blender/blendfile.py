@@ -340,6 +340,8 @@ def save(bpy, scene, collection, path, environment, vector):
     bpy.data.orphans_purge(do_recursive=True)
     lost = pack(bpy.data.images)
     scene.render.engine = "BLENDER_EEVEE"
+    # A whole map's shadows from two suns do not fit in what Eevee keeps for them, seen from its floor
+    scene.eevee.shadow_pool_size = "1024"
     bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True, check_existing=False)
     print(f"ISR_BLEND objects {len(collection.all_objects)} meshes {len(bpy.data.meshes)} pictures {len(bpy.data.images)} "
           f"not_packed {lost} bytes {Path(path).stat().st_size}", flush=True)
