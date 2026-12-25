@@ -52,6 +52,6 @@ def lighten(job, run=subprocess.run, phase=None):
 
 if __name__ == "__main__":
     file = Path(sys.argv[1])  # NOSONAR - court.py wrote it, beside the path the service gave this run
-    job = json.loads(file.read_text())
-    file.unlink()
+    job = json.loads(file.read_text())  # NOSONAR - as above
+    file.unlink()  # NOSONAR - as above
     lighten(job)
