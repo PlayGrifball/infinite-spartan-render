@@ -51,6 +51,7 @@ INPUTS = {"ShaderNodeMath": [("a", 0.0), ("b", 0.0)], "ShaderNodeVectorMath": [(
           "ShaderNodeTexImage": [("Vector", (0.0,) * 3)], "ShaderNodeNormalMap": [("Strength", 1.0), ("Color", (0.5, 0.5, 1.0, 1.0))],
           "ShaderNodeEmission": [("Color", (1.0,) * 4), ("Strength", 1.0)], "ShaderNodeMixShader": [("Fac", 0.5), ("a", None), ("b", None)],
           "ShaderNodeAddShader": [("a", None), ("b", None)]}
+INPUTS |= {"BSDF_PRINCIPLED": [("Alpha", 1.0), ("Specular IOR Level", 0.5)], "OUTPUT_MATERIAL": [("Surface", None)]}
 OUTPUTS = {"ShaderNodeSeparateXYZ": ["X", "Y", "Z"], "ShaderNodeTexImage": ["Color", "Alpha"], "ShaderNodeVectorMath": ["Vector", "Value"],
            "ShaderNodeNewGeometry": ["Normal", "Incoming", "Backfacing"]}
 
@@ -61,6 +62,12 @@ class Tree:
     def __init__(self):
         self.nodes, self.links = self, self
         self.made = []
+
+    def __iter__(self):
+        return iter(list(self.made))
+
+    def remove(self, node):
+        self.made.remove(node)
 
     def new(self, kind, socket=None):
         if socket is not None:
@@ -145,8 +152,9 @@ def test_every_field_and_picture_a_wall_reads_is_carried():
 def test_plain_numbers_make_no_node():
     tree = Tree()
     m = Nodes(tree)
-    assert m.mix(1.0, 3.0, 0.5) == 2.0 and m.math("MULTIPLY", (1.0, 2.0, 3.0), 2.0) == (2.0, 4.0, 6.0)
-    assert m.clamp(3.0) == 1.0 and m.power(4.0, 0.5) == 2.0 and tree.made == []
+    assert [m.mix(1.0, 3.0, 0.5), m.clamp(3.0), m.power(4.0, 0.5), m.sine(0.0)] == pytest.approx([2.0, 1.0, 2.0, 0.0])
+    assert m.math("MULTIPLY", (1.0, 2.0, 3.0), 2.0) == pytest.approx((2.0, 4.0, 6.0))
+    assert tree.made == []
 
 
 def test_a_panes_faces_go_out_and_its_other_corners_stay():
@@ -190,6 +198,65 @@ def test_the_pane_is_before_the_beam_and_the_beam_before_the_hard_light():
     panel, beam, pane, floor = wall("hardLight", 0.03), wall("lightBeam", 0.031), wall("glass", 0.005, scale=2.0), wall(None, 0.5)
     walls.in_order([panel, beam, pane, floor], lambda shader: shader, "glass", Point)
     face = lambda obj, scale=1.0: max(vertex.co[1] for vertex in obj.data.vertices) * scale
-    assert face(panel) == 0.03 and face(floor) == 0.5
-    assert face(panel) < face(beam) == pytest.approx(0.041)
-    assert face(beam) < face(pane, 2.0) == pytest.approx(0.07), "0.06 m of the world, whatever the object's scale"
+    assert [face(panel), face(floor), face(beam)] == pytest.approx([0.03, 0.5, 0.041])
+    assert face(pane, 2.0) == pytest.approx(0.07), "0.06 m of the world, whatever the object's scale"
+
+
+def flat(name="wall"):
+    """A material as court.py makes it: one shader and the output."""
+    tree = Tree()
+    tree.new("BSDF_PRINCIPLED")
+    tree.new("OUTPUT_MATERIAL")
+    return SimpleNamespace(name=name, users=1, node_tree=tree, surface_render_method="", use_backface_culling=False)
+
+
+def light(shader, fields=(), slots=()):
+    return forge.HardLight(tuple((name, tuple(values)) for name, values in dict(fields).items()), tuple((slot, slot + ".png") for slot in slots), shader)
+
+
+def picture(slot, size=(512, 512)):
+    return SimpleNamespace(slot=slot, size=size, colorspace_settings=SimpleNamespace(name=""), scale=lambda *size: None)
+
+
+@pytest.mark.parametrize("shader, fields, method, joined", [("hardLight", HARD, "DITHERED", "ShaderNodeMixShader"), ("lightBeam", BEAM, "BLENDED", "ShaderNodeAddShader")])
+def test_a_lights_nodes_take_the_flat_shaders_place(shader, fields, method, joined):
+    material = flat()
+    walls.draw(material, light(shader, fields), {slot: picture(slot) for slot in SLOTS}, "glass")
+    kinds = [node.kind for node in material.node_tree]
+    output = next(node for node in material.node_tree if node.kind == "OUTPUT_MATERIAL")
+    assert (material.surface_render_method, material.use_backface_culling) == (method, True)
+    assert "BSDF_PRINCIPLED" not in kinds and output.inputs["Surface"].source.node.kind == joined
+    clock = next(node for node in material.node_tree if node.kind == "ShaderNodeValue")
+    assert clock.outputs[0].driver.expression == "frame / 24", "the patterns move with the file"
+
+
+def test_a_pane_keeps_its_shader_and_takes_its_opacity_from_its_picture():
+    material = flat()
+    walls.draw(material, light("glass"), {"opacity": picture("opacity")}, "glass")
+    shader = next(node for node in material.node_tree if node.kind == "BSDF_PRINCIPLED")
+    assert shader.inputs["Alpha"].source is not None and shader.inputs["Specular IOR Level"].default_value == pytest.approx(0.0)
+    assert material.surface_render_method == "BLENDED"
+
+
+def test_pictures_are_read_in_their_curve_and_no_larger_than_a_courts_file_has_them():
+    scaled = []
+    def load(path):
+        made = picture(path, (2048, 1024))
+        made.scale = lambda *size: scaled.append((path, size))
+        return made
+    made = walls.load(SimpleNamespace(load=load), light("hardLight", slots=("pattern", "uvd")))
+    assert {slot: image.colorspace_settings.name for slot, image in made.items()} == {"pattern": "sRGB", "uvd": "Non-Color"}
+    assert scaled == [("pattern.png", (1024, 512)), ("uvd.png", (256, 128))]
+
+
+def test_every_wall_is_drawn_but_one_whose_picture_is_missing(capsys):
+    def load(path):
+        if path == "gone.png":
+            raise RuntimeError("no such file")
+        return picture("opacity")
+    pane, lost, floor, unused = flat("0"), flat("1"), flat("floor"), flat("0")
+    unused.users = 0
+    bpy = SimpleNamespace(data=SimpleNamespace(materials=[pane, lost, floor, unused], images=SimpleNamespace(load=load)))
+    lights = [light("glass", slots=("opacity",)), forge.HardLight((), (("opacity", "gone.png"),), "glass")]
+    assert walls.draw_all(bpy, lights, {"0": 0, "1": 1}.get, "glass") == 1
+    assert "ISR_WALL_FLAT 1: no such file" in capsys.readouterr().out
