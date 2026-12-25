@@ -82,7 +82,7 @@ def test_the_lamp_gives_the_games_light():
     vector = lambda way: SimpleNamespace(to_track_quat=lambda *axes: turned.append((way, axes)) or "turned")
     blendfile.light(bpy, scene, (0, 1, 0), vector, (4.0, 2.0, 1.0))
     lamp = placed[0].data
-    assert lamp.energy == pytest.approx(4 * math.pi) and lamp.color == pytest.approx([1, 0.5, 0.25])
+    assert lamp.energy == pytest.approx(4 * math.pi * blendfile.SUN_REACH) and lamp.color == pytest.approx([1, 0.5, 0.25])
     assert turned == [((0, 0, -1), ("-Z", "Y"))]
 
 
@@ -92,12 +92,12 @@ def test_a_map_whose_sun_is_not_known_has_one_from_above():
     assert placed[0].data.energy == blendfile.SUN_STRENGTH and not hasattr(placed[0], "rotation_quaternion")
 
 
-def test_the_sky_is_seen_as_it_is_and_lights_the_map_less():
+def test_the_sky_is_seen_as_it_is_and_mirrored_less():
     bpy, scene, _, tree, image, linked = blender()
-    blendfile.sky(bpy, scene, numpy.full((2, 4, 3), 1000.0, numpy.float32))
+    blendfile.sky(bpy, scene, numpy.full((2, 4, 3), 1000.0, numpy.float32), 0.055)
     assert max(image.values) == blendfile.BRIGHTEST and len(image.values) == 2 * 4 * 4
     share = next(node for node in tree.nodes if node.kind == "ShaderNodeMapRange")
-    assert (share.inputs["To Min"].default_value, share.inputs["To Max"].default_value) == (blendfile.SKY_LIGHT, 1.0)
+    assert (share.inputs["To Min"].default_value, share.inputs["To Max"].default_value) == (0.055, 1.0)
     assert ("Is Camera Ray", "Value") in linked and scene.world.node_tree is tree
 
 
@@ -111,3 +111,14 @@ def test_the_view_has_the_games_grade_as_its_curves():
     blendfile.view(scene, lambda light: numpy.stack([numpy.array(light) * k for k in (1, 2, 3)], axis=1))
     assert [p.location for p in curves[1].points] == [(at, 2 * at) for at in blendfile.CURVE]
     assert curves[3].points == [] and scene.view_settings.view_transform == "Standard"
+
+
+def test_the_skys_light_is_a_lamp_for_each_way_a_surface_faces():
+    bpy, scene, placed, *_ = blender()
+    turned = []
+    vector = lambda way: SimpleNamespace(to_track_quat=lambda *axes: turned.append(way))
+    blendfile.sky_lamps(bpy, scene, [((0, 1, 0), (16.0, 8.0, 0.0)), ((1, 0, 0), (0.0, 0.0, 0.0))], vector)
+    up, side = (obj.data for obj in placed)
+    assert up.energy == pytest.approx(16 * math.pi * blendfile.SKY_REACH) and up.color == pytest.approx([1, 0.5, 0])
+    assert side.energy == pytest.approx(0) and (up.use_shadow, up.specular_factor) == (False, 0.0)
+    assert turned == [(0, 0, -1), (-1, 0, 0)]

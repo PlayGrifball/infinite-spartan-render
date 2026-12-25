@@ -15,9 +15,9 @@ SUN, SKY = "sun", "sky"
 SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
 # The largest side of a picture in the file
 PICTURE_SIDE = 1024
-# How bright the sky's light is on the scene, of what it is behind it. FITTED on the game's own pictures of a court: the game lights a map
-# by its baked light probes, not by the sky's picture
-SKY_LIGHT = 0.3
+# FITTED on the game's own pictures of a court, whose light probes the file has not: how much of the sky's light reaches a surface that
+# faces up, how much less one that faces to a side, and how much of the sun's
+SKY_REACH, SIDE_REACH, SUN_REACH = 0.08, 0.6, 0.6
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
 # Where the view's curves have their points: the scene's light
@@ -64,7 +64,7 @@ def light(bpy, scene, towards, vector, strength=None):
     if strength:
         # The game shades with no 1 / pi, and Blender with it
         most = max(strength)
-        lamp.energy, lamp.color = most * math.pi, [c / most for c in strength]
+        lamp.energy, lamp.color = most * math.pi * SUN_REACH, [c / most for c in strength]
     sun = bpy.data.objects.new(SUN, lamp)
     if towards:
         sun.rotation_mode = "QUATERNION"
@@ -72,8 +72,25 @@ def light(bpy, scene, towards, vector, strength=None):
     scene.collection.objects.link(sun)
 
 
-def sky(bpy, scene, picture):
-    """The game's sky around the scene: as it is to the eye, and SKY_LIGHT of it as light on the map."""
+def sky_lamps(bpy, scene, lights, vector):
+    """The sky's light on the map as the game has it (gamesky.sky_light): a lamp for each way a surface can face, with no shadow and no
+    gleam of its own."""
+    for towards, strength in lights:
+        most = max(strength)
+        lamp = bpy.data.lights.new("sky light", "SUN")
+        lamp.energy = most * math.pi * SKY_REACH * (1.0 if towards[1] else SIDE_REACH)
+        lamp.color = [c / most for c in strength] if most else (1.0, 1.0, 1.0)
+        lamp.use_shadow, lamp.specular_factor, lamp.angle = False, 0.0, 0.0
+        obj = bpy.data.objects.new("sky light", lamp)
+        obj.rotation_mode = "QUATERNION"
+        obj.rotation_quaternion = vector(shines(towards)).to_track_quat("-Z", "Y")
+        # (Cycles goes by this, not by the lamp's own setting)
+        obj.visible_glossy = False
+        scene.collection.objects.link(obj)
+
+
+def sky(bpy, scene, picture, mirrored):
+    """The game's sky around the scene: as it is to the eye, and `mirrored` of it in what the map's surfaces reflect."""
     height, width = picture.shape[:2]
     image = bpy.data.images.new(SKY, width, height, alpha=False, float_buffer=True)
     image.colorspace_settings.name = "Linear Rec.709"
@@ -85,7 +102,7 @@ def sky(bpy, scene, picture):
     tree = world.node_tree
     around, seen, share = (tree.nodes.new(kind) for kind in ("ShaderNodeTexEnvironment", "ShaderNodeLightPath", "ShaderNodeMapRange"))
     around.image = image
-    share.inputs["To Min"].default_value, share.inputs["To Max"].default_value = SKY_LIGHT, 1.0
+    share.inputs["To Min"].default_value, share.inputs["To Max"].default_value = mirrored, 1.0
     background = next(node for node in tree.nodes if node.type == "BACKGROUND")
     tree.links.new(around.outputs["Color"], background.inputs["Color"])
     tree.links.new(seen.outputs["Is Camera Ray"], share.inputs["Value"])
@@ -118,7 +135,8 @@ def save(bpy, scene, collection, path, environment, vector):
     told = gamesky.settings(environment)
     light(bpy, scene, gamesky.in_the_glb(told["sun"]) if told else None, vector, told and told["sunLight"])
     if told:
-        sky(bpy, scene, gamesky.picture(told))
+        sky(bpy, scene, gamesky.picture(told), gamesky.reflected(environment))
+        sky_lamps(bpy, scene, gamesky.sky_light(environment) or (), vector)
     if (environment or {}).get("display"):
         view(scene, lambda light: gamesky.shown(environment["display"], light))
     bpy.data.orphans_purge(do_recursive=True)

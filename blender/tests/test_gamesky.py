@@ -59,3 +59,18 @@ def test_a_grey_goes_through_the_exposure_and_the_grade():
     display = {"size": size, "lut": lut, "paperWhite": 200, "shoulder": [10, 50]}
     out = gamesky.shown(display, [0.2, 1.0, 1000.0])
     assert out[:, 0] == pytest.approx(out[:, 2]) and (numpy.diff(out[:, 0]) >= 0).all() and out.max() <= 1
+
+
+def test_the_skys_light_by_the_way_a_surface_faces_is_the_maps_strength_of_the_levels_colours():
+    sky = {"skyTint": [0.5, 0.5, 0.5], "intensity": 1, "colorPositiveZ": [0.2, 0.3, 0.4], "colorPositiveX": [1, 0, 0]}
+    level = {"dws": {**LEVEL["dws"], "sky": sky}}
+    lit = {way: strength for way, strength in gamesky.sky_light({**level, "mapLighting": {"skyLightIntensity": 100, "fields": {"11": [5]}}})}
+    assert lit[(0, 1, 0)] == pytest.approx((10, 15, 20)) and lit[(0, 0, -1)] == pytest.approx((50, 0, 0))
+    assert dict(gamesky.sky_light(level))[(0, 1, 0)] == pytest.approx((0.1, 0.15, 0.2))
+    assert gamesky.sky_light(None) is None
+
+
+def test_a_surface_mirrors_the_levels_sky():
+    assert gamesky.reflected(MAP) == pytest.approx(22 / 400)
+    assert gamesky.reflected(LEVEL) == pytest.approx(1)
+

@@ -826,13 +826,28 @@ if problem:
 # whole map's thousands of objects would be read again for each picture
 scene.collection.children.unlink(collection)
 
+def glow_in_full(tree, strength):
+    """Gives a graph's glow back what the bake has it without (forge.Graph.strength): a picture holds no more than 1."""
+    for inner, shader in rig._principled([tree]):
+        own = shader.inputs[rocks.STRENGTH]
+        times = inner.nodes.new("ShaderNodeMath")
+        times.operation = "MULTIPLY"
+        times.inputs[0].default_value, times.inputs[1].default_value = own.default_value, strength
+        for link in list(own.links):
+            inner.links.new(link.from_socket, times.inputs[0])
+        inner.links.new(times.outputs[0], own)
+
+
 def wear_the_games_own():
     """For a Blender file: every piece wears the material Ekur builds of the game's (graph_material), and a rock its layers
     (rocks.Graph), as they are. The GLB has pictures baked from those in their place, which lose what is fine in them."""
     worn = 0
     for skin in materials.skins.values():
         for slot, painted_with in skin.paints.items():
+            made_before = painted_with.graph in graphs
             material = graph_material(painted_with.graph)
+            if not made_before and painted_with.graph.strength != 1:
+                glow_in_full(material.node_tree, painted_with.graph.strength)
             for instance in skin.instances:
                 # What Ekur's Forge map import has the materials read
                 if "UV1" in instance.data.uv_layers:
@@ -841,6 +856,11 @@ def wear_the_games_own():
                 worn += 1
     for stone in materials.stones.values():
         material = rock_material(stone.paint.rock, ROCK_LAYER)
+        # What it gives off is its occlusion and roughness, for the bake to read: no light
+        shader = material.node_tree.nodes[PRINCIPLED]
+        for link in list(shader.inputs[EMISSION].links):
+            material.node_tree.links.remove(link)
+        shader.inputs[rocks.STRENGTH].default_value = 0.0
         for instance, slot in stone.instances():
             rock_coordinates(instance)
             paint(instance, slot, material)
@@ -967,6 +987,11 @@ print(f"ISR_COURT_TELESCOPING {build_telescoping(list(collection.all_objects))}"
 print("ISR_COURT_RETILED {} meshes {}".format(*retile_scaled(list(collection.all_objects))), flush=True)
 lit_meshes = hard_light_meshes(list(collection.all_objects), list(materials.hard_lights))
 hard_meshes = set().union(*lit_meshes.values()) if lit_meshes else set()
+if BLEND:
+    # A mesh built anew (build_telescoping) has its first set as the one that is read
+    for obj in collection.all_objects:
+        if obj.type == "MESH" and "UV1" in obj.data.uv_layers:
+            obj.data.uv_layers["UV1"].active_render = True
 for mesh in () if BLEND else bpy.data.meshes:  # (a Blender file's materials read the game's own sets)
     if mesh.name in lit_meshes.get("hardLight", ()):
         # A hard light's panel keeps its own two sets and the scales, which the extension is read through

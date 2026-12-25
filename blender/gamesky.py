@@ -95,6 +95,29 @@ def settings(environment):
     }
 
 
+def sky_light(environment):
+    """The light the game gives a surface of the sky's by the way it faces (its deferred indirect irradiance: Grif's gameAmbient.ts):
+    [(the way, in the GLB's axes, its colour)], before what a map's light probes leave of it. None without a dws."""
+    dws = (environment or {}).get("dws")
+    sky = (dws or {}).get("sky")
+    if not isinstance(sky, dict):
+        return None
+    lighting = environment.get("mapLighting") or {}
+    intensity = number(lighting.get("skyLightIntensity") if overrides(lighting, 11, 5) else None, number(sky.get("intensity"), 1.0))
+    tint = [c * max(intensity, 0.0) for c in colour(sky.get("skyTint"), (1.0, 1.0, 1.0))]
+    ways = {"colorPositiveZ": (0, 0, 1), "colorPositiveX": (1, 0, 0), "colorNegativeX": (-1, 0, 0), "colorPositiveY": (0, 1, 0), "colorNegativeY": (0, -1, 0)}
+    return [(in_the_glb(way), tuple(c * t for c, t in zip(colour(sky.get(name), (0.0, 0.0, 0.0)), tint))) for name, way in ways.items()]
+
+
+def reflected(environment):
+    """How bright the sky is that a surface mirrors, of the one that is seen: the game mirrors the level's own sky, which its
+    reflection probes were made under, and not the one the map sets (Grif's gameSky.ts, asLevelSky)."""
+    levels = settings({**environment, "mapLighting": {"fields": {}}})
+    maps = settings(environment)
+    strength = lambda sky: sky["rayleigh"] * float(max(sky["rayleighTint"]))
+    return min(1.0, strength(levels) / max(strength(maps), 1e-9))
+
+
 def reach(r, mu):
     """How far a ray goes to the top of the air or the ground, whichever is first (km)."""
     out = numpy.sqrt(RL * RL + r * r * (mu * mu - 1.0)) - r * mu
