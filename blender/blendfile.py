@@ -11,8 +11,8 @@ import numpy
 import gamesky
 
 SUN, SKY = "sun", "sky"
-# How strongly a Principled BSDF glows: its input
-STRENGTH = "Emission Strength"
+# A Principled BSDF's inputs: its colour, and how strongly it glows
+COLOUR, STRENGTH = "Base Color", "Emission Strength"
 # A sun lamp of a map whose own is not known, in watts a square metre, and the angle the real one fills, in radians
 SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
 # The largest side of a picture in the file
@@ -134,13 +134,13 @@ def in_the_haze(bpy, shaders, haze):
     for tree, shader in shaders:
         node = tree.nodes.new("ShaderNodeGroup")
         node.node_tree = group
-        for name, socket in (("Color", "Base Color"), ("Glow", "Emission Color"), ("Strength", STRENGTH)):
+        for name, socket in (("Color", COLOUR), ("Glow", "Emission Color"), ("Strength", STRENGTH)):
             own = shader.inputs[socket]
             node.inputs[name].default_value = own.default_value
             for link in list(own.links):
                 tree.links.new(link.from_socket, node.inputs[name])
                 tree.links.remove(link)
-        tree.links.new(node.outputs["Color"], shader.inputs["Base Color"])
+        tree.links.new(node.outputs["Color"], shader.inputs[COLOUR])
         tree.links.new(node.outputs["Glow"], shader.inputs["Emission Color"])
         shader.inputs[STRENGTH].default_value = 1.0
     return len(shaders)
@@ -171,7 +171,7 @@ def see_into(material, values):
         if node.type == "NORMAL_MAP":
             node.inputs["Strength"].default_value *= dict(values)["normalIntensityFar"][0]
         elif node.type == "BSDF_PRINCIPLED":
-            colour = node.inputs["Base Color"]
+            colour = node.inputs[COLOUR]
             colour.default_value = (*(min(1.0, c * WATER_REACH) for c in colour.default_value[:3]), 1.0)
     # Dithered: the walls are drawn over it (walls.py)
     material.surface_render_method = "DITHERED"
