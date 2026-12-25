@@ -41,6 +41,7 @@ import post  # noqa: E402
 import reflections  # noqa: E402
 import retile  # noqa: E402
 import telescope  # noqa: E402
+import walls  # noqa: E402
 import water  # noqa: E402
 import rig  # noqa: E402
 import telemetry  # noqa: E402
@@ -989,6 +990,10 @@ def sun_of_the_map():
 
 
 if forge.read_blend(Path(job_path).read_text()):  # NOSONAR
+    # The see-through walls as the game's shaders draw them (walls.py)
+    lights_worn = list(materials.hard_lights)
+    print(f"ISR_BLEND_WALLS {walls.draw_all(bpy, lights_worn, forge.hard_light_of, forge.GLASS_LAYER)}", flush=True)
+    walls.in_order([obj for obj in collection.all_objects if obj.type == "MESH"], walls.layers(lights_worn, forge.hard_light_of), forge.GLASS_LAYER)
     blendfile.save(bpy, scene, collection, out, sun_of_the_map(), Vector)
     phase("export")
     for line in filter(None, report):
