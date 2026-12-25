@@ -27,7 +27,8 @@ def unlit(board):
 def hide(objects, places):
     """Puts the map's objects of these places out of sight, with all under them: they stay in the file. How many."""
     count = 0
-    for obj in objects:
+    # (hiding one has Blender make its list of them anew)
+    for obj in list(objects):
         found = PLACE.search(obj.name)
         if found and int(found.group(1)) in places:
             for part in (obj, *obj.children_recursive):

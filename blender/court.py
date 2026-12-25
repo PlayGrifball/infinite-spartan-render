@@ -1051,7 +1051,7 @@ if BLEND:
     walls.in_order([obj for obj in collection.all_objects if obj.type == "MESH"], walls.layers(lights_worn, forge.hard_light_of), forge.GLASS_LAYER)
     for name in materials.waters:
         blendfile.see_into(bpy.data.materials[name], materials.waters[name].values)
-    for obj in collection.all_objects:
+    for obj in list(collection.all_objects):
         # The sun reaches the bed under the water, as in the game
         if any(slot.material and slot.material.name in materials.waters for slot in obj.material_slots):
             obj.visible_shadow = False
