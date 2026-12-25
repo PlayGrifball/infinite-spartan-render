@@ -666,6 +666,7 @@ def unwrap(obj):
 def bake_object(obj, passes, size, images):
     unwrap(obj)
     rig.bake_alone(bpy.data.objects, obj, lambda: bake_passes(obj, passes, size, images))
+    rig.release_pictures(bpy.data.images)
 
 
 def bake_passes(obj, passes, size, images):

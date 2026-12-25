@@ -485,6 +485,7 @@ def bake(mesh, slots, side, glow, work=None):
         pictures.update(bake_emission(mesh, side, work or side))
     if uneven:
         pictures[ROUGH] = bake_surface(mesh, side, work or side)
+    rig.release_pictures(bpy.data.images)
     return pictures
 
 
@@ -628,6 +629,7 @@ def bake_rock(mesh, slot, rock, side):
         for key, kind, space in passes:
             rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({key: bake_pass(mesh, kind, space, side, side * ROCK_WORK)}))
     rocks_baked.append((rock, pictures.pop(None)))
+    rig.release_pictures(bpy.data.images)
     return pictures
 
 
@@ -890,6 +892,8 @@ for candidate in bpy.data.objects:
     candidate.select_set(candidate.name in collection.objects)
 phase("scene")
 
+# The export holds the whole map's meshes: the game's pictures are not needed beside them
+rig.release_pictures(bpy.data.images, 0)
 bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
 if picture_curves.unknown:
     print(f"ISR_COURT_CURVE_UNKNOWN {len(picture_curves.unknown)}: {sorted(picture_curves.unknown)[:10]}", flush=True)

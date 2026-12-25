@@ -1691,3 +1691,35 @@ def test_an_opaque_glow_is_left_as_it_is():
     tree = MathTree(bsdf)
     rig.emission_as_baked([tree])
     assert inputs["Emission Strength"].default_value == pytest.approx(3.0) and list(tree.nodes) == [bsdf]
+
+
+class Picture:
+    def __init__(self, side, source="FILE", has_data=True, is_dirty=False, packed_file=None, is_float=False):
+        self.source, self.has_data, self.is_dirty, self.packed_file, self.is_float = source, has_data, is_dirty, packed_file, is_float
+        self.side, self.freed = side, []
+
+    @property
+    def size(self):
+        assert self.has_data, "asking for the size would read it again"
+        return self.side, self.side
+
+    def gl_free(self):
+        self.freed.append("card")
+
+    def buffers_free(self):
+        self.freed.append("memory")
+
+
+def test_the_game_s_pictures_are_let_go_of_once_they_take_too_much():
+    read, deep = Picture(1024), Picture(1024, is_float=True)
+    ours = [Picture(1024, source="GENERATED"), Picture(1024, is_dirty=True), Picture(1024, packed_file="png")]
+    unread = Picture(1024, has_data=False)
+    pictures = [read, deep, *ours, unread]
+    held = 1024 * 1024 * (4 + 16)
+
+    assert rig.release_pictures(pictures, keep=held) == 0
+    assert not read.freed
+
+    assert rig.release_pictures(pictures, keep=held - 1) == held
+    assert read.freed == deep.freed == ["card", "memory"]
+    assert not any(x.freed for x in [*ours, unread]), "what was made here has no file to be read from again"

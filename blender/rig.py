@@ -687,6 +687,25 @@ def touch_reused(files, unwrap, touch=os.utime):
         touch(path)
 
 
+# How much of the game's pictures may stay read in memory between two pieces' bakes, in bytes
+KEPT_PICTURES = 512 * 1024 * 1024
+
+
+def release_pictures(images, keep=KEPT_PICTURES):
+    """Lets go of the game's pictures read for the bakes so far once they take more than `keep`: Blender keeps each one it
+    has read, whole, until it ends, and a map reads hundreds. One needed again is read from its file again. A picture
+    made here (baked, or changed) has no file to come back from, and stays. Returns the bytes let go of."""
+    # (has_data first: asking an unread picture for its size reads it)
+    read = [x for x in images if x.source == "FILE" and x.has_data and not x.is_dirty and x.packed_file is None]
+    held = sum(x.size[0] * x.size[1] * (16 if x.is_float else 4) for x in read)
+    if held <= keep:
+        return 0
+    for image in read:
+        image.gl_free()
+        image.buffers_free()
+    return held
+
+
 def bake_alone(objects, obj, bake):
     """What `bake` gives, run with every mesh but `obj` hidden from render, which it shows again after. Each bake call makes Cycles
     sync every renderable mesh and its shaders (Ekur's are large), though no pass reads another object (no light, no
