@@ -21,10 +21,10 @@ SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
 PICTURE_SIDE = 1024
 # FITTED on the game's own pictures of a court, whose light probes the file has not: how much of the sky's light reaches a surface that
 # faces up, how much less one that faces to a side, and how much of the sun's
-SKY_REACH, SIDE_REACH, SUN_REACH = 0.12, 0.5, 0.6
+SKY_REACH, SIDE_REACH, SUN_REACH = 0.12, 0.2, 0.6
 # FITTED on the same pictures: how much of the haze's light there is, and how many times its deep colour a water gives off (the
 # game's caustics and shallows are not in the file)
-HAZE_REACH, WATER_REACH = 0.6, (1.7, 3.2, 3.8)
+HAZE_REACH, WATER_REACH = 0.85, (1.7, 3.2, 3.8)
 # FITTED on the same pictures: the most of a colour a glowing line gives off. The view's curves take each colour by itself, which
 # turns a bright cyan white where the game's grade keeps it cyan
 MOST_GLOW = 4.6
