@@ -1105,17 +1105,14 @@ def emission_as_baked(trees, seen_through=True, under_mirror=False):
     takes of its colour (`under_mirror`). Returns the function that puts all of it back."""
     undo = []
     for tree, node in _principled(trees):
-        weights = []
-        alpha = node.inputs["Alpha"]
-        fed = [link.from_socket for link in _into(tree, alpha)]
-        if seen_through and (fed or alpha.default_value != 1):
-            weights.append((fed[0] if fed else alpha.default_value, 1.0, 0.0))
+        alpha, weights = node.inputs["Alpha"], []
+        showing = _given(tree, alpha)
+        if seen_through and showing != 1:
+            weights.append((showing, 1.0, 0.0))
+        if under_mirror:
+            weights.append((_given(tree, node.inputs["Specular IOR Level"]), -MIRROR_TAKES, 1.0))
         undo.append(_cut(tree, alpha))
         alpha.default_value = 1.0
-        if under_mirror:
-            level = node.inputs["Specular IOR Level"]
-            fed = [link.from_socket for link in _into(tree, level)]
-            weights.append((fed[0] if fed else level.default_value, -MIRROR_TAKES, 1.0))
         if weights:
             undo.append(_weigh(tree, node.inputs[EMISSION_STRENGTH], weights))
 
@@ -1126,23 +1123,31 @@ def emission_as_baked(trees, seen_through=True, under_mirror=False):
     return restore
 
 
+def _given(tree, socket):
+    """What a socket is given: the socket linked into it, or its own value."""
+    links = _into(tree, socket)
+    return links[0].from_socket if links else socket.default_value
+
+
+def _math(tree, operation, *terms):
+    """A math node of these terms, each a socket or a value."""
+    node = tree.nodes.new("ShaderNodeMath")
+    node.operation = operation
+    for socket, term in zip(node.inputs, terms):
+        if isinstance(term, (int, float)):
+            socket.default_value = term
+        else:
+            tree.links.new(term, socket)
+    return node
+
+
 def _weigh(tree, strength, weights):
     """Multiplies what an emission strength is given by each weight: (source or value, times, plus)."""
-    given = [link.from_socket for link in _into(tree, strength)]
-    last = given[0] if given else strength.default_value
+    last = _given(tree, strength)
     back, made = _cut(tree, strength), []
-    for weight in weights:
-        # weight * times + plus, then times what there was
-        for operation, terms in (("MULTIPLY_ADD", weight), ("MULTIPLY", (None, last))):
-            node = tree.nodes.new("ShaderNodeMath")
-            node.operation = operation
-            for socket, term in zip(node.inputs, terms):
-                term = made[-1].outputs[0] if term is None else term
-                if isinstance(term, (int, float)):
-                    socket.default_value = term
-                else:
-                    tree.links.new(term, socket)
-            made.append(node)
+    for source, times, plus in weights:
+        made.append(_math(tree, "MULTIPLY_ADD", source, times, plus))
+        made.append(_math(tree, "MULTIPLY", made[-1].outputs[0], last))
         last = made[-1].outputs[0]
     tree.links.new(last, strength)
 

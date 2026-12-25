@@ -1648,9 +1648,9 @@ class MathTree:
         source = next((link.from_socket for link in self.links if link.to_socket is socket), None)
         if source is None:
             return socket.default_value
-        if isinstance(source, float):
-            return source
-        node = next(n for n in self.nodes if n.type == "ShaderNodeMath" and n.outputs[0] is source)
+        node = next((n for n in self.nodes if n.type == "ShaderNodeMath" and n.outputs[0] is source), None)
+        if node is None:
+            return source.default_value
         a, b, c = (self.value(s) for s in node.inputs)
         return a * b + c if node.operation == "MULTIPLY_ADD" else a * b
 
@@ -1670,8 +1670,8 @@ def test_a_glow_drawn_as_a_picture_is_weighed_as_cycles_bakes_it_then_put_back(h
     inputs |= {"Alpha": Sock(1.0), "Specular IOR Level": Sock(0.5)}
     bsdf.inputs = inputs
     tree = MathTree(bsdf)
-    tree.links.new(2.0, inputs["Emission Strength"])
-    tree.links.new(0.25, inputs["Alpha"])
+    tree.links.new(Sock(2.0), inputs["Emission Strength"])
+    tree.links.new(Sock(0.25), inputs["Alpha"])
 
     restore = rig.emission_as_baked([tree], **how)
 
