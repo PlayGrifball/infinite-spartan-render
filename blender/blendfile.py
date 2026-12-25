@@ -18,6 +18,8 @@ PICTURE_SIDE = 1024
 # FITTED on the game's own pictures of a court, whose light probes the file has not: how much of the sky's light reaches a surface that
 # faces up, how much less one that faces to a side, and how much of the sun's
 SKY_REACH, SIDE_REACH, SUN_REACH = 0.08, 0.6, 0.6
+# FITTED on the same pictures: how much of the haze's light there is
+HAZE_REACH = 0.6
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
 # Where the view's curves have their points: the scene's light
@@ -51,6 +53,26 @@ def pack(images, side=PICTURE_SIDE):
             lost += 1
             print(f"ISR_BLEND_NOT_PACKED {image.name}: {e}", flush=True)
     return lost
+
+
+def glow_in_full(tree, strength, made):
+    """Gives a graph's glow back what the bake has it without (forge.Graph.strength): a picture holds no more than 1. The materials
+    share Ekur's group, so each strength gets a copy of it (`made`: those there are, by group and strength)."""
+    for node in list(tree.nodes):
+        if node.type == "GROUP" and node.node_tree and any(inner.type == "BSDF_PRINCIPLED" for inner in node.node_tree.nodes):
+            key = node.node_tree.name, strength
+            if key not in made:
+                made[key] = node.node_tree.copy()
+                glow_in_full(made[key], strength, made)
+            node.node_tree = made[key]
+        elif node.type == "BSDF_PRINCIPLED":
+            own = node.inputs["Emission Strength"]
+            times = tree.nodes.new("ShaderNodeMath")
+            times.operation = "MULTIPLY"
+            times.inputs[0].default_value, times.inputs[1].default_value = own.default_value, strength
+            for link in list(own.links):
+                tree.links.new(link.from_socket, times.inputs[0])
+            tree.links.new(times.outputs[0], own)
 
 
 def ramp(tree, at, colours):
@@ -105,7 +127,7 @@ def in_the_haze(bpy, shaders, haze):
     """Puts every Principled BSDF of `shaders` ((tree, node) each) in the map's `haze` (gamesky.haze at HAZE_AT). How many."""
     if haze is None or not haze[0].max() > 0:
         return 0
-    group = haze_group(bpy, *haze)
+    group = haze_group(bpy, haze[0] * HAZE_REACH, haze[1])
     for tree, shader in shaders:
         node = tree.nodes.new("ShaderNodeGroup")
         node.node_tree = group
@@ -131,7 +153,8 @@ def under_water(values):
 
 
 def see_into(material, values):
-    """Has a water's material show what is under it, on top of its own deep colour (forge.water_look)."""
+    """Has a water's material show what is under it, on top of its own deep colour (forge.water_look), with its waves as strong as
+    the game has them from afar (all of a map but the nearest 60 m)."""
     tree = material.node_tree
     out = next(node for node in tree.nodes if node.type == "OUTPUT_MATERIAL")
     surface = out.inputs["Surface"]
@@ -141,8 +164,11 @@ def see_into(material, values):
     tree.links.new(own, both.inputs[0])
     tree.links.new(through.outputs[0], both.inputs[1])
     tree.links.new(both.outputs[0], surface)
+    for node in tree.nodes:
+        if node.type == "NORMAL_MAP":
+            node.inputs["Strength"].default_value *= dict(values)["normalIntensityFar"][0]
     # Dithered: the walls are drawn over it (walls.py)
-    material.surface_render_method, material.use_transparent_shadow = "DITHERED", True
+    material.surface_render_method = "DITHERED"
 
 
 def shines(towards):

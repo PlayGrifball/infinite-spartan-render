@@ -827,18 +827,6 @@ if problem:
 # whole map's thousands of objects would be read again for each picture
 scene.collection.children.unlink(collection)
 
-def glow_in_full(tree, strength):
-    """Gives a graph's glow back what the bake has it without (forge.Graph.strength): a picture holds no more than 1."""
-    for inner, shader in rig._principled([tree]):
-        own = shader.inputs[rocks.STRENGTH]
-        times = inner.nodes.new("ShaderNodeMath")
-        times.operation = "MULTIPLY"
-        times.inputs[0].default_value, times.inputs[1].default_value = own.default_value, strength
-        for link in list(own.links):
-            inner.links.new(link.from_socket, times.inputs[0])
-        inner.links.new(times.outputs[0], own)
-
-
 def wear_the_rocks():
     """For a Blender file: every rock wears its layers (rocks.Graph) as they are."""
     worn = 0
@@ -858,13 +846,13 @@ def wear_the_rocks():
 
 def wear_the_games_own():
     """For a Blender file: every piece wears the material Ekur builds of the game's (graph_material) as it is. The GLB has pictures baked from those in their place, which lose what is fine in them."""
-    worn = 0
+    worn, glowing = 0, {}
     for skin in materials.skins.values():
         for slot, painted_with in skin.paints.items():
             made_before = painted_with.graph in graphs
             material = graph_material(painted_with.graph)
             if not made_before and painted_with.graph.strength != 1:
-                glow_in_full(material.node_tree, painted_with.graph.strength)
+                blendfile.glow_in_full(material.node_tree, painted_with.graph.strength, glowing)
             for instance in skin.instances:
                 # What Ekur's Forge map import has the materials read
                 if "UV1" in instance.data.uv_layers:
@@ -1060,6 +1048,10 @@ if BLEND:
     walls.in_order([obj for obj in collection.all_objects if obj.type == "MESH"], walls.layers(lights_worn, forge.hard_light_of), forge.GLASS_LAYER)
     for name in materials.waters:
         blendfile.see_into(bpy.data.materials[name], materials.waters[name].values)
+    for obj in collection.all_objects:
+        # The sun reaches the bed under the water, as in the game
+        if any(slot.material and slot.material.name in materials.waters for slot in obj.material_slots):
+            obj.visible_shadow = False
     around = surroundings()
     pieces = {slot.material.name: slot.material for obj in collection.all_objects for slot in obj.material_slots
               if slot.material and slot.material.node_tree and forge.hard_light_of(slot.material.name) is None}

@@ -192,7 +192,7 @@ def test_a_map_without_haze_keeps_its_materials():
 
 
 WATER = (("fog_cloudiness", (0.4,)), ("surface_porosity", (0.5,)), ("surface_energy_loss", (0.25,)), ("fog_opacity", (0.4,)),
-         ("fog_opacity_blend", (2.0,)), ("fog_color_btm", (0.0, 1.0, 2.0)))
+         ("fog_opacity_blend", (2.0,)), ("normalIntensityFar", (0.25,)), ("fog_color_btm", (0.0, 1.0, 2.0)))
 
 
 def test_water_shows_what_is_under_it():
@@ -205,11 +205,37 @@ def test_water_shows_what_is_under_it():
         return made[-1]
     own, out = socket("own"), SimpleNamespace(type="OUTPUT_MATERIAL", inputs=Things([socket("Surface")]))
     out.inputs["Surface"].links.append(SimpleNamespace(from_socket=own))
-    nodes = Things([out])
+    waves = SimpleNamespace(type="NORMAL_MAP", inputs=Things([socket("Strength")]))
+    waves.inputs[0].default_value = 0.8
+    nodes = Things([out, waves])
     nodes.new = new
     material = SimpleNamespace(node_tree=SimpleNamespace(nodes=nodes, links=SimpleNamespace(new=lambda a, b: joined.append((a, b)))))
     blendfile.see_into(material, WATER)
     through, both = made
     assert through.inputs["Color"].default_value[2] == pytest.approx(0.225)
     assert joined == [(own, both.inputs[0]), (through.outputs[0], both.inputs[1]), (both.outputs[0], out.inputs["Surface"])]
-    assert material.surface_render_method == "DITHERED" and material.use_transparent_shadow
+    assert material.surface_render_method == "DITHERED" and waves.inputs[0].default_value == pytest.approx(0.2)
+
+
+def test_a_glow_is_given_back_once_however_many_materials_share_the_group():
+    copies = []
+
+    def group():
+        tree = Graph()
+        shader = tree.node("principled")
+        shader.type, shader.inputs["Emission Strength"].default_value = "BSDF_PRINCIPLED", 0.5
+        nodes = Things([shader])
+        nodes.new = tree.node
+        tree.nodes, tree.name = nodes, "Ekur's"
+        tree.copy = lambda: copies.append(group()) or copies[-1]
+        return tree
+    shared, made = group(), {}
+    materials = [SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", node_tree=shared)]) for _ in range(3)]
+    for tree, strength in zip(materials, (50, 50, 12)):
+        blendfile.glow_in_full(tree, strength, made)
+    first, second, third = (tree.nodes[0].node_tree for tree in materials)
+    assert first is second and first is not third and len(copies) == 2 and shared.joined == []
+    for tree, strength in ((first, 50), (third, 12)):
+        (times,) = (node for node in tree.made if node.kind == "ShaderNodeMath")
+        assert [times.inputs[k].default_value for k in (0, 1)] == [0.5, strength]
+        assert tree.nodes[0].inputs["Emission Strength"].links[0].from_socket is times.outputs[0]
