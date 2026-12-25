@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy
 
+import kept
+
 # The Principled inputs of a material's own light
 BASE_COLOUR = "Base Color"
 EMISSION_COLOUR, EMISSION_STRENGTH = "Emission Color", "Emission Strength"
@@ -1360,9 +1362,11 @@ def made_linear(pixels):
 def scaled_picture(bpy, path, size, folder, jpeg=False, name=None, srgb=False):
     """A picture file's bytes, no larger than `size`, as a PNG or (`jpeg`) a JPEG: as it is when it already fits as a
     PNG, else scaled and written to `folder` (named after `name`, or the file). One stored `srgb`-encoded is made linear
-    before it is scaled, as the game's sampler does before it blends its texels."""
-    path = Path(path)
-    name = name or path.stem
+    before it is scaled, as the game's sampler does before it blends its texels. Kept between runs (kept.py)."""
+    return kept.of(path, ["scaled", size, jpeg, srgb], lambda: _scale_picture(bpy, Path(path), size, folder, jpeg, name or Path(path).stem, srgb))
+
+
+def _scale_picture(bpy, path, size, folder, jpeg, name, srgb):
     img = bpy.data.images.load(str(path), check_existing=False)
     try:
         w, h = img.size

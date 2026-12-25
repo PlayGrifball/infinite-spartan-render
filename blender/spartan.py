@@ -20,6 +20,7 @@ import numpy
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import clips  # noqa: E402
 import coating as infinite_coating  # noqa: E402 - the loadout's coating is 'coating' below
+import fastmodel  # noqa: E402
 import floss  # noqa: E402
 import fparms  # noqa: E402
 import gpubake  # noqa: E402
@@ -77,6 +78,8 @@ first_person = output == "glb" and loadout.get("Size") == fparms.SIZE
 
 addon_utils.enable(MOD, default_set=True)
 bpy.context.preferences.addons[MOD].preferences.data_folder = DATA
+fastmodel.install(*(getattr(importlib.import_module(f"{MOD}.src.{module}"), name) for module, name in (
+    ("model.importer.model_importer", "ModelImporter"), ("model.uv_buffer", "UVBuffer"), ("exceptions", "IncorrectStrideValue"))))
 ext = Path(bpy.utils.extension_path_user(MOD, create=True)) / "regions_and_permutations.json"
 if not ext.exists():
     shutil.copy(f"{EKUR_ASSETS}/regions_and_permutations.json", ext)

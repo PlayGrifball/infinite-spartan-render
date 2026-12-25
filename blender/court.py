@@ -31,7 +31,9 @@ import rocks  # noqa: E402
 import hardlight  # noqa: E402
 import lightprobes  # noqa: E402
 import lights  # noqa: E402
+import fastmodel  # noqa: E402
 import forge  # noqa: E402
+import kept  # noqa: E402
 import post  # noqa: E402
 import reflections  # noqa: E402
 import retile  # noqa: E402
@@ -114,6 +116,13 @@ MEAN_SIDE = 64
 
 
 def image_mean(path):
+    """read_mean, kept between exports."""
+    made = kept.of(path, ["mean", MEAN_SIDE], lambda: json.dumps(read_mean(path)).encode())
+    mean = json.loads(made)
+    return mean and tuple(mean)
+
+
+def read_mean(path):
     """The mean red, green, blue and alpha of a picture as stored (no colour management), or None when it cannot be
     read. Scaled down first: the mean stays, and only a small picture is read into Python."""
     try:
@@ -637,6 +646,7 @@ bpy.context.preferences.addons[MOD].preferences.data_folder = DATA
 src = MOD + ".src"
 reader = importlib.import_module(src + ".forge_level_reader")
 ModelImporter = importlib.import_module(src + ".model.importer.model_importer").ModelImporter
+fastmodel.install(ModelImporter, importlib.import_module(src + ".model.uv_buffer").UVBuffer, importlib.import_module(src + ".exceptions").IncorrectStrideValue)
 constants = importlib.import_module(src + ".constants")
 LayeredShader = importlib.import_module(src + ".material_types.layered_shader").LayeredShader
 run_material = importlib.import_module(src + ".operators.material_operator").run_material
