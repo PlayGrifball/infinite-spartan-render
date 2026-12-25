@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy
 
 # The Principled inputs of a material's own light
+BASE_COLOUR = "Base Color"
 EMISSION_COLOUR, EMISSION_STRENGTH = "Emission Color", "Emission Strength"
 
 # Pieces the game's data does not give a permutation of their own: shoulder pads are attachments linked into their
@@ -1008,7 +1009,7 @@ def plain_blade_material(material):
     nt.nodes.clear()
     out_node = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Base Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    bsdf.inputs[BASE_COLOUR].default_value = (0.0, 0.0, 0.0, 1.0)
     bsdf.inputs[EMISSION_COLOUR].default_value = (0.55, 0.8, 1.0, 1.0)
     bsdf.inputs[EMISSION_STRENGTH].default_value = 1.0
     bsdf.inputs["Alpha"].default_value = 0.6
@@ -1122,7 +1123,7 @@ class Shown:
     numbers, where wiring each in turn is a new shader for the graphics driver to make. `back` puts the trees back."""
 
     # (by name: Blender lists sockets that cannot be asked for)
-    READ = ("Base Color", "Roughness", "Metallic", "Specular IOR Level", "Alpha", EMISSION_COLOUR, EMISSION_STRENGTH)
+    READ = (BASE_COLOUR, "Roughness", "Metallic", "Specular IOR Level", "Alpha", EMISSION_COLOUR, EMISSION_STRENGTH)
 
     def __init__(self, trees, names):
         self.numbers, self.undo = {name: [] for name in names}, []
@@ -1159,7 +1160,7 @@ class Shown:
                 weight = math("MULTIPLY", weight, math("MULTIPLY_ADD", given["Specular IOR Level"], -MIRROR_TAKES, 1.0))
             if name == "glow":
                 weight = math("MULTIPLY", weight, given[EMISSION_STRENGTH])
-            shown = math(None, *self._looks(tree, given, name, math), kind="ShaderNodeCombineColor") if name not in ("colour", "glow") else given["Base Color" if name == "colour" else EMISSION_COLOUR]
+            shown = math(None, *self._looks(tree, given, name, math), kind="ShaderNodeCombineColor") if name not in ("colour", "glow") else given[BASE_COLOUR if name == "colour" else EMISSION_COLOUR]
             part = _scaled(tree, made, shown, weight)
             last = part if last is None else math("ADD", last, part, kind="ShaderNodeVectorMath")
         colour, strength, opaque = node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH], node.inputs["Alpha"]
