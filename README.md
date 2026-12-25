@@ -1172,12 +1172,20 @@ read leaves the court without it.
 
 ## Settings (`Render:` section / `Render__X` environment)
 
-`BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/playerclips.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
+`BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/playerclips.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `Device` (`auto`; see below), `MaxConcurrentJobs` (1; a
 render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMinute` (60 per address; more gets 429),
 `CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
 `BodiesPath` (`/app/blender/bodies.json`), and the courts' limits `CourtMaxRadius` (1000), `CourtMaxObjects` (10000),
 `CourtMaxPictures` (1000), `CourtMaxMegapixels` (512), `CourtTimeoutSeconds` (1800), `CourtMaxQueued` (2) and
 `CourtMaxUploads` (2): see Courts.
+
+**`Device`: a graphics card or the CPU.** `cpu` has Cycles bake every texture and draw the still pictures, as ever. `gpu` has Eevee
+do it with the ordinary graphics driver (`/dev/dri`; no ROCm or CUDA): a bake is then a picture of the mesh laid out by its
+unwrap (`blender/gpubake.py`). `auto` takes the card when the container has one it may open, and makes a run that died on
+it once more on the CPU; `gpu` fails without one. Baked by the CPU whatever the setting: the surface directions (normal
+maps), and a material that reads more than its texture coordinates or lets something show through. The still pictures
+look a little different from the two. A container gets the card from a device plugin (`/dev/dri/renderD128`) and needs the
+device's group (`supplementalGroups`).
 
 Jobs are held in memory: after a restart an unfinished job answers 404 and the client posts the loadout again (finished
 results are still in the cache). A render that cannot load all its materials fails rather than being cached degraded.

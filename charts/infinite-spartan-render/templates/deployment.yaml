@@ -54,6 +54,8 @@ spec:
               value: /tmp/render
             - name: Render__MaxConcurrentJobs
               value: {{ .Values.render.maxConcurrentJobs | int64 | quote }}
+            - name: Render__Device
+              value: {{ .Values.render.device | quote }}
             - name: Render__MaxQueued
               value: {{ .Values.render.maxQueued | int64 | quote }}
             - name: Render__SubmitsPerMinute

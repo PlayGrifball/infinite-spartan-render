@@ -26,6 +26,7 @@ import beams  # noqa: E402
 import bitmap_curves  # noqa: E402
 import effects  # noqa: E402
 import environment  # noqa: E402
+import gpubake  # noqa: E402
 import rocks  # noqa: E402
 import hardlight  # noqa: E402
 import lightprobes  # noqa: E402
@@ -441,12 +442,9 @@ def bake_pass(mesh, kind, space, side, work, margin=16):
         node.image = image
         tree.nodes.active = node
         targets.append((tree, node))
-    # The colour pass of a metal is black: its base colour is baked with metal off
-    restore = rig.metal_off(trees) if kind == "DIFFUSE" else (lambda: None)
     try:
-        bpy.ops.object.bake(type=kind, margin=margin, margin_type="EXTEND", **({"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {}))
+        gpubake.bake(bpy, mesh, image, kind, margin, trees)
     finally:
-        restore()
         for tree, node in targets:
             tree.nodes.remove(node)
     if work != side:

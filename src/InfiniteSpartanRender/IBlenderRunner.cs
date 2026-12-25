@@ -50,6 +50,9 @@ public sealed class RenderOptions
     // Each core's body types and prosthetics: the pieces its theme puts in place of the base body.
     public string BodiesPath { get; set; } = "/app/blender/bodies.json";
     public string WorkDirectory { get; set; } = "/tmp/render";
+    // What bakes textures and draws the still pictures: "auto" (the graphics card when the container has one, else the CPU; a run
+    // that dies on the card is made again on the CPU), "gpu" (an error without one) or "cpu". gpubake.py reads it.
+    public string Device { get; set; } = RenderDevice.Auto;
     public int MaxConcurrentJobs { get; set; } = 1;
     public int MaxQueued { get; set; } = 20;
     // Callers that send their key in X-Api-Key are named in the telemetry; a key that matches none is refused (401), no key is allowed.
@@ -74,6 +77,23 @@ public sealed class RenderOptions
     // Import every core in the background at startup and daily, so no request waits for a first import.
     public bool WarmImports { get; set; } = true;
     public string[] Cores { get; set; } = ["Mark VII", "Mark V [B]", "Yoroi", "Eaglestrike", "Rakshasa", "Chimera", "Mirage IIC", "HAZMAT", "Mark IV"];
+}
+
+// The values of Render:Device
+public static class RenderDevice
+{
+    public const string Auto = "auto";
+    public const string Gpu = "gpu";
+    public const string Cpu = "cpu";
+
+    // The setting as gpubake.py reads it; empty is auto, anything unknown an error at startup rather than in each render
+    public static string Parse(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        null or "" or Auto => Auto,
+        Gpu => Gpu,
+        Cpu => Cpu,
+        _ => throw new InvalidOperationException($"Render:Device is '{value}': auto, gpu or cpu"),
+    };
 }
 
 public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data) : IBlenderRunner
@@ -154,8 +174,36 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
 
     // One Blender run of a script: the job (a loadout, a court, or what animations to export) is written to a file in a work
     // folder of its own, and the script writes outputPath. `output` labels its phases; `said` is given every line that is not a phase.
+    // On "auto", a run that died with a graphics card in use is made once more on the CPU: a driver can take Blender down,
+    // which no script can catch.
     private async Task RunBlenderAsync(string scriptPath, string jobFile, string job, string outputPath, IReadOnlyDictionary<string, string>? morePictures,
         string output, Action<string>? said, int timeoutSeconds, CancellationToken cancellationToken)
+    {
+        var device = RenderDevice.Parse(options.Value.Device);
+        var onCard = false;
+        var known = false;
+        void Hear(string line)
+        {
+            onCard |= line.StartsWith("ISR_GPU ", StringComparison.Ordinal);
+            // Why the script itself refused or gave up: the CPU would say the same
+            known |= line.StartsWith(CourtRefusedException.Prefix, StringComparison.Ordinal) || line.StartsWith(CourtFailedException.Prefix, StringComparison.Ordinal);
+            said?.Invoke(line);
+        }
+        try
+        {
+            await RunOnceAsync(scriptPath, jobFile, job, outputPath, morePictures, output, Hear, timeoutSeconds, device, cancellationToken);
+        }
+        catch (BlenderDiedException) when (device == RenderDevice.Auto && onCard && !known)
+        {
+            await RunOnceAsync(scriptPath, jobFile, job, outputPath, morePictures, output, said, timeoutSeconds, RenderDevice.Cpu, cancellationToken);
+        }
+    }
+
+    // Blender ended without its file
+    private sealed class BlenderDiedException(string message) : InvalidOperationException(message);
+
+    private async Task RunOnceAsync(string scriptPath, string jobFile, string job, string outputPath, IReadOnlyDictionary<string, string>? morePictures,
+        string output, Action<string>? said, int timeoutSeconds, string device, CancellationToken cancellationToken)
     {
         var o = options.Value;
         var work = Path.Combine(o.WorkDirectory, Guid.NewGuid().ToString("N"));
@@ -174,6 +222,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
                 start.ArgumentList.Add(arg);
             start.Environment["HOME"] = work;
             start.Environment["ISR_DATA"] = o.DataDirectory;
+            start.Environment["ISR_DEVICE"] = device;
             start.Environment["ISR_WEAPONS"] = o.WeaponsPath;
             start.Environment["ISR_POSES"] = o.PosesPath;
             start.Environment["ISR_BODIES"] = o.BodiesPath;
@@ -211,7 +260,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             if (process.ExitCode == 0 && File.Exists(outputPath)) return;
             // Blender died on a more picture, after the picture asked for: that picture stands
             if (process.ExitCode != 0 && run.Stands(outputPath)) return;
-            throw new InvalidOperationException($"Blender exited with {process.ExitCode}: {run.TailText()}");
+            throw new BlenderDiedException($"Blender exited with {process.ExitCode}: {run.TailText()}");
         }
         finally
         {

@@ -1,0 +1,244 @@
+from types import SimpleNamespace
+
+import numpy
+import pytest
+
+import gpubake
+
+CARD = "AMD Radeon Graphics (radeonsi, rembrandt)"
+NODES = ["/dev/dri/renderD128"]
+
+
+class Socket:
+    # Equal only to itself, as Blender's are
+    def __init__(self, name, value=0.0):
+        self.name, self.default_value = name, value
+
+
+class Node:
+    def __init__(self, kind, name=None, inputs=(), outputs=("Color",), node_tree=None):
+        self.type, self.name = kind, name or kind
+        self.inputs = {n: Socket(n, 1.0 if n == "Alpha" else 0.0) for n in inputs}
+        self.outputs = {n: Socket(n) for n in outputs}
+        if node_tree is not None:
+            self.node_tree = node_tree
+
+
+class Links(list):
+    def new(self, a, b):
+        self.append(SimpleNamespace(from_socket=a, to_socket=b))
+
+
+class Tree:
+    def __init__(self, *nodes):
+        self.nodes, self.links = list(nodes), Links()
+
+    def join(self, a, output, b, name):
+        self.links.append(SimpleNamespace(from_node=a, from_socket=a.outputs[output], to_node=b, to_socket=b.inputs[name]))
+
+
+def shader():
+    return Node("BSDF_PRINCIPLED", inputs=("Base Color", "Roughness", "Metallic", "Emission Color", "Emission Strength", "Alpha", "Coat Weight", "Sheen Weight", "Normal"))
+
+
+def seen(tree):
+    return gpubake.flat(tree, (gpubake.EMISSION, gpubake.STRENGTH))
+
+
+@pytest.fixture(autouse=True)
+def not_chosen(monkeypatch):
+    monkeypatch.setattr(gpubake, "_chosen", None)
+    monkeypatch.delenv("ISR_DEVICE", raising=False)
+
+
+@pytest.mark.parametrize(("value", "nodes", "renderer", "device"), [
+    ("auto", NODES, CARD, "gpu"), ("", NODES, CARD, "gpu"), (None, NODES, CARD, "gpu"), ("GPU", NODES, CARD, "gpu"),
+    ("cpu", NODES, CARD, "cpu"), ("auto", [], CARD, "cpu"), ("auto", NODES, "llvmpipe (LLVM 20)", "cpu"), ("auto", NODES, "", "cpu"),
+])
+def test_the_switch_takes_the_card_when_there_is_one_unless_told_otherwise(value, nodes, renderer, device):
+    assert gpubake.choose(value, nodes, lambda: renderer) == device
+
+
+@pytest.mark.parametrize("nodes", [[], NODES])
+def test_asked_for_the_card_without_one_it_says_so(nodes):
+    with pytest.raises(RuntimeError, match="no graphics card"):
+        gpubake.choose("gpu", nodes, lambda: "llvmpipe")
+
+
+def test_the_driver_is_not_started_without_a_device_or_for_the_cpu():
+    def started():
+        raise AssertionError("the driver was started")
+
+    assert gpubake.choose("auto", [], started) == "cpu"
+    assert gpubake.choose("cpu", NODES, started) == "cpu"
+
+
+def test_a_switch_that_is_no_device_is_an_error():
+    with pytest.raises(ValueError, match="fast"):
+        gpubake.wanted("fast")
+
+
+def test_a_driver_that_does_not_start_leaves_the_cpu_and_is_announced_first(monkeypatch, capsys):
+    def broken():
+        raise SystemError("no display")
+
+    monkeypatch.setattr(gpubake.glob, "glob", lambda _: NODES)
+    monkeypatch.setattr(gpubake.os, "access", lambda *_: True)
+    monkeypatch.setattr(gpubake, "_renderer", broken)
+
+    assert gpubake.device() == "cpu"
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == "ISR_GPU starting", "the service makes the run again on the CPU when the driver kills Blender"
+    assert said[-1] == "ISR_DEVICE cpu"
+
+
+def test_a_material_of_pictures_alone_is_flat_through_its_groups():
+    picture, bsdf = Node("TEX_IMAGE", inputs=("Vector",)), shader()
+    end = Node("GROUP_OUTPUT", inputs=("Shader",))
+    start = Node("GROUP_INPUT", outputs=("Mask",))
+    inner = Tree(start, bsdf, end)
+    inner.join(start, "Mask", bsdf, "Emission Color")
+    group = Node("GROUP", inputs=("Mask",), node_tree=inner)
+    outer = Tree(picture, group)
+    outer.join(picture, "Color", group, "Mask")
+    assert seen(outer)
+
+    # The surface's direction, given to the group from outside
+    geometry = Node("NEW_GEOMETRY", outputs=("Normal",))
+    outer.nodes.append(geometry)
+    outer.join(geometry, "Normal", picture, "Vector")
+    assert not seen(outer)
+
+
+def test_a_bump_that_only_turns_the_surface_leaves_its_colour_flat():
+    bsdf, bump = shader(), Node("BUMP", outputs=("Normal",))
+    tree = Tree(bsdf, bump)
+    tree.join(bump, "Normal", bsdf, "Normal")
+    assert seen(tree)
+    tree.join(bump, "Normal", bsdf, "Emission Color")
+    assert not seen(tree)
+
+
+def test_shape_inside_a_group_that_feeds_the_colour_is_found():
+    geometry, end = Node("NEW_GEOMETRY", outputs=("Position",)), Node("GROUP_OUTPUT", inputs=("Color",))
+    inner = Tree(geometry, end)
+    inner.join(geometry, "Position", end, "Color")
+    group, bsdf = Node("GROUP", node_tree=inner), shader()
+    tree = Tree(group, bsdf)
+    tree.join(group, "Color", bsdf, "Emission Color")
+    assert not seen(tree)
+
+
+@pytest.mark.parametrize(("output", "flat"), [("UV", True), ("Object", False)])
+def test_texture_coordinates_are_the_mesh_s_own(output, flat):
+    coordinates, bsdf = Node("TEX_COORD", outputs=("UV", "Object")), shader()
+    tree = Tree(coordinates, bsdf)
+    tree.join(coordinates, output, bsdf, "Emission Color")
+    assert seen(tree) is flat
+
+
+def test_what_shows_through_or_is_dimmed_by_a_layer_is_left_to_cycles():
+    for name, value in (("Alpha", 0.5), ("Coat Weight", 1.0), ("Sheen Weight", 0.2)):
+        bsdf = shader()
+        bsdf.inputs[name].default_value = value
+        assert not seen(Tree(bsdf)), name
+    assert not seen(Tree(shader(), Node("BSDF_TRANSPARENT")))
+    mask, bsdf = Node("TEX_IMAGE"), shader()
+    tree = Tree(mask, bsdf)
+    tree.join(mask, "Color", bsdf, "Alpha")
+    assert not seen(tree)
+
+
+def test_islands_grow_by_the_margin_and_keep_their_own_texels():
+    covered = numpy.zeros((9, 9), dtype=bool)
+    covered[4, 4] = True
+    pixels = numpy.zeros((9, 9, 4), dtype=numpy.float32)
+    pixels[4, 4] = (0.2, 0.4, 0.6, 1)
+
+    gpubake.grown(pixels, covered, 2)
+
+    assert numpy.allclose(pixels[2:7, 2:7], (0.2, 0.4, 0.6, 1))
+    assert not pixels[0].any() and not pixels[:, 8].any()
+    assert covered.sum() == 1, "the caller's own is left as it is"
+
+
+def test_a_texel_between_two_islands_is_their_mean_and_a_corner_stays_inside():
+    covered = numpy.array([[True, False, True]])
+    pixels = numpy.array([[[0.0], [9.0], [1.0]]], dtype=numpy.float32)
+    gpubake.grown(pixels, covered, 1)
+    assert pixels[0, :, 0].tolist() == [0.0, 0.5, 1.0]
+    empty = numpy.zeros((4, 4, 4), dtype=numpy.float32)
+    assert not gpubake.grown(empty, numpy.zeros((4, 4), dtype=bool), 8).any()
+
+
+def test_colours_are_stored_as_srgb():
+    assert gpubake.encoded(numpy.array([0.0, 0.0031308, 0.2140411, 1.0, 5.0])) == pytest.approx([0, 0.04045, 0.5, 1, 1], abs=1e-4)
+
+
+def test_a_material_the_driver_could_not_make_is_seen():
+    covered = numpy.ones((10, 10), dtype=bool)
+    pixels = numpy.full((10, 10, 4), 0.5, dtype=numpy.float32)
+    assert not gpubake.is_broken(pixels, covered)
+    pixels[:2] = (1, 0, 1, 1)
+    assert gpubake.is_broken(pixels, covered)
+    assert not gpubake.is_broken(pixels, numpy.zeros((10, 10), dtype=bool))
+
+
+class Blender:
+    def __init__(self):
+        self.baked = []
+        self.ops = SimpleNamespace(object=SimpleNamespace(bake=lambda **how: self.baked.append(how)))
+
+
+def baked(monkeypatch, device, kind, draw):
+    monkeypatch.setattr(gpubake, "_chosen", device)
+    blender, bsdf = Blender(), shader()
+    bsdf.inputs["Base Color"].default_value = (0.1, 0.2, 0.3, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.7
+    tree = Tree(bsdf)
+    shown = []
+    used = gpubake.bake(blender, SimpleNamespace(name="piece"), "image", kind, 8, [tree],
+                        draw=lambda *_: shown.append(bsdf.inputs["Emission Color"].default_value) or draw())
+    assert bsdf.inputs["Emission Color"].default_value == pytest.approx(0.0), "the material is as it was"
+    return used, shown, blender.baked
+
+
+@pytest.mark.parametrize(("kind", "colour"), [("DIFFUSE", (0.1, 0.2, 0.3, 1.0)), ("ROUGHNESS", (0.7, 0.7, 0.7, 1.0)), ("EMIT", 0.0)])
+def test_on_the_card_a_pass_is_drawn_as_what_the_material_gives_off(monkeypatch, kind, colour):
+    used, shown, by_cycles = baked(monkeypatch, "gpu", kind, lambda: None)
+    assert (used, by_cycles) == ("gpu", [])
+    assert shown == [pytest.approx(colour)]
+
+
+def test_a_pass_the_card_cannot_draw_is_baked_by_cycles(monkeypatch):
+    def refuses():
+        raise gpubake.Unsupported("a decal")
+
+    def fails():
+        raise RuntimeError("out of memory")
+
+    for draw in (refuses, fails):
+        used, _, by_cycles = baked(monkeypatch, "gpu", "DIFFUSE", draw)
+        assert used == "cpu"
+        assert by_cycles == [{"type": "DIFFUSE", "margin": 8, "margin_type": "EXTEND", "pass_filter": {"COLOR"}}]
+
+
+@pytest.mark.parametrize(("device", "kind"), [("cpu", "DIFFUSE"), ("cpu", "EMIT"), ("gpu", "NORMAL")])
+def test_the_cpu_and_the_surface_s_directions_are_cycles_own(monkeypatch, device, kind):
+    used, shown, by_cycles = baked(monkeypatch, device, kind, lambda: None)
+    assert (used, shown) == ("cpu", [])
+    assert [how["type"] for how in by_cycles] == [kind]
+
+
+@pytest.mark.parametrize(("device", "full", "engine", "samples"), [("gpu", False, "BLENDER_EEVEE", 64), ("gpu", True, "BLENDER_EEVEE", 128), ("cpu", False, "CYCLES", 48), ("cpu", True, "CYCLES", 128)])
+def test_the_still_pictures_are_drawn_on_the_device_chosen(monkeypatch, device, full, engine, samples):
+    monkeypatch.setattr(gpubake, "_chosen", device)
+    engines = [SimpleNamespace(identifier=name) for name in ("BLENDER_EEVEE", "CYCLES")]
+    blender = SimpleNamespace(types=SimpleNamespace(RenderSettings=SimpleNamespace(bl_rna=SimpleNamespace(
+        properties={"engine": SimpleNamespace(enum_items=engines)}))))
+    scene = SimpleNamespace(render=SimpleNamespace(engine=None), eevee=SimpleNamespace(), cycles=SimpleNamespace())
+
+    gpubake.picture_engine(blender, scene, full)
+
+    assert scene.render.engine == engine
+    assert (scene.eevee.taa_render_samples if device == "gpu" else scene.cycles.samples) == samples

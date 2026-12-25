@@ -1067,19 +1067,24 @@ def _cut(tree, socket):
 
 
 def metallic_as_emission(trees):
-    # Blender bakes no metallic pass: for one EMIT bake, every Principled BSDF shows its Metallic (texture or value) as
-    # its emission, at strength 1, whatever feeds its strength: in Ekur's layered shader that is how much each place
-    # glows, which left the metal of all that does not glow at none. Returns the function that puts its own emission back.
+    # Blender bakes no metallic pass: one EMIT bake shows it (input_as_emission)
+    return input_as_emission(trees, "Metallic")
+
+
+def input_as_emission(trees, name):
+    # For one EMIT bake, every Principled BSDF shows its input `name` (texture or value) as its emission, at strength 1,
+    # whatever feeds its strength: in Ekur's layered shader that is how much each place glows, which left the metal of
+    # all that does not glow at none. Returns the function that puts its own emission back.
     undo = []
     for tree, node in _principled(trees):
-        metallic, colour, strength = node.inputs["Metallic"], node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH]
+        shown, colour, strength = node.inputs[name], node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH]
         undo += [_cut(tree, colour), _cut(tree, strength)]
-        sources = [link.from_socket for link in _into(tree, metallic)]
+        sources = [link.from_socket for link in _into(tree, shown)]
         if sources:
             tree.links.new(sources[0], colour)
         else:
-            m = metallic.default_value
-            colour.default_value = (m, m, m, 1.0)
+            value = shown.default_value
+            colour.default_value = tuple(value) if hasattr(value, "__len__") else (value, value, value, 1.0)
         strength.default_value = 1.0
 
     def restore():

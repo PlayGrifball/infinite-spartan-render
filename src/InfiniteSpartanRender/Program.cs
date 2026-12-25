@@ -10,6 +10,8 @@ using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<RenderOptions>(builder.Configuration.GetSection("Render"));
+// A mistyped device stops the service here, not each render
+RenderDevice.Parse(builder.Configuration["Render:Device"]);
 builder.Services.Configure<ForwardedHeadersOptions>(o => ForwardedHeadersSetup.Apply(o, builder.Configuration.GetSection("ForwardedHeaders")));
 builder.Services.AddSingleton<GameData>();
 builder.Services.AddSingleton<IBlenderRunner, BlenderRunner>();

@@ -23,6 +23,7 @@ import clips  # noqa: E402
 import coating as infinite_coating  # noqa: E402 - the loadout's coating is 'coating' below
 import floss  # noqa: E402
 import fparms  # noqa: E402
+import gpubake  # noqa: E402
 import lite  # noqa: E402
 import post  # noqa: E402
 import rig  # noqa: E402
@@ -679,13 +680,11 @@ def bake_passes(obj, passes, size, images):
             node.image = img
             temp.append((m, node))
             m.node_tree.nodes.active = node
-        kwargs = {"pass_filter": {"COLOR"}} if bake_type == "DIFFUSE" else {}
-        # The colour pass of a metal is black: bake its base colour, with metal off for that pass. Blender has no
-        # metallic pass: the metal pass is an emission bake of each shader's Metallic.
+        # Blender has no metallic pass: the metal pass is an emission bake of each shader's Metallic
         trees = [m.node_tree for m in mats]
-        restore = rig.metal_off(trees) if bake_type == "DIFFUSE" else rig.metallic_as_emission(trees) if key == "metal" else (lambda: None)
+        restore = rig.metallic_as_emission(trees) if key == "metal" else (lambda: None)
         try:
-            bpy.ops.object.bake(type=bake_type, margin=8, margin_type="EXTEND", **kwargs)
+            gpubake.bake(bpy, obj, img, bake_type, 8, trees)
         finally:
             restore()
         phase("bake")
@@ -941,10 +940,7 @@ w = bpy.data.worlds.new("w")
 w.use_nodes = True
 w.node_tree.nodes["Background"].inputs[0].default_value = (0.3, 0.3, 0.32, 1)
 sc.world = w
-sc.render.engine = "CYCLES"
-sc.cycles.device = "CPU"
-sc.cycles.samples = 128 if full else 48
-sc.cycles.use_denoising = True
+gpubake.picture_engine(bpy, sc, full)
 scale = 3 if full else 1
 sc.render.resolution_x = 700 * scale
 sc.render.film_transparent = True
