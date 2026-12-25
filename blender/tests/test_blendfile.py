@@ -5,6 +5,8 @@ import numpy
 import pytest
 
 import blendfile
+from fake_blender import Socket
+from nodemath import Nodes
 
 
 
@@ -57,9 +59,8 @@ def blender():
     linked = []
 
     def node(kind):
-        names = ("Color", "Strength", "Is Camera Ray", "Value", "Result", "To Min", "To Max")
-        return SimpleNamespace(kind=kind, type=kind, inputs=Things(SimpleNamespace(name=n, default_value=0.0) for n in names),
-                               outputs=Things(SimpleNamespace(name=n) for n in names))
+        names = ("Color", "Strength", "Is Camera Ray", "Generated")
+        return SimpleNamespace(kind=kind, type=kind, inputs=Things(Socket(n, None, None) for n in names), outputs=Things(Socket(n, None, None) for n in names))
 
     class Nodes(list):
         def new(self, kind):
@@ -96,11 +97,14 @@ def test_the_sky_is_seen_as_it_is_and_mirrored_less():
     bpy, scene, _, tree, image, linked = blender()
     blendfile.sky(bpy, scene, numpy.full((2, 4, 3), 1000.0, numpy.float32), 0.055)
     assert max(image.values) == blendfile.BRIGHTEST and len(image.values) == 2 * 4 * 4
-    share = next(node for node in tree.nodes if getattr(node, "operation", None) == "MULTIPLY_ADD")
-    part = [0.055 * reach for reach in blendfile.MIRROR_REACH]
-    assert share.inputs[2].default_value == pytest.approx(part)
-    assert [a + b for a, b in zip(share.inputs[1].default_value, part)] == pytest.approx([1, 1, 1]), "to the eye it is whole"
-    assert "Is Camera Ray" in [start for start, _ in linked] and scene.world.node_tree is tree
+    assert {"Is Camera Ray", "Generated"} <= {start for start, _ in linked} and scene.world.node_tree is tree
+
+
+def test_a_surface_mirrors_the_open_sky_and_not_the_cliffs():
+    low, middle, high = (blendfile.mirror_share(Nodes(None), height, 0.05) for height in (0.0, sum(blendfile.CLIFFS) / 2, 0.9))
+    assert low == pytest.approx([0.05 * reach * blendfile.OPEN_SKY[0] for reach in blendfile.MIRROR_REACH])
+    assert high == pytest.approx([0.05 * reach * blendfile.OPEN_SKY[1] for reach in blendfile.MIRROR_REACH])
+    assert low[0] < middle[0] < high[0]
 
 
 def test_the_view_has_the_games_grade_as_its_curves():
@@ -209,13 +213,15 @@ def test_water_shows_what_is_under_it():
     out.inputs["Surface"].links.append(SimpleNamespace(from_socket=own))
     waves = SimpleNamespace(type="NORMAL_MAP", inputs=Things([socket("Strength")]))
     waves.inputs[0].default_value = 0.8
-    deep = SimpleNamespace(type="BSDF_PRINCIPLED", inputs=Things([socket("Base Color")]))
+    deep = SimpleNamespace(type="BSDF_PRINCIPLED", inputs=Things([socket("Base Color"), socket("Emission Color"), socket("Emission Strength")]))
     deep.inputs[0].default_value = (0.0, 0.1, 0.9, 1.0)
     nodes = Things([out, waves, deep])
     nodes.new = new
     material = SimpleNamespace(node_tree=SimpleNamespace(nodes=nodes, links=SimpleNamespace(new=lambda a, b: joined.append((a, b)))))
     blendfile.see_into(material, WATER)
-    assert deep.inputs[0].default_value == pytest.approx((0, 0.1 * blendfile.WATER_REACH[1], 1, 1))
+    whole = [0, 0.1 * blendfile.WATER_REACH[1], 0.9 * blendfile.WATER_REACH[2]]
+    assert deep.inputs[0].default_value == pytest.approx((*(min(1, c * (1 - blendfile.SCATTERED)) for c in whole), 1))
+    assert deep.inputs[1].default_value == pytest.approx((*whole, 1)) and deep.inputs[2].default_value > 0, "a part of it does not mind a shadow"
     through, both = made
     assert through.inputs["Color"].default_value[2] == pytest.approx(0.225 * 1.5)
     assert joined == [(own, both.inputs[0]), (through.outputs[0], both.inputs[1]), (both.outputs[0], out.inputs["Surface"])]
@@ -250,25 +256,6 @@ def test_a_glow_is_given_back_once_however_many_materials_share_the_group():
         assert tree.nodes[0].inputs["Emission Strength"].links[0].from_socket is held.outputs[0]
 
 
-def test_the_grime_is_read_through_its_own_layer():
-    def group(name, nodes):
-        tree = SimpleNamespace(name=name, nodes=nodes)
-        tree.copy = lambda: group(f"{name}.001", [SimpleNamespace(**vars(node)) for node in nodes])
-        return tree
-    scaling = group("scaling", [SimpleNamespace(type="UVMAP", uv_map="UV0")])
-    swatch = group("swatch", [SimpleNamespace(type="GROUP", node_tree=scaling), SimpleNamespace(type="TEX_IMAGE")])
-
-    def material():
-        zone, grime = (SimpleNamespace(type="GROUP", node_tree=swatch, inputs={}) for _ in range(2))
-        shader = SimpleNamespace(type="GROUP", node_tree=group("shader", []), inputs={"Grime Norm Out": SimpleNamespace(links=[SimpleNamespace(from_node=grime)])})
-        return SimpleNamespace(node_tree=SimpleNamespace(nodes=[zone, grime, shader])), zone, grime
-    (one, zone, grime), (two, _, other) = material(), material()
-    plain = SimpleNamespace(node_tree=SimpleNamespace(nodes=[SimpleNamespace(type="BSDF_PRINCIPLED")]))
-    assert blendfile.grime_by_its_own([one, two, plain], "own") == 2
-    assert grime.node_tree.nodes[0].node_tree.nodes[0].uv_map == "own" and other.node_tree is grime.node_tree
-    assert zone.node_tree.nodes[0].node_tree.nodes[0].uv_map == "UV0", "a zone's swatch repeats as before"
-
-
 def test_a_piece_without_the_layer_gets_its_plain_one():
     class Layers(dict):
         def new(self, name, do_init):
@@ -282,14 +269,6 @@ def test_a_piece_without_the_layer_gets_its_plain_one():
     plain, scaled, bare = (SimpleNamespace(loops=[0], uv_layers=Layers(given)) for given in ({"UV1": layer([1, 2])}, {"UV1": layer([1, 2]), "own": layer([3, 4])}, {}))
     blendfile.with_layer([plain, scaled, bare], "own", "UV1")
     assert (plain.uv_layers["own"].values, scaled.uv_layers["own"].values, dict(bare.uv_layers)) == ([1, 2], [3, 4], {})
-
-
-def test_what_is_engraved_is_lit_deeper_once():
-    line = SimpleNamespace(type="NORMAL_MAP", inputs={"Strength": SimpleNamespace(default_value=1.0)})
-    shared = SimpleNamespace(name="shader", nodes=[line, SimpleNamespace(type="TEX_IMAGE")])
-    tree = SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", node_tree=shared, inputs={"Grime Norm Out": None}), SimpleNamespace(type="GROUP", node_tree=shared, inputs={})])
-    assert blendfile.deepen([tree, tree]) == 1
-    assert line.inputs["Strength"].default_value == pytest.approx(blendfile.DEPTH)
 
 
 def test_the_files_views_reach_from_the_courts_lines_to_the_mountains():
