@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 import contextlib
 import signal
-import subprocess
 import tempfile
 
 import addon_utils
@@ -25,10 +24,12 @@ import banners  # noqa: E402
 import beams  # noqa: E402
 import bitmap_curves  # noqa: E402
 import effects  # noqa: E402
+import glbfile  # noqa: E402
 import environment  # noqa: E402
 import gpubake  # noqa: E402
 import rocks  # noqa: E402
 import hardlight  # noqa: E402
+import lighter  # noqa: E402
 import lightprobes  # noqa: E402
 import lights  # noqa: E402
 import pieces  # noqa: E402
@@ -903,33 +904,37 @@ def build_telescoping(objects):
 
 
 def retile_scaled(objects):
-    """The scaled objects that wear a coating get a mesh of their own, its UV0 stretched as their scales stretch each
+    """The scaled objects that wear a coating get a mesh made for their size, its UV0 stretched as their scales stretch each
     face (retile.retiled), as the game's shader reads it: a scaled block's swatches repeat by the block's size (the court's
     floor: square panels an engine unit a side), where a mesh scaled as it is carries them along. Its other layers (UV1, the bake's)
     stay as they are: the pictures they read unwrap the object whatever its size. It gets a layer of UV1
     stretched so too (retile.grimed): the game reads a coating's grime through that, and the replay reads off it how much
     each face is stretched, which the game's frame for the swatches' normals takes no part of (exact: pixel shader
-    1172209746 makes it from UV0 as the mesh has it). How many got one."""
-    count = 0
+    1172209746 makes it from UV0 as the mesh has it). Objects of one mesh and one size share the new mesh: a map is
+    built of the same few blocks, and one of 5,000 pieces has about 800 sizes of them. How many objects got one, and
+    how many were made."""
+    count, made = 0, {}
     for obj in objects:
         worn = coatings_worn(obj) if obj.type == "MESH" and retile.scaled(obj.scale) else []
         if not worn:
             continue
         shared = obj.data.name
-        obj.data = obj.data.copy()
-        mesh = obj.data
-        retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, infinite_coating.GRIME_UV,
-                     [retile.option(own.name if own else None) for own in mesh.materials])
-        if shared in coated_meshes:
-            coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
+        key = shared, retile.size_of(obj.scale)
+        if key not in made:
+            mesh = made[key] = obj.data.copy()
+            retile.apply(mesh, infinite_coating.UV, tuple(obj.scale), infinite_coating.FORGE_UV, infinite_coating.GRIME_UV,
+                         [retile.option(own.name if own else None) for own in mesh.materials])
+            if shared in coated_meshes:
+                coated_meshes.add(mesh.name)  # its layers are kept as the shared mesh's are
+        obj.data = made[key]
         count += 1
-    return count
+    return count, len(made)
 
 
 # Before the telescoping objects are built, which takes how from them: their shadow meshes are built the same way
 built = {obj.name: [tuple(obj[forge.PIECES][i:i + 4]) for i in range(0, 12, 4)] for obj in collection.all_objects if forge.PIECES in obj}
 print(f"ISR_COURT_TELESCOPING {build_telescoping(list(collection.all_objects))}", flush=True)
-print(f"ISR_COURT_RETILED {retile_scaled(list(collection.all_objects))}", flush=True)
+print("ISR_COURT_RETILED {} meshes {}".format(*retile_scaled(list(collection.all_objects))), flush=True)
 lit_meshes = hard_light_meshes(list(collection.all_objects), list(materials.hard_lights))
 hard_meshes = set().union(*lit_meshes.values()) if lit_meshes else set()
 for mesh in bpy.data.meshes:
@@ -978,11 +983,11 @@ if COATINGS.coatings:
     # The pictures are scaled in a folder of their own, gone after: never beside the job's file, in the cache
     with tempfile.TemporaryDirectory(prefix="isr-coating-") as folder:
         # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
-        Path(out).write_bytes(infinite_coating.add_coatings(  # NOSONAR
-            Path(out).read_bytes(), COATINGS.coatings, infinite_coating.place(coated, infinite_coating.FORGE_UV),  # NOSONAR
+        glbfile.edit(out, lambda data, chunks, glb: infinite_coating.add_coatings(  # NOSONAR
+            data, COATINGS.coatings, infinite_coating.place(coated, infinite_coating.FORGE_UV),  # NOSONAR
             lambda name, k: rig.coating_picture(bpy, name, sizes[k], folder, k in infinite_coating.COURT_JPEG_KINDS,
                                                 picture_curves.srgb(name)),
-            rig._Embedder, rig._glb_chunks, rig._glb, swatch_set=infinite_coating.place(coated, infinite_coating.UV),
+            rig._Embedder, chunks, glb, swatch_set=infinite_coating.place(coated, infinite_coating.UV),
             grime_set=infinite_coating.place(coated, infinite_coating.GRIME_UV), once=COATINGS.once))
     print(f"ISR_COURT_COATINGS {len(COATINGS.coatings)} meshes {len(coated)}", flush=True)
 if hard_meshes:
@@ -996,22 +1001,22 @@ if hard_meshes:
         sets = None
     with tempfile.TemporaryDirectory(prefix="isr-hardlight-") as folder:
         # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
-        Path(out).write_bytes(hardlight.add_hard_lights(  # NOSONAR
-            Path(out).read_bytes(), list(materials.hard_lights), sets,  # NOSONAR
+        glbfile.edit(out, lambda data, chunks, glb: hardlight.add_hard_lights(  # NOSONAR
+            data, list(materials.hard_lights), sets,  # NOSONAR
             lambda path, slot: pane_opacity(path, folder) if slot == forge.GLASS_OPACITY else rig.scaled_picture(bpy, path, hardlight.SIZES[slot], folder),
-            rig._Embedder, rig._glb_chunks, rig._glb))
+            rig._Embedder, chunks, glb))
     print(f"ISR_COURT_HARD_LIGHTS {len(materials.hard_lights)} meshes {len(hard_meshes)} sets {sets}", flush=True)
 if rocks_baked:
     stones = [mesh for mesh in bpy.data.meshes if mesh.name in rock_meshes]
     with tempfile.TemporaryDirectory(prefix="isr-rock-") as folder:
         # NOSONAR below: the export's own output path, given by the service, which the exporter just wrote
-        Path(out).write_bytes(rocks.add_rocks(  # NOSONAR
-            Path(out).read_bytes(), rocks_baked, [infinite_coating.place(stones, name) for name in (ROCK_UVS[0], BAKE_UV)],  # NOSONAR
-            lambda what, kind: rock_bytes(what, kind, folder), rig._Embedder, rig._glb_chunks, rig._glb))
+        glbfile.edit(out, lambda data, chunks, glb: rocks.add_rocks(  # NOSONAR
+            data, rocks_baked, [infinite_coating.place(stones, name) for name in (ROCK_UVS[0], BAKE_UV)],  # NOSONAR
+            lambda what, kind: rock_bytes(what, kind, folder), rig._Embedder, chunks, glb))
     print(f"ISR_COURT_ROCKS {len(rocks_baked)} meshes {len(stones)}", flush=True)
 
 
-def add_light_probes(environment_of, exported):
+def add_light_probes(environment_of, document, binary):
     """The map's baked light probes (lightprobes.py), of those that a surface of the exported court can read, into its
     environment. Without them, or with a file that is not as it should be, the court has none."""
     path = forge.read_light_probes(Path(job_path).read_text())  # NOSONAR
@@ -1020,7 +1025,10 @@ def add_light_probes(environment_of, exported):
     try:
         box = lightprobes.region(lightprobes.unpack(Path(path).read_bytes()))  # NOSONAR
         # A compressed mesh cannot be read here: every probe stays
-        read = None if draco else lightprobes.reached(*rig._glb_chunks(exported), box, numpy.array(forge.from_viewer()))
+        read = None
+        if not draco:
+            with glbfile.mapped(binary) as data:
+                read = lightprobes.reached(document, data, box, numpy.array(forge.from_viewer()))
         environment_of["lightProbes"] = lightprobes.packed(box, read)
         print(f"ISR_COURT_LIGHT_PROBES {len(box['sky'])} read {len(box['sky']) if read is None else int(read.sum())}", flush=True)
     except (OSError, ValueError) as e:
@@ -1066,45 +1074,30 @@ if not alone:
             # The map's water as its shader draws it (water.py), for a viewer that draws it per pixel
             water.add(sky, materials.waters, lambda path, size, folder: rig.scaled_picture(bpy, path, size, folder))
             # NOSONAR below: the export's own output path, given by the service
-            exported = Path(out).read_bytes()  # NOSONAR
-            add_light_probes(sky, exported)
+            document, binary = glbfile.chunks(out)  # NOSONAR
+            add_light_probes(sky, document, binary)
             if casters.meshes:
                 # What casts the court's shadows in the game (shadowmeshes.py), and which meshes a viewer then lets cast none
                 sky["shadowMeshes"] = casters.entry()
-                document, binary = rig._glb_chunks(exported)
                 shadowmeshes.mark(document, shaded)
-                exported = rig._glb(document, binary)
-            Path(out).write_bytes(environment.add_scene_extras(exported, {"environment": sky}))  # NOSONAR
+            environment.put_extras(document, {"environment": sky})
+            glbfile.write(out, document, binary)  # NOSONAR
     except Exception as e:  # the environment is a nicety: a court without it is still a court
         print(f"No environment in the file: {type(e).__name__}: {e}", flush=True)
 print("Environment: " + ("sun " + str(sky["sun"]["direction"]) if sky and "sun" in sky else "none"), flush=True)
 phase("export")
 OPTIMIZE = Path(__file__).resolve().parent / "optimize" / "court.mjs"
 NODE = os.environ.get("ISR_NODE", "node")
-
-
-def optimize(path):
-    """The exported GLB, made lighter by Node (optimize/court.mjs): instances for what only stands far from the court,
-    quantized and compressed meshes; and its phone copy beside it (post.phone_path), whose pictures are small. Never
-    fails the court (forge.optimize_court): the plain GLB stays when it does, with no phone copy."""
-    target = path + ".optimized"
-    print("ISR_COURT_CENTRE %.2f %.2f" % forge.ground_of(court.centre), flush=True)
-    files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
-    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=forge.OPTIMIZE_SECONDS, check=False, env=rig.with_threads(os.environ, CPUS))  # NOSONAR: our own script, fixed arguments
-    phone = post.phone_path(path)
-    for line in forge.optimize_court(run, forge.optimize_command(NODE, OPTIMIZE, path, target, forge.ground_of(court.centre), phone), target, files,
-                                     skip="the meshes are Draco-compressed already" if draco else None, phone=phone):
-        print(line, flush=True)
-
-
+# Told of the map while it is still in memory
+report = ["ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(skin.area, forge.nearest(skin.instances)) for skin in forge.baked_skins(materials.skins.values()))),
+          *materials.notes(), *materials.report(), f"Materials: {len(materials.made)} baked: {baked}",
+          f"ISR_COURT_PIECES reused {PIECES.reused} made {PIECES.made}", tally.everything(), tally.summary()]
+target, phone = out + ".optimized", post.phone_path(out)
 if not alone:
-    optimize(out)
-phase("optimize")
-print("ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(skin.area, forge.nearest(skin.instances)) for skin in forge.baked_skins(materials.skins.values()))), flush=True)
-for line in materials.notes() + materials.report():
-    print(line, flush=True)
-print(f"Materials: {len(materials.made)} baked: {baked}", flush=True)
-print(f"ISR_COURT_PIECES reused {PIECES.reused} made {PIECES.made}", flush=True)
-if tally.everything():
-    print(tally.everything(), flush=True)
-print(tally.summary(), flush=True)
+    print("ISR_COURT_CENTRE %.2f %.2f" % forge.ground_of(court.centre), flush=True)
+# The file is whole, and Blender has no more to do: what makes it lighter takes its place, with the memory it had
+lighter.take_over({
+    "path": out, "target": target, "phone": phone, "cpus": CPUS, "report": report,
+    "command": None if alone else [str(part) for part in forge.optimize_command(NODE, OPTIMIZE, out, target, forge.ground_of(court.centre), phone)],
+    "skip": "the meshes are Draco-compressed already" if draco else None,
+}, scratch=bpy.app.tempdir)

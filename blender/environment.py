@@ -101,6 +101,11 @@ def with_map(environment, light_probe_spacing=None, lighting=None):
     return result
 
 
+def put_extras(document, extras):
+    """The given dict merged into the extras of a glTF document's scene."""
+    document["scenes"][document.get("scene", 0)].setdefault("extras", {}).update(extras)
+
+
 def add_scene_extras(glb, extras):
     """The GLB (bytes) with the given dict merged into scenes[0].extras; the binary chunk is untouched."""
     magic, version, _ = struct.unpack_from("<4sII", glb, 0)
@@ -110,8 +115,7 @@ def add_scene_extras(glb, extras):
     if kind != JSON_CHUNK:
         raise ValueError("the first chunk is not JSON")
     document = json.loads(glb[20:20 + length])
-    scene = document["scenes"][document.get("scene", 0)]
-    scene.setdefault("extras", {}).update(extras)
+    put_extras(document, extras)
     body = json.dumps(document, separators=(",", ":")).encode()
     body += b" " * (-len(body) % 4)
     rest = glb[20 + length:]

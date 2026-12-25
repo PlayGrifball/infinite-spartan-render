@@ -14,7 +14,7 @@ that size would, and their seams are counted from the 0.5 of its UV0, wherever t
 A layer of an object's material can leave an axis out (its `uvScaleOption`: ONE_AXIS, UNSCALED). The court file has one
 set of coordinates for all of an object's layers: the first layer's, which covers most of it.
 
-That is per face and per placed object, so each scaled object that wears a coating gets a mesh of its own (court.py)."""
+That is per face and per placed object, so the scaled objects that wear a coating get a mesh for each size they come in (court.py)."""
 import numpy
 
 # A scale this near 1 is not one: the mesh is shared as it is
@@ -55,6 +55,12 @@ UNSCALED_IDS = frozenset((
 def scaled(scale):
     """Whether an object of these scales shows its mesh at another size along some axis."""
     return any(abs(abs(s) - 1.0) > UNSCALED for s in scale)
+
+
+def size_of(scale):
+    """The size objects of these scales have, the same for two whose scales differ by less than is seen (UNSCALED): a map's
+    file has one block's 2.4 as 2.4000001 and another's as 2.3999999."""
+    return tuple(round(s / UNSCALED) for s in scale)
 
 
 def _axes(positions, uvs, starts):
