@@ -30,6 +30,11 @@ def test_the_light_probes_file_is_read_from_the_job_when_it_has_one():
     assert forge.read_light_probes(json.dumps({"Map": "m"})) is None
 
 
+def test_a_job_says_whether_it_is_for_a_blender_file():
+    assert forge.read_blend(json.dumps({"Map": "m", "Blend": True}))
+    assert not forge.read_blend(json.dumps({"Map": "m", "Blend": False})) and not forge.read_blend(json.dumps({"Map": "m"}))
+
+
 def test_a_place_in_the_file_is_taken_back_to_engine_units():
     place = forge.to_viewer((12.5, -30.0, 50.0))
     assert [sum(a * b for a, b in zip(row, place)) for row in forge.from_viewer()] == pytest.approx([12.5, -30.0, 50.0])

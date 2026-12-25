@@ -23,6 +23,7 @@ import coating as infinite_coating  # noqa: E402
 import banners  # noqa: E402
 import beams  # noqa: E402
 import bitmap_curves  # noqa: E402
+import blendfile  # noqa: E402
 import effects  # noqa: E402
 import glbfile  # noqa: E402
 import environment  # noqa: E402
@@ -972,6 +973,27 @@ phase("scene")
 rig.release_pictures(bpy.data.images, 0)
 gpubake.finish(bpy, graphs.values())
 graphs.clear()
+# Told of the map while it is still in memory
+report = ["ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(skin.area, forge.nearest(skin.instances)) for skin in forge.baked_skins(materials.skins.values()))),
+          *materials.notes(), *materials.report(), f"Materials: {len(materials.made)} baked: {baked}",
+          f"ISR_COURT_PIECES reused {PIECES.reused} made {PIECES.made}", tally.everything(), tally.summary()]
+
+
+def sun_of_the_map():
+    """Where the sun of the level the map is made on stands (environment.py); None when the data folder does not say."""
+    try:
+        return environment.read_environment(DATA, map_base.get_by_id(1).get_by_id(0).get_by_id(0).value)["sun"]["direction"]
+    except Exception as e:  # noqa: BLE001 the lamp is a nicety: a file without the map's own sun is still the map
+        print(f"No sun for the file: {type(e).__name__}: {e}", flush=True)
+        return None
+
+
+if forge.read_blend(Path(job_path).read_text()):  # NOSONAR
+    blendfile.save(bpy, scene, collection, out, sun_of_the_map(), Vector)
+    phase("export")
+    for line in filter(None, report):
+        print(line, flush=True)
+    sys.exit(0)
 bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
 if picture_curves.unknown:
     print(f"ISR_COURT_CURVE_UNKNOWN {len(picture_curves.unknown)}: {sorted(picture_curves.unknown)[:10]}", flush=True)
@@ -1088,10 +1110,6 @@ print("Environment: " + ("sun " + str(sky["sun"]["direction"]) if sky and "sun" 
 phase("export")
 OPTIMIZE = Path(__file__).resolve().parent / "optimize" / "court.mjs"
 NODE = os.environ.get("ISR_NODE", "node")
-# Told of the map while it is still in memory
-report = ["ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(skin.area, forge.nearest(skin.instances)) for skin in forge.baked_skins(materials.skins.values()))),
-          *materials.notes(), *materials.report(), f"Materials: {len(materials.made)} baked: {baked}",
-          f"ISR_COURT_PIECES reused {PIECES.reused} made {PIECES.made}", tally.everything(), tally.summary()]
 target, phone = out + ".optimized", post.phone_path(out)
 if not alone:
     print("ISR_COURT_CENTRE %.2f %.2f" % forge.ground_of(court.centre), flush=True)

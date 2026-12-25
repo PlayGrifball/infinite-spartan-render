@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using InfiniteSpartanRender;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -205,7 +206,77 @@ app.MapGet("/first-person-animations/{weaponClass}", (string weaponClass, Render
     .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
 // The court of a Forge map as a model, for a replay viewer. The map file itself is posted, so the body may be tens of MB.
-app.MapPost("/courts", async (HttpContext context, RenderService service, IOptions<RenderOptions> options, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json) =>
+app.MapPost("/courts", (HttpContext context, RenderService service, IOptions<RenderOptions> options, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json) =>
+    TakeMap(context, service, options.Value, json.Value.SerializerOptions, blend: false))
+    .RequireRateLimiting("submit")
+    .WithName("SubmitCourt")
+    .WithSummary("Ask for the court of a Forge map as a model (glb)")
+    .Accepts<CourtRequest>("application/json")
+    .Produces<CourtResponse>(StatusCodes.Status202Accepted)
+    .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+    .Produces<ErrorResponse>(StatusCodes.Status413PayloadTooLarge)
+    .Produces(StatusCodes.Status429TooManyRequests)
+    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+app.MapGet("/courts/{id}", (string id, RenderService service) =>
+    IsId(id) && !service.IsBlend(id) && service.CourtStatusOf(id) is { } court
+        ? Results.Ok(CourtResponse.From(court))
+        : Results.NotFound(new ErrorResponse("No such court. Jobs do not survive a restart: POST the map again.")))
+    .WithName("GetCourtJob")
+    .WithSummary("The state of a court: queued, running, done (with what was placed) or failed")
+    .Produces<CourtResponse>()
+    .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
+
+app.MapGet("/courts/{id}/file", (string id, bool? phone, RenderService service) =>
+{
+    if (!IsId(id) || service.IsBlend(id) || service.CourtStatusOf(id) is not { State: JobState.Done } court) return Results.NotFound();
+    // A court that is fetched is in use, like one posted again: the sweep keeps it
+    service.CourtFetched(court.Id, id);
+    // Its phone copy, when asked and made; the court itself otherwise
+    if (phone == true && File.Exists(service.CourtPhonePath(court.Id)))
+        return Results.File(service.CourtPhonePath(court.Id), "model/gltf-binary", $"court-{court.Id}.phone.glb");
+    return Results.File(service.CourtPath(court.Id), "model/gltf-binary", $"court-{court.Id}.glb");
+})
+    .WithName("GetCourtFile")
+    .WithSummary("The finished GLB; ?phone=true: its copy with pictures no larger than a phone shows (the court when it has none)")
+    .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
+    .Produces(StatusCodes.Status404NotFound);
+
+// The same map as a Blender file, for people who make things of their own with it: no viewer reads it.
+app.MapPost("/blends", (HttpContext context, RenderService service, IOptions<RenderOptions> options, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json) =>
+    TakeMap(context, service, options.Value, json.Value.SerializerOptions, blend: true))
+    .RequireRateLimiting("submit")
+    .WithName("SubmitBlend")
+    .WithSummary("Ask for a Forge map as a Blender file (.blend), its pictures packed in it")
+    .Accepts<CourtRequest>("application/json")
+    .Produces<CourtResponse>(StatusCodes.Status202Accepted)
+    .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+    .Produces<ErrorResponse>(StatusCodes.Status413PayloadTooLarge)
+    .Produces(StatusCodes.Status429TooManyRequests)
+    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+app.MapGet("/blends/{id}", (string id, RenderService service) =>
+    IsId(id) && service.IsBlend(id) && service.CourtStatusOf(id) is { } blend
+        ? Results.Ok(CourtResponse.From(blend))
+        : Results.NotFound(new ErrorResponse("No such Blender file. Jobs do not survive a restart: POST the map again.")))
+    .WithName("GetBlendJob")
+    .WithSummary("The state of a Blender file: queued, running, done (with what was placed) or failed")
+    .Produces<CourtResponse>()
+    .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
+
+app.MapGet("/blends/{id}/file", (string id, RenderService service) =>
+{
+    if (!IsId(id) || !service.IsBlend(id) || service.CourtStatusOf(id) is not { State: JobState.Done } blend) return Results.NotFound();
+    service.CourtFetched(blend.Id, id);
+    return Results.File(service.CourtPath(blend.Id), CourtEndpoint.BlendType, $"map-{blend.Id}.blend");
+})
+    .WithName("GetBlendFile")
+    .WithSummary("The finished Blender file")
+    .Produces(StatusCodes.Status200OK, contentType: CourtEndpoint.BlendType)
+    .Produces(StatusCodes.Status404NotFound);
+
+// Takes in a posted map (POST /courts, POST /blends) and queues it.
+static async Task<IResult> TakeMap(HttpContext context, RenderService service, RenderOptions options, JsonSerializerOptions json, bool blend)
 {
     IResult Busy(string message)
     {
@@ -226,47 +297,14 @@ app.MapPost("/courts", async (HttpContext context, RenderService service, IOptio
     }
     try
     {
-        var (request, status, problem) = await CourtEndpoint.ReadAsync(context, json.Value.SerializerOptions, options.Value.CourtMaxRadius);
+        var (request, status, problem) = await CourtEndpoint.ReadAsync(context, json, options.CourtMaxRadius);
         if (request is null) return Results.Json(new ErrorResponse(problem ?? ""), statusCode: status);
-        return service.SubmitCourt(request) is { } court
-            ? Results.Accepted($"/courts/{court.Id}", CourtResponse.From(court))
+        return service.SubmitCourt(request with { Blend = blend }) is { } court
+            ? Results.Accepted($"/{(blend ? "blends" : "courts")}/{court.Id}", CourtResponse.From(court))
             : Busy("The render queue is full; try again later.");
     }
     finally { service.EndCourtUpload(); }
-})
-    .RequireRateLimiting("submit")
-    .WithName("SubmitCourt")
-    .WithSummary("Ask for the court of a Forge map as a model (glb)")
-    .Accepts<CourtRequest>("application/json")
-    .Produces<CourtResponse>(StatusCodes.Status202Accepted)
-    .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
-    .Produces<ErrorResponse>(StatusCodes.Status413PayloadTooLarge)
-    .Produces(StatusCodes.Status429TooManyRequests)
-    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
-
-app.MapGet("/courts/{id}", (string id, RenderService service) =>
-    IsId(id) && service.CourtStatusOf(id) is { } court
-        ? Results.Ok(CourtResponse.From(court))
-        : Results.NotFound(new ErrorResponse("No such court. Jobs do not survive a restart: POST the map again.")))
-    .WithName("GetCourtJob")
-    .WithSummary("The state of a court: queued, running, done (with what was placed) or failed")
-    .Produces<CourtResponse>()
-    .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
-
-app.MapGet("/courts/{id}/file", (string id, bool? phone, RenderService service) =>
-{
-    if (!IsId(id) || service.CourtStatusOf(id) is not { State: JobState.Done } court) return Results.NotFound();
-    // A court that is fetched is in use, like one posted again: the sweep keeps it
-    service.CourtFetched(court.Id, id);
-    // Its phone copy, when asked and made; the court itself otherwise
-    if (phone == true && File.Exists(service.CourtPhonePath(court.Id)))
-        return Results.File(service.CourtPhonePath(court.Id), "model/gltf-binary", $"court-{court.Id}.phone.glb");
-    return Results.File(service.CourtPath(court.Id), "model/gltf-binary", $"court-{court.Id}.glb");
-})
-    .WithName("GetCourtFile")
-    .WithSummary("The finished GLB; ?phone=true: its copy with pictures no larger than a phone shows (the court when it has none)")
-    .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
-    .Produces(StatusCodes.Status404NotFound);
+}
 
 // A file made once in the render queue (animations, an object): the file, or why it is not there yet and when to ask again.
 static IResult Exported(AnimationsAnswer answer, HttpResponse response, string fileName, string failed, string noData, string building)

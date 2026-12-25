@@ -479,6 +479,13 @@ A court is a job like a render: the one slot (a court and a Spartan never run at
 limits (`MaxQueued`, `SubmitsPerMinute`, 503 and 429), the same optional `X-Api-Key`, and the same cache and sweep
 (`<cache>/courts/`).
 
+**A Blender file.** `POST /blends` takes the same body and makes the same map as a `.blend`, for people who make things of their
+own with it; `GET /blends/{id}` and `GET /blends/{id}/file` answer as a court's do (`application/x-blender`). It is a job like a
+court, with the same limits, queue and cache, and an id of its own. Every piece is an object of its own, at its place and size,
+and every picture is packed in the file (`blender/blendfile.py`), with a sun where the map's level has it. It looks as the GLB does in a
+plain glTF viewer: what a replay viewer draws from the GLB's extensions (the coatings' fine layers, water, hard light, the sky)
+is not in it. `draco` and `lightProbes` change nothing in it.
+
 **The queue.** When the slot frees it takes, of what is waiting: an animation file first (seconds, and a viewer waits
 for it); then a Spartan render a person asked for (`"priority": "asked"` in the body of `POST /spartans` or
 `POST /spartan-sets`); then a court; then every other Spartan render (`"priority": "background"` or none: a re-render
