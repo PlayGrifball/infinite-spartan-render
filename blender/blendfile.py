@@ -11,8 +11,9 @@ import numpy
 import gamesky
 
 SUN, SKY = "sun", "sky"
-# A Principled BSDF's inputs: its colour, its glow's, and how strong that is
+# What the grime's normal map goes into, of Ekur's group of the layered materials
 GRIME = "Grime Norm Out"
+# A Principled BSDF's inputs: its colour, its glow's, and how strong that is
 COLOUR, GLOW, STRENGTH = "Base Color", "Emission Color", "Emission Strength"
 # A sun lamp of a map whose own is not known, in watts a square metre, and the angle the real one fills, in radians
 SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
