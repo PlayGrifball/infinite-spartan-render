@@ -1636,3 +1636,58 @@ def test_a_texture_read_through_a_named_uv_layer_is_fed_by_a_uv_map_node():
 
     assert (uv.kind, uv.uv_map) == ("ShaderNodeUVMap", "bake")
     assert links == [("uv-out", "vector-in")]
+
+
+class MathTree:
+    """A tree that makes math nodes, and works out what a socket is given."""
+
+    def __init__(self, *nodes):
+        self.nodes, self.links = MathNodes(nodes), FakeLinks()
+
+    def value(self, socket):
+        source = next((link.from_socket for link in self.links if link.to_socket is socket), None)
+        if source is None:
+            return socket.default_value
+        if isinstance(source, float):
+            return source
+        node = next(n for n in self.nodes if n.type == "ShaderNodeMath" and n.outputs[0] is source)
+        a, b, c = (self.value(s) for s in node.inputs)
+        return a * b + c if node.operation == "MULTIPLY_ADD" else a * b
+
+
+class MathNodes(list):
+    def new(self, kind):
+        made = SimpleNamespace(type=kind, operation="ADD", inputs=[Sock(0.5) for _ in range(3)], outputs=[Sock(0.0)])
+        self.append(made)
+        return made
+
+
+@pytest.mark.parametrize(("how", "given"), [
+    ({}, 2.0 * 0.25), ({"seen_through": False}, 2.0), ({"under_mirror": True}, 2.0 * 0.25 * (1 - rig.MIRROR_TAKES * 0.5)),
+])
+def test_a_glow_drawn_as_a_picture_is_weighed_as_cycles_bakes_it_then_put_back(how, given):
+    bsdf, inputs = emissive_principled(0.0, strength=1.0)
+    inputs |= {"Alpha": Sock(1.0), "Specular IOR Level": Sock(0.5)}
+    bsdf.inputs = inputs
+    tree = MathTree(bsdf)
+    tree.links.new(2.0, inputs["Emission Strength"])
+    tree.links.new(0.25, inputs["Alpha"])
+
+    restore = rig.emission_as_baked([tree], **how)
+
+    assert tree.value(inputs["Emission Strength"]) == pytest.approx(given)
+    assert tree.value(inputs["Alpha"]) == pytest.approx(1.0), "drawn opaque: one sample of what shows through is noise"
+
+    restore()
+
+    assert (tree.value(inputs["Emission Strength"]), tree.value(inputs["Alpha"])) == (2.0, 0.25)
+    assert list(tree.nodes) == [bsdf]
+
+
+def test_an_opaque_glow_is_left_as_it_is():
+    bsdf, inputs = emissive_principled(0.0, strength=3.0)
+    inputs |= {"Alpha": Sock(1.0), "Specular IOR Level": Sock(0.5)}
+    bsdf.inputs = inputs
+    tree = MathTree(bsdf)
+    rig.emission_as_baked([tree])
+    assert inputs["Emission Strength"].default_value == pytest.approx(3.0) and list(tree.nodes) == [bsdf]

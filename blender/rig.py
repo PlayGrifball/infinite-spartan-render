@@ -1094,6 +1094,66 @@ def input_as_emission(trees, name):
     return restore
 
 
+# Of a surface's colour, what its mirror takes at specular level 1: Cycles' colour pass is what is left (measured on a
+# plain grey: 0.959 at the usual level 0.5, up to roughness 0.5; 0.982 at roughness 1)
+MIRROR_TAKES = 0.082
+
+
+def emission_as_baked(trees, seen_through=True, under_mirror=False):
+    """Has each Principled BSDF give off what Cycles bakes of its emission where that is drawn as a picture: opaque, and
+    less by how much shows through it (`seen_through`: Cycles weighs what it bakes by the alpha) and by what its mirror
+    takes of its colour (`under_mirror`). Returns the function that puts all of it back."""
+    undo = []
+    for tree, node in _principled(trees):
+        weights = []
+        alpha = node.inputs["Alpha"]
+        fed = [link.from_socket for link in _into(tree, alpha)]
+        if seen_through and (fed or alpha.default_value != 1):
+            weights.append((fed[0] if fed else alpha.default_value, 1.0, 0.0))
+        undo.append(_cut(tree, alpha))
+        alpha.default_value = 1.0
+        if under_mirror:
+            level = node.inputs["Specular IOR Level"]
+            fed = [link.from_socket for link in _into(tree, level)]
+            weights.append((fed[0] if fed else level.default_value, -MIRROR_TAKES, 1.0))
+        if weights:
+            undo.append(_weigh(tree, node.inputs[EMISSION_STRENGTH], weights))
+
+    def restore():
+        for back in reversed(undo):
+            back()
+
+    return restore
+
+
+def _weigh(tree, strength, weights):
+    """Multiplies what an emission strength is given by each weight: (source or value, times, plus)."""
+    given = [link.from_socket for link in _into(tree, strength)]
+    last = given[0] if given else strength.default_value
+    back, made = _cut(tree, strength), []
+    for weight in weights:
+        # weight * times + plus, then times what there was
+        for operation, terms in (("MULTIPLY_ADD", weight), ("MULTIPLY", (None, last))):
+            node = tree.nodes.new("ShaderNodeMath")
+            node.operation = operation
+            for socket, term in zip(node.inputs, terms):
+                term = made[-1].outputs[0] if term is None else term
+                if isinstance(term, (int, float)):
+                    socket.default_value = term
+                else:
+                    tree.links.new(term, socket)
+            made.append(node)
+        last = made[-1].outputs[0]
+    tree.links.new(last, strength)
+
+    def undo():
+        for node in made:
+            tree.nodes.remove(node)
+        back()
+
+    return undo
+
+
 def surface_as_emission(trees):
     """For one EMIT bake, every Principled BSDF of a court's materials shows as its emission, at strength 1 whatever feeds
     that: red the occlusion of its wear picture (the "ASG Texture" its group is given; none without one), green its

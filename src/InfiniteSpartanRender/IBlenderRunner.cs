@@ -180,22 +180,31 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         string output, Action<string>? said, int timeoutSeconds, CancellationToken cancellationToken)
     {
         var device = RenderDevice.Parse(options.Value.Device);
-        var onCard = false;
-        var known = false;
-        void Hear(string line)
-        {
-            onCard |= line.StartsWith("ISR_GPU ", StringComparison.Ordinal);
-            // Why the script itself refused or gave up: the CPU would say the same
-            known |= line.StartsWith(CourtRefusedException.Prefix, StringComparison.Ordinal) || line.StartsWith(CourtFailedException.Prefix, StringComparison.Ordinal);
-            said?.Invoke(line);
-        }
+        var card = new CardLines(said);
         try
         {
-            await RunOnceAsync(scriptPath, jobFile, job, outputPath, morePictures, output, Hear, timeoutSeconds, device, cancellationToken);
+            await RunOnceAsync(scriptPath, jobFile, job, outputPath, morePictures, output, card.Read, timeoutSeconds, device, cancellationToken);
         }
-        catch (InvalidOperationException) when (device == RenderDevice.Auto && onCard && !known)
+        catch (InvalidOperationException) when (device == RenderDevice.Auto && card.MayHaveKilledIt)
         {
             await RunOnceAsync(scriptPath, jobFile, job, outputPath, morePictures, output, said, timeoutSeconds, RenderDevice.Cpu, cancellationToken);
+        }
+    }
+
+    // What a run says of the graphics card (written by Blender's output threads), and passes on to `said`
+    private sealed class CardLines(Action<string>? said)
+    {
+        private volatile bool _used;
+        private volatile bool _explained;
+
+        // It was in use, and the script itself gave no reason to stop (the CPU would give the same one)
+        public bool MayHaveKilledIt => _used && !_explained;
+
+        public void Read(string line)
+        {
+            if (line.StartsWith("ISR_GPU ", StringComparison.Ordinal)) _used = true;
+            if (line.StartsWith(CourtRefusedException.Prefix, StringComparison.Ordinal) || line.StartsWith(CourtFailedException.Prefix, StringComparison.Ordinal)) _explained = true;
+            said?.Invoke(line);
         }
     }
 
@@ -220,6 +229,8 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             start.Environment["HOME"] = work;
             start.Environment["ISR_DATA"] = o.DataDirectory;
             start.Environment["ISR_DEVICE"] = device;
+            // The graphics driver keeps each shader it makes here: made anew in each run, they take longer than the bakes
+            start.Environment["MESA_SHADER_CACHE_DIR"] = Path.Combine(o.CacheDirectory, "shaders");
             start.Environment["ISR_WEAPONS"] = o.WeaponsPath;
             start.Environment["ISR_POSES"] = o.PosesPath;
             start.Environment["ISR_BODIES"] = o.BodiesPath;

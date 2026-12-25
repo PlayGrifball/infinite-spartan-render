@@ -38,7 +38,7 @@ class Tree:
 
 
 def shader():
-    return Node("BSDF_PRINCIPLED", inputs=("Base Color", "Roughness", "Metallic", "Emission Color", "Emission Strength", "Alpha", "Coat Weight", "Sheen Weight", "Normal"))
+    return Node("BSDF_PRINCIPLED", inputs=("Base Color", "Roughness", "Metallic", "Emission Color", "Emission Strength", "Alpha", "Coat Weight", "Sheen Weight", "Normal", "Specular IOR Level"))
 
 
 def seen(tree):
@@ -137,15 +137,15 @@ def test_texture_coordinates_are_the_mesh_s_own(output, flat):
     assert seen(tree) is flat
 
 
-def test_what_shows_through_or_is_dimmed_by_a_layer_is_left_to_cycles():
-    for name, value in (("Alpha", 0.5), ("Coat Weight", 1.0), ("Sheen Weight", 0.2)):
+def test_a_layer_over_the_glow_or_another_shader_is_left_to_cycles():
+    for name, value in (("Coat Weight", 1.0), ("Sheen Weight", 0.2)):
         bsdf = shader()
         bsdf.inputs[name].default_value = value
         assert not seen(Tree(bsdf)), name
     assert not seen(Tree(shader(), Node("BSDF_TRANSPARENT")))
     mask, bsdf = Node("TEX_IMAGE"), shader()
     tree = Tree(mask, bsdf)
-    tree.join(mask, "Color", bsdf, "Alpha")
+    tree.join(mask, "Color", bsdf, "Coat Weight")
     assert not seen(tree)
 
 
@@ -190,6 +190,8 @@ class Blender:
 
 def baked(monkeypatch, device, kind, draw):
     monkeypatch.setattr(gpubake, "_chosen", device)
+    # How the glow is weighed has tests of its own (test_rig.py)
+    monkeypatch.setattr(gpubake.rig, "emission_as_baked", lambda trees, **how: lambda: None)
     blender, bsdf = Blender(), shader()
     bsdf.inputs["Base Color"].default_value = (0.1, 0.2, 0.3, 1.0)
     bsdf.inputs["Roughness"].default_value = 0.7

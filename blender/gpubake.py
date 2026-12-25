@@ -10,7 +10,6 @@ through it) would come out different laid out flat: such a pass is baked by Cycl
 normal pass, which is the surface's direction.
 """
 import glob
-import math
 import os
 import tempfile
 from pathlib import Path
@@ -29,10 +28,7 @@ SHAPED = {"NEW_GEOMETRY", "TANGENT", "OBJECT_INFO", "FRESNEL", "LAYER_WEIGHT", "
 SEE_THROUGH = {"BSDF_TRANSPARENT", "BSDF_GLASS", "BSDF_REFRACTION", "HOLDOUT", "EEVEE_SPECULAR"}
 # A Principled BSDF's layers over its emission: they dim it by the angle it is seen at
 OVER = ("Coat Weight", "Sheen Weight")
-# Of a surface's colour, what Cycles' colour pass gives: the rest is taken by the mirror over it (measured on a plain
-# grey: 0.959 up to roughness 0.5, 0.982 at 1)
-UNDER_THE_MIRROR = 0.959
-EMISSION, STRENGTH, ALPHA = "Emission Color", "Emission Strength", "Alpha"
+EMISSION, STRENGTH = "Emission Color", "Emission Strength"
 
 
 class Unsupported(Exception):
@@ -114,34 +110,46 @@ def _trees(tree, found=None):
 
 def flat(tree, sockets):
     """Whether what these inputs of a tree's Principled BSDFs are given depends on texture coordinates and pictures alone,
-    and nothing shows through. A group is taken as a whole: whatever feeds it, or any of its outputs, counts."""
+    and no other shader has a part in it. A group is taken as a whole: whatever feeds it, or any of its outputs, counts."""
     trees = _trees(tree)
-    left, seen = [], set()
-    for inner, _ in trees.values():
-        for node in inner.nodes:
-            if node.type in SEE_THROUGH:
-                return False
-            if node.type == "BSDF_PRINCIPLED":
-                if any(link.to_node == node and link.to_socket.name in (ALPHA, *OVER) for link in inner.links):
-                    return False
-                if node.inputs[ALPHA].default_value < 1 or any(node.inputs[name].default_value for name in OVER if name in node.inputs):
-                    return False
-                left += [(inner, fed) for fed in _links_into(inner, node, sockets)]
+    nodes = [(inner, node) for inner, _ in trees.values() for node in inner.nodes]
+    if any(node.type in SEE_THROUGH or _dimmed(inner, node) for inner, node in nodes):
+        return False
+    left = [(inner, fed) for inner, node in nodes if node.type == "BSDF_PRINCIPLED" for fed in _links_into(inner, node, sockets)]
+    seen = set()
     while left:
         inner, node = left.pop()
         if (id(inner), node.name) in seen:
             continue
         seen.add((id(inner), node.name))
-        if node.type in SHAPED:
+        if _reads_shape(inner, node):
             return False
-        if node.type == "TEX_COORD" and any(link.from_node == node and link.from_socket.name != "UV" for link in inner.links):
-            return False
-        if node.type == "GROUP" and getattr(node, "node_tree", None) is not None:
-            left += [(node.node_tree, end) for end in node.node_tree.nodes if end.type == "GROUP_OUTPUT"]
-        if node.type == "GROUP_INPUT":
-            left += [(outer, fed) for outer, use in trees[id(inner)][1] for fed in _links_into(outer, use)]
-        left += [(inner, fed) for fed in _links_into(inner, node)]
+        left += _feeding(trees, inner, node)
     return True
+
+
+def _dimmed(tree, node):
+    """Whether a node is a Principled BSDF with a layer over its emission (OVER)."""
+    if node.type != "BSDF_PRINCIPLED":
+        return False
+    return any(link.to_node == node and link.to_socket.name in OVER for link in tree.links) or any(node.inputs[name].default_value for name in OVER if name in node.inputs)
+
+
+def _reads_shape(tree, node):
+    if node.type == "TEX_COORD":
+        return any(link.from_node == node and link.from_socket.name != "UV" for link in tree.links)
+    return node.type in SHAPED
+
+
+def _feeding(trees, tree, node):
+    """What a node's value comes from: what is linked into it, for a group what its own output is given, and for a
+    group's input what the group is given wherever it is used."""
+    into = [(tree, fed) for fed in _links_into(tree, node)]
+    if node.type == "GROUP" and getattr(node, "node_tree", None) is not None:
+        into += [(node.node_tree, end) for end in node.node_tree.nodes if end.type == "GROUP_OUTPUT"]
+    if node.type == "GROUP_INPUT":
+        into += [(outer, fed) for outer, use in trees[id(tree)][1] for fed in _links_into(outer, use)]
+    return into
 
 
 # What Cycles' margin ("extend") weighs a texel's neighbours by: those beside it twice those at its corners
@@ -267,9 +275,9 @@ def eevee(bpy):
     return "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in engines else "BLENDER_EEVEE"
 
 
-def bake_emission(bpy, obj, image, margin, share=1.0):
-    """What `obj`'s materials give off (`share` of it), drawn on the GPU into `image` through its active UV layer. Raises
-    Unsupported when it would not be what Cycles bakes."""
+def bake_emission(bpy, obj, image, margin):
+    """What `obj`'s materials give off, drawn on the GPU into `image` through its active UV layer. Raises Unsupported when
+    it would not be what Cycles bakes."""
     materials = [slot.material for slot in obj.material_slots]
     if any(modifier.type != "ARMATURE" for modifier in obj.modifiers):
         raise Unsupported("a modifier that changes the mesh")
@@ -282,9 +290,8 @@ def bake_emission(bpy, obj, image, margin, share=1.0):
     for material in materials:
         mesh.materials.append(material)
     scene.collection.objects.link(stand)
-    # Stored as the picture stores its colours, and the share taken off, by the renderer rather than texel by texel here
+    # Stored as the picture stores its colours, by the renderer rather than texel by texel here
     scene.view_settings.view_transform = "Standard" if image.colorspace_settings.name == "sRGB" else "Raw"
-    scene.view_settings.exposure = math.log2(share)
     handle, path = tempfile.mkstemp(suffix=".tga")
     os.close(handle)
     drawn = None
@@ -314,6 +321,16 @@ def bake_emission(bpy, obj, image, margin, share=1.0):
 READ_BY = {"DIFFUSE": "Base Color", "ROUGHNESS": "Roughness", "EMIT": None}
 
 
+_told = set()
+
+
+def _tell(kind, why):
+    """Says once a run why a pass of this kind went to Cycles."""
+    if (kind, str(why)) not in _told:
+        _told.add((kind, str(why)))
+        print("ISR_BAKED_ON_CPU", kind, why, flush=True)
+
+
 def _nothing():
     """Puts back a tree that was not changed."""
 
@@ -322,16 +339,19 @@ def bake(bpy, obj, image, kind, margin, trees, draw=bake_emission):
     """One pass (`kind`, as Blender names it) of `obj`'s materials (`trees`) into `image`, which their active nodes show:
     on the GPU when there is one and the pass would come out the same, by Cycles otherwise. Gives the device that baked it."""
     if kind in READ_BY and device() == GPU:
-        restore = rig.input_as_emission(trees, READ_BY[kind]) if READ_BY[kind] else _nothing
+        shown = rig.input_as_emission(trees, READ_BY[kind]) if READ_BY[kind] else _nothing
+        # The roughness pass is a mean over what reflects: nothing weighs it
+        weighed = rig.emission_as_baked(trees, seen_through=kind != "ROUGHNESS", under_mirror=kind == "DIFFUSE")
         try:
-            draw(bpy, obj, image, margin, UNDER_THE_MIRROR if kind == "DIFFUSE" else 1.0)
+            draw(bpy, obj, image, margin)
             return GPU
-        except Unsupported:
-            pass
+        except Unsupported as e:
+            _tell(kind, e)
         except (RuntimeError, MemoryError) as e:
             print("ISR_GPU_BAKE_FAILED", obj.name, e, flush=True)
         finally:
-            restore()
+            weighed()
+            shown()
     # The colour pass of a metal is black: its base colour is baked with metal off
     restore = rig.metal_off(trees) if kind == "DIFFUSE" else _nothing
     try:

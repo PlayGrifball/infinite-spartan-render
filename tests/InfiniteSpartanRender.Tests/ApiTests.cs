@@ -1541,6 +1541,9 @@ public class BlenderRunnerTests
 
     private string Runs => Path.Combine(_dir, "runs.txt");
 
+    // The devices the runs were told to use, in order
+    private async Task<string> DevicesOfRuns() => string.Join(' ', await File.ReadAllLinesAsync(Runs));
+
     [Test]
     public async Task ARunThatDiesOnTheGraphicsCard_IsMadeAgainOnTheCpu()
     {
@@ -1548,8 +1551,12 @@ public class BlenderRunnerTests
 
         await RunnerFor(DiesOnTheCard).RunAsync(Mark7, output, CancellationToken.None);
 
-        Assert.That(File.Exists(output), Is.True);
-        Assert.That(await File.ReadAllLinesAsync(Runs), Is.EqualTo(new[] { "auto", "cpu" }));
+        var devices = await DevicesOfRuns();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(output), Is.True);
+            Assert.That(devices, Is.EqualTo("auto cpu"));
+        }
     }
 
     [Test]
@@ -1558,7 +1565,7 @@ public class BlenderRunnerTests
         var runner = RunnerFor(DiesOnTheCard, device: RenderDevice.Gpu);
 
         Assert.That(async () => await runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), CancellationToken.None), Throws.InvalidOperationException.With.Message.Contains("139"));
-        Assert.That(await File.ReadAllLinesAsync(Runs), Is.EqualTo(new[] { "gpu" }));
+        Assert.That(await DevicesOfRuns(), Is.EqualTo("gpu"));
     }
 
     [Test]
@@ -1567,7 +1574,7 @@ public class BlenderRunnerTests
         var runner = RunnerFor($"echo $ISR_DEVICE >> '{Runs}'; echo no such piece; exit 1");
 
         Assert.That(async () => await runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), CancellationToken.None), Throws.InvalidOperationException);
-        Assert.That(await File.ReadAllLinesAsync(Runs), Has.Length.EqualTo(1));
+        Assert.That(await DevicesOfRuns(), Is.EqualTo("auto"));
     }
 
     [TestCase(null, "auto")]
