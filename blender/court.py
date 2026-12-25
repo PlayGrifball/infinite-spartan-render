@@ -846,17 +846,23 @@ def wear_the_rocks():
     return worn
 
 
+def the_games_own(graph, glowing):
+    """The material Ekur builds of the game's, with its glow (`glowing`: blendfile.glow_in_full's groups)."""
+    made_before = graph in graphs
+    material = graph_material(graph)
+    if not made_before:
+        # (one that gives off no light in the game may have a glow in its graph: forge.UNLIT)
+        blendfile.glow_in_full(material.node_tree, graph.strength if graph.glow else 0.0, glowing)
+    return material
+
+
 def wear_the_games_own():
-    """For a Blender file: every piece wears the material Ekur builds of the game's (graph_material) as it is. The GLB has pictures baked from those in their place, which lose what is fine in them."""
+    """For a Blender file: every piece wears the material Ekur builds of the game's (graph_material) as it is.
+    The GLB has pictures baked from those in their place, which lose what is fine in them."""
     worn, glowing = 0, {}
     for skin in materials.skins.values():
         for slot, painted_with in skin.paints.items():
-            made_before = painted_with.graph in graphs
-            material = graph_material(painted_with.graph)
-            # (one that gives off no light in the game may have a glow in its graph: forge.UNLIT)
-            strength = painted_with.graph.strength * blendfile.GLOW_REACH if painted_with.graph.glow else 0.0
-            if not made_before:
-                blendfile.glow_in_full(material.node_tree, strength, glowing)
+            material = the_games_own(painted_with.graph, glowing)
             for instance in skin.instances:
                 # What Ekur's Forge map import has the materials read
                 if "UV1" in instance.data.uv_layers:

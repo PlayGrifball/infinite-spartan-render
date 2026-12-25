@@ -85,6 +85,16 @@ def draw(material, layer, colour, images):
     material.surface_render_method = "BLENDED"
 
 
+def sheets(stream, uris, placed):
+    """What there is to draw of the streaks: (the placed effect, a layer, its colour, its pictures) each. A layer that is black, or
+    without its material or a picture, is not."""
+    for one in (p for p in placed if p["effect"] == STREAM):
+        for layer in stream["layers"]:
+            colour, wanted = one.get(layer["color"]), [uris.get(str(i)) for i in layer["pictures"][:SECOND_ALPHA + 1]]
+            if colour and max(colour) > 0 and layer.get("material") and all(wanted):
+                yield one, layer, colour, wanted
+
+
 def add_streams(bpy, collection, around, placed, load, through):
     """Puts the streaks of the map's waterfalls in the file: `placed` its effects (effects.placed), `load(uri, linear)` a picture of the
     environment's, `through` what the haze leaves of their light. How many sheets."""
@@ -96,26 +106,22 @@ def add_streams(bpy, collection, around, placed, load, through):
     uris = {**{str(k): beam.get(name) for k, name in (stream.get("beamPictures") or {}).items()}, **(effects.get("modelPictures") or {})}
     points, uvs, triangles = geometry(stream["mesh"])
     count = 0
-    for one in (p for p in placed if p["effect"] == STREAM):
-        for k, layer in enumerate(stream["layers"]):
-            colour, wanted = one.get(layer["color"]), [uris.get(str(i)) for i in layer["pictures"][:SECOND_ALPHA + 1]]
-            if not colour or not max(colour) > 0 or not layer.get("material") or not all(wanted):
-                continue
-            name = f"waterfall {count}"
-            material = bpy.data.materials.new(name)
-            material.use_nodes = True
-            strength = function_at(layer["intensity"], FROM_AFAR) * layer["alpha"] * function_at(layer["alpha2"], FROM_AFAR) * through * REACH
-            draw(material, layer, [c * strength for c in colour], [load(uri, i == LINEAR) for i, uri in enumerate(wanted)])
-            mesh = bpy.data.meshes.new(name)
-            mesh.from_pydata([(x, -z, y) for x, y, z in stands(points, layer, one, effects["unitMeters"]).tolist()], [], triangles.tolist())
-            corners = uvs[triangles.ravel()]
-            # (Blender's v runs up)
-            mesh.uv_layers.new(name="UVMap").data.foreach_set("uv", numpy.stack([corners[:, 0], 1.0 - corners[:, 1]], axis=1).ravel())
-            mesh.materials.append(material)
-            obj = bpy.data.objects.new(name, mesh)
-            obj.visible_shadow = False
-            collection.objects.link(obj)
-            count += 1
+    for one, layer, colour, wanted in sheets(stream, uris, placed):
+        name = f"waterfall {count}"
+        material = bpy.data.materials.new(name)
+        material.use_nodes = True
+        strength = function_at(layer["intensity"], FROM_AFAR) * layer["alpha"] * function_at(layer["alpha2"], FROM_AFAR) * through * REACH
+        draw(material, layer, [c * strength for c in colour], [load(uri, i == LINEAR) for i, uri in enumerate(wanted)])
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(x, -z, y) for x, y, z in stands(points, layer, one, effects["unitMeters"]).tolist()], [], triangles.tolist())
+        corners = uvs[triangles.ravel()]
+        # (Blender's v runs up)
+        mesh.uv_layers.new(name="UVMap").data.foreach_set("uv", numpy.stack([corners[:, 0], 1.0 - corners[:, 1]], axis=1).ravel())
+        mesh.materials.append(material)
+        obj = bpy.data.objects.new(name, mesh)
+        obj.visible_shadow = False
+        collection.objects.link(obj)
+        count += 1
     return count
 
 

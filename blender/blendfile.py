@@ -11,21 +11,21 @@ import numpy
 import gamesky
 
 SUN, SKY = "sun", "sky"
-# A Principled BSDF's inputs: its colour, and how strongly it glows
-COLOUR, STRENGTH = "Base Color", "Emission Strength"
+# A Principled BSDF's inputs: its colour, its glow's, and how strong that is
+COLOUR, GLOW, STRENGTH = "Base Color", "Emission Color", "Emission Strength"
 # A sun lamp of a map whose own is not known, in watts a square metre, and the angle the real one fills, in radians
 SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
 # The largest side of a picture in the file
 PICTURE_SIDE = 1024
 # FITTED on the game's own pictures of a court, whose light probes the file has not: how much of the sky's light reaches a surface that
 # faces up, how much less one that faces to a side, and how much of the sun's
-SKY_REACH, SIDE_REACH, SUN_REACH = 0.17, 0.5, 0.6
+SKY_REACH, SIDE_REACH, SUN_REACH = 0.12, 0.5, 0.6
 # FITTED on the same pictures: how much of the haze's light there is, and how many times its deep colour a water gives off (the
 # game's caustics and shallows are not in the file)
 HAZE_REACH, WATER_REACH = 0.6, (1.7, 3.2, 3.8)
-# FITTED on the same pictures: how much of its light a glowing line shows. The view's curves take each colour by itself, which turns
-# a bright cyan white where the game's grade keeps it cyan
-GLOW_REACH = 0.45
+# FITTED on the same pictures: the most of a colour a glowing line gives off. The view's curves take each colour by itself, which
+# turns a bright cyan white where the game's grade keeps it cyan
+MOST_GLOW = 4.6
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
 # How wide the sky's light from above comes from, in radians
@@ -64,8 +64,9 @@ def pack(images, side=PICTURE_SIDE):
 
 
 def glow_in_full(tree, strength, made):
-    """Gives a graph's glow back what the bake has it without (forge.Graph.strength): a picture holds no more than 1. The materials
-    share Ekur's group, so each strength gets a copy of it (`made`: those there are, by group and strength)."""
+    """Gives a graph's glow back what the bake has it without (forge.Graph.strength): a picture holds no more than 1. What glows
+    faintly does as in the game, and nothing more than MOST_GLOW, in its own hue. The materials share Ekur's
+    group, so each strength gets a copy of it (`made`: those there are, by group and strength)."""
     for node in list(tree.nodes):
         if node.type == "GROUP" and node.node_tree and any(inner.type == "BSDF_PRINCIPLED" for inner in node.node_tree.nodes):
             key = node.node_tree.name, strength
@@ -74,13 +75,32 @@ def glow_in_full(tree, strength, made):
                 glow_in_full(made[key], strength, made)
             node.node_tree = made[key]
         elif node.type == "BSDF_PRINCIPLED":
-            own = node.inputs[STRENGTH]
-            times = tree.nodes.new("ShaderNodeMath")
-            times.operation = "MULTIPLY"
-            times.inputs[0].default_value, times.inputs[1].default_value = own.default_value, strength
-            for link in list(own.links):
-                tree.links.new(link.from_socket, times.inputs[0])
-            tree.links.new(times.outputs[0], own)
+            _held_glow(tree, node, strength)
+
+
+def _held_glow(tree, shader, strength):
+    """Multiplies the strength of a shader's glow, up to where its strongest colour is MOST_GLOW."""
+    def maths(operation, first, second):
+        made = tree.nodes.new("ShaderNodeMath")
+        made.operation = operation
+        for value, socket in zip((first, second), made.inputs):
+            if isinstance(value, (int, float)):
+                socket.default_value = value
+            else:
+                tree.links.new(value, socket)
+        return made.outputs[0]
+
+    own, colour = shader.inputs[STRENGTH], shader.inputs[GLOW]
+    whole = maths("MULTIPLY", own.links[0].from_socket if own.links else own.default_value, strength)
+    if colour.links:
+        parts = tree.nodes.new("ShaderNodeSeparateColor")
+        tree.links.new(colour.links[0].from_socket, parts.inputs[0])
+        brightest = maths("MAXIMUM", maths("MAXIMUM", parts.outputs[0], parts.outputs[1]), parts.outputs[2])
+    else:
+        brightest = max(colour.default_value[:3])
+    # (what gives off nothing is divided by next to nothing, not by 0)
+    whole = maths("MINIMUM", whole, maths("DIVIDE", MOST_GLOW, maths("MAXIMUM", brightest, 1e-4)))
+    tree.links.new(whole, own)
 
 
 def ramp(tree, at, colours):
@@ -139,14 +159,14 @@ def in_the_haze(bpy, shaders, haze):
     for tree, shader in shaders:
         node = tree.nodes.new("ShaderNodeGroup")
         node.node_tree = group
-        for name, socket in (("Color", COLOUR), ("Glow", "Emission Color"), ("Strength", STRENGTH)):
+        for name, socket in (("Color", COLOUR), ("Glow", GLOW), ("Strength", STRENGTH)):
             own = shader.inputs[socket]
             node.inputs[name].default_value = own.default_value
             for link in list(own.links):
                 tree.links.new(link.from_socket, node.inputs[name])
                 tree.links.remove(link)
         tree.links.new(node.outputs["Color"], shader.inputs[COLOUR])
-        tree.links.new(node.outputs["Glow"], shader.inputs["Emission Color"])
+        tree.links.new(node.outputs["Glow"], shader.inputs[GLOW])
         shader.inputs[STRENGTH].default_value = 1.0
     return len(shaders)
 

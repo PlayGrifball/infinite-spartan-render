@@ -227,6 +227,7 @@ def test_a_glow_is_given_back_once_however_many_materials_share_the_group():
         tree = Graph()
         shader = tree.node("principled")
         shader.type, shader.inputs["Emission Strength"].default_value = "BSDF_PRINCIPLED", 0.5
+        shader.inputs["Emission Color"].default_value = (0.1, 0.5, 0.2, 1.0)
         nodes = Things([shader])
         nodes.new = tree.node
         tree.nodes, tree.name = nodes, "Ekur's"
@@ -239,6 +240,9 @@ def test_a_glow_is_given_back_once_however_many_materials_share_the_group():
     first, second, third = (tree.nodes[0].node_tree for tree in materials)
     assert first is second and first is not third and len(copies) == 2 and shared.joined == []
     for tree, strength in ((first, 50), (third, 12)):
-        (times,) = (node for node in tree.made if node.kind == "ShaderNodeMath")
-        assert [times.inputs[k].default_value for k in (0, 1)] == [0.5, strength]
-        assert tree.nodes[0].inputs["Emission Strength"].links[0].from_socket is times.outputs[0]
+        times, floor, most, held = (node for node in tree.made if node.kind == "ShaderNodeMath")
+        assert [times.inputs[k].default_value for k in (0, 1)] == pytest.approx([0.5, strength])
+        # Its strongest colour, 0.5, is no brighter than that
+        assert (floor.operation, floor.inputs[0].default_value, most.inputs[0].default_value) == ("MAXIMUM", 0.5, blendfile.MOST_GLOW)
+        assert held.operation == "MINIMUM" and [s.links[0].from_socket.node for s in held.inputs[:2]] == [times, most]
+        assert tree.nodes[0].inputs["Emission Strength"].links[0].from_socket is held.outputs[0]
