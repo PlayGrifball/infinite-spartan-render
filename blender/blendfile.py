@@ -12,6 +12,7 @@ import gamesky
 
 SUN, SKY = "sun", "sky"
 # A Principled BSDF's inputs: its colour, its glow's, and how strong that is
+GRIME = "Grime Norm Out"
 COLOUR, GLOW, STRENGTH = "Base Color", "Emission Color", "Emission Strength"
 # A sun lamp of a map whose own is not known, in watts a square metre, and the angle the real one fills, in radians
 SUN_STRENGTH, SUN_ANGLE = 4.0, 0.00918
@@ -29,7 +30,7 @@ MOST_GLOW = 4.6
 # FITTED on the same pictures: how much of the mirrored sky's light there is, a colour
 MIRROR_REACH = (1.3, 1.33, 1.65)
 # FITTED on the same pictures: how much deeper the lines in a block's surface are lit than Blender lights them
-DEPTH = 2.0
+DEPTH = 1.6
 # The glare around the sun is no brighter in the picture than this: the lamp is the sun
 BRIGHTEST = 60.0
 # How wide the sky's light from above comes from, in radians
@@ -112,7 +113,7 @@ def deepen(trees):
     share are done once. How many."""
     done = {}
     for tree in trees:
-        for group in (node.node_tree for node in tree.nodes if node.type == "GROUP" and node.node_tree and "Grime Norm Out" in node.inputs):
+        for group in (node.node_tree for node in _layered(tree)):
             if group.name in done:
                 continue
             done[group.name] = group
@@ -127,26 +128,40 @@ def _reads(node):
     return node.type == "GROUP" and node.node_tree and any(inner.type == "UVMAP" for inner in node.node_tree.nodes)
 
 
+def _copied(tree, made):
+    """The copy of a node group, one however often it is asked for (`made`: those there are), and whether it is new."""
+    new = tree.name not in made
+    if new:
+        made[tree.name] = tree.copy()
+    return made[tree.name], new
+
+
+def _read_through(swatch, layer, made):
+    """A swatch's group, copied, with its pictures read through the UV layer `layer`."""
+    own, new = _copied(swatch, made)
+    for node in filter(_reads, own.nodes if new else ()):
+        node.node_tree, _ = _copied(node.node_tree, made)
+        for inner in node.node_tree.nodes:
+            if inner.type == "UVMAP":
+                inner.uv_map = layer
+    return own
+
+
+def _layered(tree):
+    """A tree's nodes that are Ekur's group of the layered materials."""
+    return [node for node in tree.nodes if node.type == "GROUP" and node.node_tree and GRIME in node.inputs]
+
+
 def grime_by_its_own(materials, layer):
     """Has the grime of every material read through the UV layer `layer`: the game lays it once over the whole of a piece (a tower's
     engraved panels are its), where Ekur repeats it as it does the swatches. How many materials."""
-    made, count = {}, 0
+    made, swatches = {}, []
     for material in materials:
-        given = [node.inputs["Grime Norm Out"].links for node in material.node_tree.nodes if node.type == "GROUP" and "Grime Norm Out" in node.inputs]
-        for link in [link for links in given for link in links if link.from_node.type == "GROUP"]:
-            swatch = link.from_node
-            if swatch.node_tree.name not in made:
-                own = made[swatch.node_tree.name] = swatch.node_tree.copy()
-                for node in filter(_reads, own.nodes):
-                    if layer not in made:
-                        made[layer] = node.node_tree.copy()
-                        for inner in made[layer].nodes:
-                            if inner.type == "UVMAP":
-                                inner.uv_map = layer
-                    node.node_tree = made[layer]
-            swatch.node_tree = made[swatch.node_tree.name]
-            count += 1
-    return count
+        for shader in _layered(material.node_tree):
+            swatches += [link.from_node for link in shader.inputs[GRIME].links if link.from_node.type == "GROUP"]
+    for swatch in swatches:
+        swatch.node_tree = _read_through(swatch.node_tree, layer, made)
+    return len(swatches)
 
 
 def with_layer(meshes, layer, otherwise):
