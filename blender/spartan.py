@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import tempfile
 import sys
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,11 +20,14 @@ import numpy
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent))
 import clips  # noqa: E402
 import coating as infinite_coating  # noqa: E402 - the loadout's coating is 'coating' below
+import fastmodel  # noqa: E402
 import floss  # noqa: E402
 import fparms  # noqa: E402
+import gpubake  # noqa: E402
 import lite  # noqa: E402
 import post  # noqa: E402
 import rig  # noqa: E402
+import telemetry  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
 WEAPONS = Path(os.environ.get("ISR_WEAPONS") or Path(sys.argv[sys.argv.index("--python") + 1]).resolve().parent / "weapons.json")
@@ -40,14 +42,7 @@ OWN_CLIPS = clips.own_clips()
 MOD = "bl_ext.user_default.ekur"
 HASHED = re.compile(r"-?\d+_-?\d+_-?\d+(\.\d+)?")
 
-_t0 = _last = time.monotonic()
-
-
-def phase(name):
-    global _last
-    now = time.monotonic()
-    print(f"ISR_PHASE {name} {now - _last:.2f}", flush=True)
-    _last = now
+phase = telemetry.Phases(lambda: bpy.data.images)
 
 
 loadout_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
@@ -83,6 +78,8 @@ first_person = output == "glb" and loadout.get("Size") == fparms.SIZE
 
 addon_utils.enable(MOD, default_set=True)
 bpy.context.preferences.addons[MOD].preferences.data_folder = DATA
+fastmodel.install(*(getattr(importlib.import_module(f"{MOD}.src.{module}"), name) for module, name in (
+    ("model.importer.model_importer", "ModelImporter"), ("model.uv_buffer", "UVBuffer"), ("exceptions", "IncorrectStrideValue"))))
 ext = Path(bpy.utils.extension_path_user(MOD, create=True)) / "regions_and_permutations.json"
 if not ext.exists():
     shutil.copy(f"{EKUR_ASSETS}/regions_and_permutations.json", ext)
@@ -664,12 +661,18 @@ def unwrap(obj):
 
 def bake_object(obj, passes, size, images):
     unwrap(obj)
-    rig.bake_alone(bpy.data.objects, obj, lambda: bake_passes(obj, passes, size, images))
+    bake_passes(obj, passes, size, images)
+    rig.release_pictures(bpy.data.images)
 
 
 def bake_passes(obj, passes, size, images):
     mats = [s.material for s in obj.material_slots if s.material]
-    for key, bake_type, space in passes:
+    with gpubake.Bakes(bpy, obj, [m.node_tree for m in mats], [name for _, name, _ in passes]) as bakes:
+        bake_each(obj, passes, size, images, mats, bakes)
+
+
+def bake_each(obj, passes, size, images, mats, bakes):
+    for key, name, space in passes:
         img = bpy.data.images.new(f"{obj.name}_{key}", size, size, alpha=False)
         img.colorspace_settings.name = space
         images[key] = img
@@ -679,15 +682,7 @@ def bake_passes(obj, passes, size, images):
             node.image = img
             temp.append((m, node))
             m.node_tree.nodes.active = node
-        kwargs = {"pass_filter": {"COLOR"}} if bake_type == "DIFFUSE" else {}
-        # The colour pass of a metal is black: bake its base colour, with metal off for that pass. Blender has no
-        # metallic pass: the metal pass is an emission bake of each shader's Metallic.
-        trees = [m.node_tree for m in mats]
-        restore = rig.metal_off(trees) if bake_type == "DIFFUSE" else rig.metallic_as_emission(trees) if key == "metal" else (lambda: None)
-        try:
-            bpy.ops.object.bake(type=bake_type, margin=8, margin_type="EXTEND", **kwargs)
-        finally:
-            restore()
+        bakes.bake(name, img, 8)
         phase("bake")
         for m, node in temp:
             m.node_tree.nodes.remove(node)
@@ -727,8 +722,8 @@ def bake_to_plain_materials(size):
     sc.cycles.device = "CPU"
     sc.cycles.samples = 1
     sc.cycles.use_denoising = False
-    passes = (("color", "DIFFUSE", "sRGB"), ("rough", "ROUGHNESS", "Non-Color"), ("normal", "NORMAL", "Non-Color"), ("emit", "EMIT", "sRGB"),
-              ("metal", "EMIT", "Non-Color"))
+    passes = (("color", "colour", "sRGB"), ("rough", "rough", "Non-Color"), ("normal", "normal", "Non-Color"), ("emit", "glow", "sRGB"),
+              ("metal", "metal", "Non-Color"))
     body_height = extent([x for x in keep if x not in weapon_of])
     for obj in keep:
         if rig.blade_only(obj.material_slots, blades):
@@ -859,7 +854,7 @@ def optimize_lite(path):
     target = path + ".optimized"
     phone = post.phone_path(path)
     files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
-    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
+    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False, env=rig.with_threads(os.environ, sc.render.threads))  # NOSONAR: our own script, fixed arguments
     for line in post.run_step(run, [NODE, str(LITE_STEP), path, target, "--phone", phone], target, files, "ISR_LITE", phone=phone):
         print(line, flush=True)
 
@@ -870,7 +865,7 @@ PICTURES_STEP = LITE_STEP.with_name("pictures.mjs")
 def pack_pictures(paths):
     """The written models' PNG pictures as lossless WebP (optimize/pictures.mjs, post.pack_pictures)."""
     files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=os.replace, remove=lambda p: Path(p).unlink(missing_ok=True))
-    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
+    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=post.SECONDS, check=False, env=rig.with_threads(os.environ, sc.render.threads))  # NOSONAR: our own script, fixed arguments
     for line in post.pack_pictures(run, [NODE, str(PICTURES_STEP)], paths, files):
         print(line, flush=True)
     phase("pictures")
@@ -941,10 +936,7 @@ w = bpy.data.worlds.new("w")
 w.use_nodes = True
 w.node_tree.nodes["Background"].inputs[0].default_value = (0.3, 0.3, 0.32, 1)
 sc.world = w
-sc.render.engine = "CYCLES"
-sc.cycles.device = "CPU"
-sc.cycles.samples = 128 if full else 48
-sc.cycles.use_denoising = True
+gpubake.picture_engine(bpy, sc, full)
 scale = 3 if full else 1
 sc.render.resolution_x = 700 * scale
 sc.render.film_transparent = True

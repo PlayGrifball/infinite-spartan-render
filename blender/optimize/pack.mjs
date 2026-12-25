@@ -17,6 +17,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
+import { kept } from './kept.mjs';
 
 const MESHOPT = 'EXT_meshopt_compression';
 const WEBP = 'EXT_texture_webp';
@@ -29,8 +30,8 @@ const COMPONENTS = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 export const TEXCOORD_STEP_BITS = 16;
 /** The largest whole number of steps the filter's 24-bit signed mantissa holds. */
 const LARGEST_MANTISSA = 2 ** 23 - 1;
-/** How many pictures are encoded at once. */
-const AT_ONCE = 4;
+/** How many pictures are encoded at once: as many as Node's pool has threads (the scripts give it the container's CPUs). */
+const AT_ONCE = Number(process.env.UV_THREADPOOL_SIZE) || 4;
 /** WebP's effort (0 to 6): the last levels take most of the time for the last percent. */
 const EFFORT = 4;
 
@@ -69,8 +70,10 @@ export function packCoordinates(floats) {
 export async function losslessWebp(png, effort = EFFORT) {
   const BITS_AT = 24; // in a PNG's header
   if (png[BITS_AT] > 8) return null;
-  const webp = await sharp(png).webp({ lossless: true, exact: true, effort }).toBuffer().catch(() => null);
-  return webp && webp.length < png.length ? webp : null;
+  return kept(png, `webp ${effort}`, async () => {
+    const webp = await sharp(png).webp({ lossless: true, exact: true, effort }).toBuffer().catch(() => null);
+    return webp && webp.length < png.length ? webp : null;
+  });
 }
 
 /** Reads a file's buffer views and accessors as they are stored: a filtered view's words before its filter, so that

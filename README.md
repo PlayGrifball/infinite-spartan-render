@@ -1172,12 +1172,20 @@ read leaves the court without it.
 
 ## Settings (`Render:` section / `Render__X` environment)
 
-`BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/playerclips.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `MaxConcurrentJobs` (1; a
+`BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/playerclips.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `Device` (`auto`; see below), `MaxConcurrentJobs` (1; a
 render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMinute` (60 per address; more gets 429),
 `CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
 `BodiesPath` (`/app/blender/bodies.json`), and the courts' limits `CourtMaxRadius` (1000), `CourtMaxObjects` (10000),
 `CourtMaxPictures` (1000), `CourtMaxMegapixels` (512), `CourtTimeoutSeconds` (1800), `CourtMaxQueued` (2) and
 `CourtMaxUploads` (2): see Courts.
+
+**`Device`: a graphics card or the CPU.** `cpu` has Cycles bake every texture and draw the still pictures, as ever. `gpu` has Eevee
+do it with the ordinary graphics driver (`/dev/dri`; no ROCm or CUDA): a bake is then a picture of the mesh laid out by its
+unwrap (`blender/gpubake.py`). `auto` takes the card when the container has one it may open, and makes a run that died on
+it once more on the CPU; `gpu` fails without one. Baked by the CPU whatever the setting: the surface directions (normal
+maps), and a material that reads more than its texture coordinates or lets something show through. The still pictures
+look a little different from the two. A container gets the card from a device plugin (`/dev/dri/renderD128`) and needs the
+device's group (`supplementalGroups`).
 
 Jobs are held in memory: after a restart an unfinished job answers 404 and the client posts the loadout again (finished
 results are still in the cache). A render that cannot load all its materials fails rather than being cached degraded.
@@ -1197,7 +1205,7 @@ Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
 - **Swagger**: `/swagger` (OpenAPI 3.2 at `/swagger/v1/swagger.json`).
 - **Health**: `/health/live` runs no checks; `/health/ready` checks that Blender, the mounted data (`Render:DataDirectory`) and a writable cache are there.
-- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`, an animation export's `kind` = `animations`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it); the same stages are events on the `render` span; each render is one `render` span, each court export one `court` span.
+- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`, an animation export's `kind` = `animations`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it), `spartan_render.phase_memory` (bytes, Blender's highest memory within a stage), `spartan_render.phase_pictures` (bytes, what of it is pictures) and `spartan_render.phase_card_memory` (bytes, the graphics card's memory in use), each by `phase` and `output`, `spartan_render.bake_duration` (seconds a texture, by `device`: gpu or cpu, `pass`, `side` and `output`) and `spartan_render.bake_part_duration` (what a bake on the card went into, by `part`: mesh, draw, read, margin, store); the same stages, with their memory, are events on the `render` span, which carries the run's highest memory and its stage (`render.memory.peak`, `render.memory.peak_phase`); each Blender run ends in one log line with all of it; each render is one `render` span, each court export one `court` span.
 - **Client address**: behind a proxy, set `ForwardedHeaders:KnownIPNetworks` (or `KnownProxies`, `ForwardedForHeaderName`) so the submit rate limit counts real clients.
 - **Helm chart**: `charts/infinite-spartan-render` (one replica, Recreate, read-only root, the game data PVC mounted read-only at `/data`, a cache PVC, NetworkPolicy, Traefik IngressRoute, PrometheusRule). CI lints, unit-tests and schema-checks it.
 - **Integration tests** (`TestCategory=Integration`: real Blender and Ekur renders against the game data) run in CI only when asked, because their runner is heavy and competes with the running service for memory: add the `integration` label to a pull request (it then runs on each push while the label is on), or start the `CI` workflow by hand (Actions > CI > Run workflow, with an optional ref). They do not run on a plain push to a pull request or on a push to main; the unit tests, the image build and the analysis run on every push as before.

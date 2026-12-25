@@ -25,6 +25,10 @@ cache:
 # The service's own settings (Render__* in the app).
 render:
   maxConcurrentJobs: 1
+  # What bakes textures and draws the still pictures: auto (the graphics card when the pod has one, else the CPU; a render
+  # that dies on the card is made again on the CPU), gpu (a render fails without one) or cpu. A pod gets a card through
+  # resources (a device plugin's /dev/dri) and podSecurityContext.supplementalGroups (the device's group).
+  device: auto
   maxQueued: 20
   # Submissions per client address per minute (429 above it).
   submitsPerMinute: 60

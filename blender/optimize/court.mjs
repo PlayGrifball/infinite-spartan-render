@@ -15,6 +15,7 @@ import sharp from 'sharp';
 import { HARD_LIGHT, INFINITE_COATING, mergePrimitives, PHONE_ENVIRONMENT, ROCK } from './extensions.mjs';
 import { GLASS, GlassExtension } from './glass.mjs';
 import { FAR_METERS, io, optimize, PHONE_SIDE } from './optimize.mjs';
+import { kept } from './kept.mjs';
 import { losslessWebp, mapSome, pack } from './pack.mjs';
 import { shrinkPictures } from './phone.mjs';
 
@@ -134,7 +135,7 @@ export async function coatingJpegs(document) {
   const saved = await mapSome([...pictures].filter((texture) => texture.getMimeType() === 'image/png'), async (texture) => {
     const png = Buffer.from(texture.getImage()), webp = await losslessWebp(png);
     if (!webp || !(await sharp(png).stats()).isOpaque) return 0;
-    const jpeg = await sharp(png).removeAlpha().jpeg({ quality: COATING_JPEG_QUALITY, chromaSubsampling: '4:4:4', mozjpeg: true }).toBuffer();
+    const jpeg = await kept(png, `jpeg ${COATING_JPEG_QUALITY}`, () => sharp(png).removeAlpha().jpeg({ quality: COATING_JPEG_QUALITY, chromaSubsampling: '4:4:4', mozjpeg: true }).toBuffer());
     if (jpeg.length >= webp.length) return 0;
     texture.setImage(new Uint8Array(jpeg)).setMimeType('image/jpeg');
     return webp.length - jpeg.length;

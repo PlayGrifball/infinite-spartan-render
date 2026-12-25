@@ -1636,3 +1636,165 @@ def test_a_texture_read_through_a_named_uv_layer_is_fed_by_a_uv_map_node():
 
     assert (uv.kind, uv.uv_map) == ("ShaderNodeUVMap", "bake")
     assert links == [("uv-out", "vector-in")]
+
+
+class Output:
+    def __init__(self, node, name):
+        self.node, self.name, self.default_value = node, name, 0.0
+
+
+class ShaderNodes(list):
+    """Makes the nodes a material's switch is wired of."""
+    KINDS = {"ShaderNodeValue": ([], ["Value"]), "ShaderNodeMath": (["A", "B", "C"], ["Value"]), "ShaderNodeVectorMath": (["A", "B", "C", "Scale"], ["Vector", "Value"]),
+             "ShaderNodeCombineColor": (["Red", "Green", "Blue"], ["Color"]), "ShaderNodeSeparateColor": (["Color"], ["Red", "Green", "Blue"])}
+
+    def new(self, kind):
+        inputs, outputs = self.KINDS[kind]
+        made = SimpleNamespace(type=kind, operation=None)
+        vector = kind == "ShaderNodeVectorMath"
+        made.inputs = Inputs((n, Sock((0.0, 0.0, 0.0) if vector and n != "Scale" else 0.0)) for n in inputs)
+        made.outputs = [Output(made, n) for n in outputs]
+        self.append(made)
+        return made
+
+    def remove(self, node):
+        # Blender drops a removed node's links with it
+        super().remove(node)
+        ends = [*node.inputs, *node.outputs]
+        self.links[:] = [link for link in self.links if not any(link.from_socket is x or link.to_socket is x for x in ends)]
+
+
+class Inputs(dict):
+    """Sockets by name or by place, as Blender's are."""
+
+    def __getitem__(self, key):
+        return list(self.values())[key] if isinstance(key, int) else super().__getitem__(key)
+
+    def __iter__(self):
+        return iter(self.values())
+
+
+class ShaderTree:
+    def __init__(self, *nodes):
+        self.nodes, self.links = ShaderNodes(nodes), FakeLinks()
+        self.nodes.links = self.links
+
+    def value(self, socket):
+        source = next((link.from_socket for link in self.links if link.to_socket is socket), None)
+        return socket.default_value if source is None else self.given(source)
+
+    def given(self, out):
+        if not isinstance(out, Output) or out.node.type == "ShaderNodeValue":
+            return out.default_value
+        node, terms = out.node, [self.value(s) for s in out.node.inputs]
+        if node.type == "ShaderNodeSeparateColor":
+            return terms[0][["Red", "Green", "Blue"].index(out.name)]
+        if node.type == "ShaderNodeCombineColor":
+            return tuple(terms)
+        if node.operation == "SCALE":
+            return tuple(x * terms[3] for x in terms[0][:3])
+        if node.operation == "ADD":
+            return tuple(a + b for a, b in zip(terms[0], terms[1]))
+        return terms[0] * terms[1] + (terms[2] if node.operation == "MULTIPLY_ADD" else 0)
+
+
+def shader(alpha=0.5, wear=None):
+    values = {"Base Color": (0.8, 0.4, 0.2, 1.0), "Metallic": 0.25, "Roughness": 0.5, "Emission Color": (0.1, 0.2, 0.3, 1.0), "Emission Strength": 2.0, "Alpha": alpha,
+              "Specular IOR Level": 0.5}
+    bsdf = SimpleNamespace(type="BSDF_PRINCIPLED", inputs=Inputs((name, Sock(value)) for name, value in values.items()))
+    tree = ShaderTree(bsdf)
+    for name in ("Base Color", "Emission Strength", "Alpha"):
+        tree.links.new(Sock(values[name]), bsdf.inputs[name])
+        bsdf.inputs[name].default_value = 0.0
+    if wear:
+        out = Sock(wear)
+        out.name = "ASG Texture"
+        tree.nodes.append(SimpleNamespace(type="GROUP_INPUT", outputs=[out]))
+    return tree, bsdf
+
+
+PASSES_SHOWN = {
+    "colour": tuple(x * 0.5 * (1 - rig.MIRROR_TAKES * 0.5) for x in (0.8, 0.4, 0.2)),
+    "rough": (0.5, 0.5, 0.5),
+    "metal": (0.125, 0.125, 0.125),
+    "surface": (0.45, 0.25, 0.125),
+    "glow": (0.1, 0.2, 0.3),
+}
+
+
+def test_a_material_wired_once_shows_each_of_its_passes_by_numbers_and_is_put_back():
+    tree, bsdf = shader(wear=(0.9, 0.0, 0.0))
+    before, links = list(tree.nodes), [(l.from_socket, l.to_socket) for l in tree.links]
+
+    shown = rig.Shown([tree], list(PASSES_SHOWN))
+    wired = len(tree.nodes), len(tree.links)
+    for name, colour in PASSES_SHOWN.items():
+        shown.show(name)
+        assert tree.value(bsdf.inputs["Emission Color"]) == pytest.approx(colour), name
+        assert (tree.value(bsdf.inputs["Emission Strength"]), tree.value(bsdf.inputs["Alpha"])) == (1.0, 1.0), "drawn whole: one sample of what shows through is noise"
+    assert (len(tree.nodes), len(tree.links)) == wired, "another pass is no other shader"
+
+    shown.back()
+    assert list(tree.nodes) == before
+    assert sorted(map(id, sum(((l.from_socket, l.to_socket) for l in tree.links), ()))) == sorted(map(id, sum(links, ())))
+    assert tree.value(bsdf.inputs["Alpha"]) == pytest.approx(0.5)
+
+
+def test_a_material_without_a_wear_picture_is_darkened_nowhere():
+    tree, bsdf = shader(alpha=1.0)
+    shown = rig.Shown([tree], ["surface"])
+    shown.show("surface")
+    assert tree.value(bsdf.inputs["Emission Color"]) == pytest.approx((1.0, 0.5, 0.25))
+
+
+@pytest.mark.parametrize(("kind", "alpha", "through"), [(None, 1.0, False), (None, 0.4, True), ("GROUP_INPUT", 1.0, True), ("TEX_IMAGE", 1.0, True), ("MATH", 1.0, False)])
+def test_a_decal_is_told_from_armour_that_works_its_own_alpha_out(kind, alpha, through):
+    bsdf = SimpleNamespace(type="BSDF_PRINCIPLED", inputs={"Alpha": Sock(alpha)})
+    tree = SimpleNamespace(nodes=[bsdf], links=FakeLinks())
+    if kind:
+        tree.links.append(SimpleNamespace(from_node=SimpleNamespace(type=kind), from_socket=Sock(1.0), to_socket=bsdf.inputs["Alpha"]))
+    assert rig.see_through(tree) is through
+
+
+class Picture:
+    def __init__(self, side, source="FILE", has_data=True, is_dirty=False, packed_file=None, is_float=False):
+        self.source, self.has_data, self.is_dirty, self.packed_file, self.is_float = source, has_data, is_dirty, packed_file, is_float
+        self.side, self.freed = side, []
+
+    @property
+    def size(self):
+        assert self.has_data, "asking for the size would read it again"
+        return self.side, self.side
+
+    def gl_free(self):
+        self.freed.append("card")
+
+    def buffers_free(self):
+        self.freed.append("memory")
+
+
+def test_the_game_s_pictures_are_let_go_of_once_they_take_too_much():
+    read, deep = Picture(1024), Picture(1024, is_float=True)
+    ours = [Picture(1024, source="GENERATED"), Picture(1024, is_dirty=True), Picture(1024, packed_file="png")]
+    unread = Picture(1024, has_data=False)
+    pictures = [read, deep, *ours, unread]
+    held = 1024 * 1024 * (4 + 16)
+
+    assert rig.release_pictures(pictures, keep=held) == 0
+    assert not read.freed
+
+    assert rig.release_pictures(pictures, keep=held - 1) == held
+    assert read.freed == deep.freed == ["card", "memory"]
+    assert not any(x.freed for x in [*ours, unread]), "what was made here has no file to be read from again"
+
+
+@pytest.mark.parametrize(("cpus", "threads"), [(8, "8"), (64, "16")])
+def test_pictures_are_encoded_on_the_container_s_cpus(cpus, threads):
+    given = {"HOME": "/work"}
+    assert rig.with_threads(given, cpus) == {"HOME": "/work", "UV_THREADPOOL_SIZE": threads}
+    assert given == {"HOME": "/work"}
+
+
+def test_without_a_limit_the_machine_s_cpus_are_taken(monkeypatch):
+    monkeypatch.setattr(rig.os, "cpu_count", lambda: None)
+    assert rig.with_threads({}, None) == {"UV_THREADPOOL_SIZE": "4"}

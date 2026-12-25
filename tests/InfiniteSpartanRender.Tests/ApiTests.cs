@@ -1518,7 +1518,7 @@ public class BlenderRunnerTests
         Assert.That(File.Exists(lite), Is.True);
     }
 
-    private BlenderRunner RunnerFor(string script, int timeoutSeconds = 30, string cache = "/cache", string? data = null)
+    private BlenderRunner RunnerFor(string script, int timeoutSeconds = 30, string cache = "/cache", string? data = null, string device = RenderDevice.Auto)
     {
         data ??= Directory.CreateDirectory(Path.Combine(_dir, "empty-data")).FullName;
         var path = Path.Combine(_dir, "blender");
@@ -1531,9 +1531,62 @@ public class BlenderRunnerTests
             DataDirectory = data,
             WorkDirectory = Path.Combine(_dir, "work"),
             TimeoutSeconds = timeoutSeconds,
+            Device = device,
         });
         return new BlenderRunner(options, new GameData(options));
     }
+
+    // Blender with a graphics driver that kills it: it writes its picture on the CPU alone, and each run's device to a file
+    private string DiesOnTheCard => $"for last; do :; done; echo $ISR_DEVICE >> '{Runs}'; [ \"$ISR_DEVICE\" = cpu ] && echo done > \"$last\" && exit 0; echo ISR_GPU starting; exit 139";
+
+    private string Runs => Path.Combine(_dir, "runs.txt");
+
+    // The devices the runs were told to use, in order
+    private async Task<string> DevicesOfRuns() => string.Join(' ', await File.ReadAllLinesAsync(Runs));
+
+    [Test]
+    public async Task ARunThatDiesOnTheGraphicsCard_IsMadeAgainOnTheCpu()
+    {
+        var output = Path.Combine(_dir, "out.png");
+
+        await RunnerFor(DiesOnTheCard).RunAsync(Mark7, output, CancellationToken.None);
+
+        var devices = await DevicesOfRuns();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(output), Is.True);
+            Assert.That(devices, Is.EqualTo("auto cpu"));
+        }
+    }
+
+    [Test]
+    public async Task ToldToUseTheGraphicsCard_ARunThatDiesOnItFails()
+    {
+        var runner = RunnerFor(DiesOnTheCard, device: RenderDevice.Gpu);
+
+        Assert.That(async () => await runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), CancellationToken.None), Throws.InvalidOperationException.With.Message.Contains("139"));
+        Assert.That(await DevicesOfRuns(), Is.EqualTo("gpu"));
+    }
+
+    [Test]
+    public async Task ARunThatFailsWithoutAGraphicsCard_IsNotMadeTwice()
+    {
+        var runner = RunnerFor($"echo $ISR_DEVICE >> '{Runs}'; echo no such piece; exit 1");
+
+        Assert.That(async () => await runner.RunAsync(Mark7, Path.Combine(_dir, "out.png"), CancellationToken.None), Throws.InvalidOperationException);
+        Assert.That(await DevicesOfRuns(), Is.EqualTo("auto"));
+    }
+
+    [TestCase(null, "auto")]
+    [TestCase("", "auto")]
+    [TestCase(" GPU ", "gpu")]
+    [TestCase("cpu", "cpu")]
+    public void TheDevice_IsReadWithoutCase_AndIsAutoWhenLeftOut(string? value, string device)
+        => Assert.That(RenderDevice.Parse(value), Is.EqualTo(device));
+
+    [Test]
+    public void ADeviceThatIsNone_IsAnError()
+        => Assert.That(() => RenderDevice.Parse("cuda"), Throws.InvalidOperationException.With.Message.Contains("cuda"));
 
     private static Loadout Mark7 => new() { Core = "Mark VII" };
 

@@ -60,6 +60,21 @@ tests:
           path: "spec.template.spec.containers[0].env"
           content: { name: Render__MaxQueued, value: "5" }
 
+  - it: bakes and draws on a graphics card when there is one, and on what is asked for
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: Render__Device, value: "auto" }
+
+  - it: can be kept on the CPU
+    template: templates/deployment.yaml
+    set: { render.device: cpu }
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: Render__Device, value: "cpu" }
+
   - it: leaves OpenTelemetry out when telemetry is off
     template: templates/deployment.yaml
     set:

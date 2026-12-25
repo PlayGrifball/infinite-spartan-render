@@ -50,6 +50,9 @@ public sealed class RenderOptions
     // Each core's body types and prosthetics: the pieces its theme puts in place of the base body.
     public string BodiesPath { get; set; } = "/app/blender/bodies.json";
     public string WorkDirectory { get; set; } = "/tmp/render";
+    // What bakes textures and draws the still pictures: "auto" (the graphics card when the container has one, else the CPU; a run
+    // that dies on the card is made again on the CPU), "gpu" (an error without one) or "cpu". gpubake.py reads it.
+    public string Device { get; set; } = RenderDevice.Auto;
     public int MaxConcurrentJobs { get; set; } = 1;
     public int MaxQueued { get; set; } = 20;
     // Callers that send their key in X-Api-Key are named in the telemetry; a key that matches none is refused (401), no key is allowed.
@@ -76,7 +79,24 @@ public sealed class RenderOptions
     public string[] Cores { get; set; } = ["Mark VII", "Mark V [B]", "Yoroi", "Eaglestrike", "Rakshasa", "Chimera", "Mirage IIC", "HAZMAT", "Mark IV"];
 }
 
-public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data) : IBlenderRunner
+// The values of Render:Device
+public static class RenderDevice
+{
+    public const string Auto = "auto";
+    public const string Gpu = "gpu";
+    public const string Cpu = "cpu";
+
+    // The setting as gpubake.py reads it; empty is auto, anything unknown an error at startup rather than in each render
+    public static string Parse(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        null or "" or Auto => Auto,
+        Gpu => Gpu,
+        Cpu => Cpu,
+        _ => throw new InvalidOperationException($"Render:Device is '{value}': auto, gpu or cpu"),
+    };
+}
+
+public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data, ILogger<BlenderRunner>? logger = null) : IBlenderRunner
 {
     // Blender's Python ignores PYTHON* variables unless told otherwise; with them, PYTHONPYCACHEPREFIX can move the
     // bytecode off a read-only root instead of each import trying to mkdir __pycache__ beside the add-on.
@@ -154,8 +174,42 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
 
     // One Blender run of a script: the job (a loadout, a court, or what animations to export) is written to a file in a work
     // folder of its own, and the script writes outputPath. `output` labels its phases; `said` is given every line that is not a phase.
+    // On "auto", a run that died with a graphics card in use is made once more on the CPU: a driver can take Blender down,
+    // which no script can catch.
     private async Task RunBlenderAsync(string scriptPath, string jobFile, string job, string outputPath, IReadOnlyDictionary<string, string>? morePictures,
         string output, Action<string>? said, int timeoutSeconds, CancellationToken cancellationToken)
+    {
+        var device = RenderDevice.Parse(options.Value.Device);
+        var card = new CardLines(said);
+        try
+        {
+            await RunOnceAsync(scriptPath, jobFile, job, outputPath, morePictures, output, card.Read, timeoutSeconds, device, cancellationToken);
+        }
+        catch (InvalidOperationException) when (device == RenderDevice.Auto && card.MayHaveKilledIt)
+        {
+            await RunOnceAsync(scriptPath, jobFile, job, outputPath, morePictures, output, said, timeoutSeconds, RenderDevice.Cpu, cancellationToken);
+        }
+    }
+
+    // What a run says of the graphics card (written by Blender's output threads), and passes on to `said`
+    private sealed class CardLines(Action<string>? said)
+    {
+        private volatile bool _used;
+        private volatile bool _explained;
+
+        // It was in use, and the script itself gave no reason to stop (the CPU would give the same one)
+        public bool MayHaveKilledIt => _used && !_explained;
+
+        public void Read(string line)
+        {
+            if (line.StartsWith("ISR_GPU ", StringComparison.Ordinal)) _used = true;
+            if (line.StartsWith(CourtRefusedException.Prefix, StringComparison.Ordinal) || line.StartsWith(CourtFailedException.Prefix, StringComparison.Ordinal)) _explained = true;
+            said?.Invoke(line);
+        }
+    }
+
+    private async Task RunOnceAsync(string scriptPath, string jobFile, string job, string outputPath, IReadOnlyDictionary<string, string>? morePictures,
+        string output, Action<string>? said, int timeoutSeconds, string device, CancellationToken cancellationToken)
     {
         var o = options.Value;
         var work = Path.Combine(o.WorkDirectory, Guid.NewGuid().ToString("N"));
@@ -174,6 +228,9 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
                 start.ArgumentList.Add(arg);
             start.Environment["HOME"] = work;
             start.Environment["ISR_DATA"] = o.DataDirectory;
+            start.Environment["ISR_DEVICE"] = device;
+            // The graphics driver keeps each shader it makes here: made anew in each run, they take longer than the bakes
+            start.Environment["MESA_SHADER_CACHE_DIR"] = Path.Combine(o.CacheDirectory, "shaders");
             start.Environment["ISR_WEAPONS"] = o.WeaponsPath;
             start.Environment["ISR_POSES"] = o.PosesPath;
             start.Environment["ISR_BODIES"] = o.BodiesPath;
@@ -185,11 +242,11 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
 
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Blender did not start");
             var tail = new Queue<string>();
-            var span = Activity.Current;
+            var report = new RunReport(output, Activity.Current, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<BlenderRunner>.Instance);
             // The run gets one picture's time; the more pictures theirs once the picture asked for is drawn
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-            var run = new RunState(morePictures, output, span, said, () => ExtendFor(timeout, timeoutSeconds * (morePictures?.Count ?? 0)));
+            var run = new RunState(morePictures, report, said, () => ExtendFor(timeout, timeoutSeconds * (morePictures?.Count ?? 0)));
             process.OutputDataReceived += (_, e) => run.Read(e.Data);
             process.ErrorDataReceived += (_, e) => run.Read(e.Data);
             process.BeginOutputReadLine();
@@ -202,12 +259,14 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             catch (OperationCanceledException)
             {
                 process.Kill(entireProcessTree: true);
+                report.Tell("was stopped");
                 if (cancellationToken.IsCancellationRequested) throw;
                 // Blender hung on a more picture, after the picture asked for: that picture stands
                 if (run.Stands(outputPath)) return;
                 throw new TimeoutException($"Blender did not finish in time ({timeoutSeconds} seconds a picture)");
             }
 
+            report.Tell($"exited with {process.ExitCode}");
             if (process.ExitCode == 0 && File.Exists(outputPath)) return;
             // Blender died on a more picture, after the picture asked for: that picture stands
             if (process.ExitCode != 0 && run.Stands(outputPath)) return;
@@ -230,7 +289,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
     // What a run's output says (written by Blender's output threads, read after it ends): whether the picture asked for
     // was drawn (its render phase ended; the more pictures' are other_*) or the model written (its export phase ended; its
     // light model's is lite), which more pictures were (ISR_DRAWN name), and the last lines, for a failure's message.
-    private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures, string output, Activity? span, Action<string>? said, Action pictureDrawn)
+    private sealed class RunState(IReadOnlyDictionary<string, string>? morePictures, RunReport report, Action<string>? said, Action pictureDrawn)
     {
         private readonly Lock _lock = new();
         private readonly Queue<string> _tail = new();
@@ -242,10 +301,14 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         public void Read(string? line)
         {
             if (line is null) return;
-            if (PhaseTiming.TryParse(line, out var phase, out var seconds))
+            if (BakeTiming.Parse(line) is { } bake)
             {
-                RenderTelemetry.PhaseDuration.Record(seconds, new KeyValuePair<string, object?>("phase", phase), new KeyValuePair<string, object?>("output", output));
-                span?.AddEvent(new ActivityEvent($"phase {phase}", tags: new ActivityTagsCollection { ["seconds"] = seconds }));
+                report.Bake(bake);
+                return;
+            }
+            if (PhaseTiming.TryParse(line, out var phase, out var seconds, out var memory))
+            {
+                report.Phase(phase, seconds, memory);
                 if (phase is not ("render" or "export")) return;
                 lock (_lock) _drawn = true;
                 pictureDrawn();

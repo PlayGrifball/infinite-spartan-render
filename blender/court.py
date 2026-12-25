@@ -26,31 +26,29 @@ import beams  # noqa: E402
 import bitmap_curves  # noqa: E402
 import effects  # noqa: E402
 import environment  # noqa: E402
+import gpubake  # noqa: E402
 import rocks  # noqa: E402
 import hardlight  # noqa: E402
 import lightprobes  # noqa: E402
 import lights  # noqa: E402
+import pieces  # noqa: E402
+import fastmodel  # noqa: E402
 import forge  # noqa: E402
+import kept  # noqa: E402
 import post  # noqa: E402
 import reflections  # noqa: E402
 import retile  # noqa: E402
 import telescope  # noqa: E402
 import water  # noqa: E402
 import rig  # noqa: E402
+import telemetry  # noqa: E402
 import scoreboard  # noqa: E402
 import shadowmeshes  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
 MOD = "bl_ext.user_default.ekur"
 
-_last = time.monotonic()
-
-
-def phase(name):
-    global _last
-    now = time.monotonic()
-    print(f"ISR_PHASE {name} {now - _last:.2f}", flush=True)
-    _last = now
+phase = telemetry.Phases(lambda: bpy.data.images)
 
 
 def refuse(reason, lasting=True):
@@ -119,6 +117,13 @@ MEAN_SIDE = 64
 
 
 def image_mean(path):
+    """read_mean, kept between exports."""
+    made = kept.of(path, ["mean", MEAN_SIDE], lambda: json.dumps(read_mean(path)).encode())
+    mean = json.loads(made)
+    return mean and tuple(mean)
+
+
+def read_mean(path):
     """The mean red, green, blue and alpha of a picture as stored (no colour management), or None when it cannot be
     read. Scaled down first: the mean stays, and only a small picture is read into Python."""
     try:
@@ -406,7 +411,8 @@ def graph_material(graph):
     return graphs[graph]
 
 
-unwrapped = set()
+# What each unwrapped mesh's bakes depend on of it, by its name
+unwrapped = {}
 # The coatings the court's near baked surfaces wear (forge.coated), and the meshes that wear one: those keep the layers
 # the coating is read through (the game's UV0 and UV1) beside the bake's
 COATINGS = infinite_coating.Table()
@@ -428,11 +434,12 @@ def coating(mesh, graph, far=False):
     return index
 
 
-def bake_pass(mesh, kind, space, side, work, margin=16):
-    """One bake of a mesh's materials into a new picture of `work` px a side, through its bake coordinates, scaled
+def bake_pass(bakes, name, space, side, work, margin=16):
+    """One bake (gpubake.PASSES) of a mesh's materials (`bakes`) into a new picture of `work` px a side, through its bake coordinates, scaled
     down to `side`: texels no island of a small picture covers are not left black. The `margin` is wide for the islands
     thinner than a texel, which cover none: at 4 a bevel beside a glowing plate read black, small triangles on a court's lines."""
-    image = bpy.data.images.new(f"{mesh.name} {kind}", work, work, alpha=False)
+    mesh = bakes.obj
+    image = bpy.data.images.new(f"{mesh.name} {name}", work, work, alpha=False)
     image.colorspace_settings.name = space
     trees = [slot.material.node_tree for slot in mesh.material_slots]
     targets = []
@@ -441,12 +448,9 @@ def bake_pass(mesh, kind, space, side, work, margin=16):
         node.image = image
         tree.nodes.active = node
         targets.append((tree, node))
-    # The colour pass of a metal is black: its base colour is baked with metal off
-    restore = rig.metal_off(trees) if kind == "DIFFUSE" else (lambda: None)
     try:
-        bpy.ops.object.bake(type=kind, margin=margin, margin_type="EXTEND", **({"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {}))
+        bakes.bake(name, image, margin)
     finally:
-        restore()
         for tree, node in targets:
             tree.nodes.remove(node)
     if work != side:
@@ -464,64 +468,126 @@ def lit(image):
 def bake(mesh, slots, side, glow, work=None):
     """The pictures of a mesh whose slots {slot: forge.Graph} show Ekur's graphs: its colours, when it gives off light its
     emission, and when it is metal in some places only its occlusion, roughness and metal, by the Principled input each
-    feeds. The mesh gets its bake coordinates the first time."""
+    feeds. The mesh gets its bake coordinates the first time. A piece baked so for an earlier map is not baked again."""
     data = mesh.data
     if mesh.name not in unwrapped:
-        unwrapped.add(mesh.name)
         # What Ekur's Forge map import has the materials read; the Thruster is no Forge object: its own pictures lie on UV0
         if "UV1" in data.uv_layers and alone != forge.THRUSTER_NODE:
             data.uv_layers["UV1"].active_render = True
-        rig.bake_layer(data.uv_layers, BAKE_UV)
-        rig.unwrap_part(mesh, BAKE_UV, bpy.data, masters.objects.link, select_only, bpy.ops)
+        unwrapped[mesh.name] = unwrap(mesh)
         phase("unwrap")
     rig.bake_layer(data.uv_layers, BAKE_UV)
     while len(mesh.material_slots) < 1:
         data.materials.append(None)
+    # (a material the map paints itself is told by what it is, not by its number, which is the map's own)
+    key = pieces.key_of(unwrapped[mesh.name], [(slot, tuple(graph._replace(custom=0)), painted(graph.custom)) for slot, graph in sorted(slots.items())], side, glow, work)
+    if alone:
+        key = None
+    kept_pictures = PIECES.pictures(key)
+    if kept_pictures is not None:
+        phase("bake_reused")
+        return {what: file_picture(path, space, f"{mesh.name} {what}") for what, (path, space) in kept_pictures.items()}
+    return keep(key, bake_graphs(mesh, slots, side, glow, work or side))
+
+
+def bake_graphs(mesh, slots, side, glow, work):
+    """bake, by drawing them."""
     for index, slot in enumerate(mesh.material_slots):
         slot.material = graph_material(slots[index]) if index in slots else blank
     select_only(mesh)
     pictures = {}
     uneven = any(graph.uneven for graph in slots.values())
-    pictures[COLOUR] = bake_colour(mesh, side, work or side, uneven)
-    if glow or alone == forge.THRUSTER_NODE:
-        pictures.update(bake_emission(mesh, side, work or side))
-    if uneven:
-        pictures[ROUGH] = bake_surface(mesh, side, work or side)
+    glow = glow or alone == forge.THRUSTER_NODE
+    with bakes_of(mesh, ["colour"] + ["glow"] * glow + ["surface"] * uneven) as bakes:
+        pictures[COLOUR] = bake_colour(bakes, side, work, uneven)
+        if glow:
+            pictures.update(bake_emission(bakes, side, work))
+        if uneven:
+            # A mesh's occlusion (red), roughness (green) and metal (blue) in one picture, as glTF reads them: Blender bakes no metal
+            pictures[ROUGH] = bake_pass(bakes, "surface", "Non-Color", side, work)
+    rig.release_pictures(bpy.data.images)
+    # The graphs are of no more use on the mesh: an object is painted on its own slots
+    for slot in mesh.material_slots:
+        slot.material = blank
     return pictures
 
 
-def bake_emission(mesh, side, work):
+def painted(custom):
+    """What a map's own material is (its layers, grime and scratches), without the number it goes by; None for none."""
+    material = materials.custom.get(custom)
+    if material is None:
+        return custom or None
+    said = {name: value for name, value in vars(material).items() if name != "name"}
+    return json.dumps(said, sort_keys=True, default=vars)
+
+
+PIECES = pieces.Pieces(os.environ.get("ISR_COURT_CACHE"))
+
+
+def unwrap(mesh):
+    """Gives a mesh its bake coordinates, an earlier map's when it had the same mesh. Returns what its bakes depend on of it."""
+    data = mesh.data
+    key = pieces.mesh_key(numpy, data, [layer.name for layer in data.uv_layers])
+    layer = rig.bake_layer(data.uv_layers, BAKE_UV)
+    made = PIECES.coordinates(key)
+    if made is None or not rig.load_uvs(layer.data, made):
+        rig.unwrap_part(mesh, BAKE_UV, bpy.data, masters.objects.link, select_only, bpy.ops)
+        # (looked up again: the trip through edit mode rebuilt the layers)
+        PIECES.keep_coordinates(key, rig.uvs_bytes(data.uv_layers[BAKE_UV].data))
+    return key
+
+
+def file_picture(path, space, name):
+    image = bpy.data.images.load(str(path), check_existing=False)
+    image.name = name
+    image.colorspace_settings.name = space
+    return image
+
+
+def keep(key, made):
+    """Keeps a piece's pictures for the next map, and has this one read them from there: out of memory until the export."""
+    def writer(image):
+        def write(part):
+            image.filepath_raw, image.file_format = str(part), "PNG"
+            image.save()
+
+        return write
+
+    spaces = {what: image.colorspace_settings.name for what, image in made.items()}
+    files = PIECES.keep_pictures(key, {what: (writer(image), spaces[what]) for what, image in made.items()})
+    if files is None:
+        return made
+    read = {}
+    for what, image in made.items():
+        name = image.name
+        bpy.data.images.remove(image)
+        read[what] = file_picture(files[what], spaces[what], name)
+    phase("bake_kept")
+    return read
+
+
+def bakes_of(mesh, names):
+    return gpubake.Bakes(bpy, mesh, [slot.material.node_tree for slot in mesh.material_slots], names)
+
+
+def bake_emission(bakes, side, work):
     """What a mesh gives off, by the input it feeds; nothing when that is black."""
-    image = rig.bake_alone(bpy.data.objects, mesh, lambda: bake_pass(mesh, "EMIT", "sRGB", side, work))
+    image = bake_pass(bakes, "glow", "sRGB", side, work)
     if lit(image):
         return {EMISSION: image}
     bpy.data.images.remove(image)
     return {}
 
 
-def bake_colour(mesh, side, work, uneven):
+def bake_colour(bakes, side, work, uneven):
     """A mesh's colours. Ekur darkens them by the wear picture's occlusion. Where that has a picture of its own (`uneven`:
     bake_surface), it is the lights' alone, as in the game: under the thickest grime it is none at all, and the grime's
     colour would be black."""
-    made = []
-    restore = rig.occlusion_off([slot.material.node_tree for slot in mesh.material_slots]) if uneven else (lambda: None)
+    restore = rig.occlusion_off(bakes.trees) if uneven else (lambda: None)
     try:
-        rig.bake_alone(bpy.data.objects, mesh, lambda: made.append(bake_pass(mesh, "DIFFUSE", "sRGB", side, work)))
+        return bake_pass(bakes, "colour", "sRGB", side, work)
     finally:
         restore()
-    return made[0]
-
-
-def bake_surface(mesh, side, work):
-    """A mesh's occlusion (red), roughness (green) and metal (blue) in one picture, as glTF reads them: Blender bakes no
-    metal, so all three are baked as if they were a light (rig.surface_as_emission)."""
-    made = []
-    restore = rig.surface_as_emission([slot.material.node_tree for slot in mesh.material_slots])
-    try:
-        rig.bake_alone(bpy.data.objects, mesh, lambda: made.append(bake_pass(mesh, "EMIT", "Non-Color", side, work)))
-    finally:
-        restore()
-    return made[0]
 
 
 # A rock baked whole (forge.Rock): the game's two sets of coordinates, which its pictures are read through; its
@@ -623,13 +689,15 @@ def bake_rock(mesh, slot, rock, side):
         mesh.data.materials.append(None)
     select_only(mesh)
     pictures = {}
-    for layered, passes in ((True, ((COLOUR, "DIFFUSE", "sRGB"), (ROUGH, "EMIT", "Non-Color"))), (False, ((BUMPS, "NORMAL", "Non-Color"), (None, "EMIT", "Non-Color")))):
+    for layered, passes in ((True, ((COLOUR, "colour", "sRGB"), (ROUGH, "glow", "Non-Color"))), (False, ((BUMPS, "normal", "Non-Color"), (None, "glow", "Non-Color")))):
         material = rock_material(rock, side * ROCK_WORK, layered)
         for index, worn in enumerate(mesh.material_slots):
             worn.material = material if index == slot else blank
-        for key, kind, space in passes:
-            rig.bake_alone(bpy.data.objects, mesh, lambda: pictures.update({key: bake_pass(mesh, kind, space, side, side * ROCK_WORK)}))
+        with bakes_of(mesh, [name for _, name, _ in passes]) as bakes:
+            for key, name, space in passes:
+                pictures[key] = bake_pass(bakes, name, space, side, side * ROCK_WORK)
     rocks_baked.append((rock, pictures.pop(None)))
+    rig.release_pictures(bpy.data.images)
     return pictures
 
 
@@ -648,6 +716,7 @@ bpy.context.preferences.addons[MOD].preferences.data_folder = DATA
 src = MOD + ".src"
 reader = importlib.import_module(src + ".forge_level_reader")
 ModelImporter = importlib.import_module(src + ".model.importer.model_importer").ModelImporter
+fastmodel.install(ModelImporter, importlib.import_module(src + ".model.uv_buffer").UVBuffer, importlib.import_module(src + ".exceptions").IncorrectStrideValue)
 constants = importlib.import_module(src + ".constants")
 LayeredShader = importlib.import_module(src + ".material_types.layered_shader").LayeredShader
 run_material = importlib.import_module(src + ".operators.material_operator").run_material
@@ -708,6 +777,8 @@ scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
 scene.cycles.samples = 1
 scene.cycles.use_denoising = False
+CPUS = rig.read_cpu_limit("/sys/fs/cgroup/cpu.max")
+rig.limit_threads(scene.render, CPUS)
 phase("map")
 
 materials = forge.Materials(DATA, catalog.get("root_categories"), level.materials, SimpleNamespace(
@@ -892,6 +963,10 @@ for candidate in bpy.data.objects:
     candidate.select_set(candidate.name in collection.objects)
 phase("scene")
 
+# The export holds the whole map's meshes: neither the game's pictures nor what baked them is needed beside them
+rig.release_pictures(bpy.data.images, 0)
+gpubake.finish(bpy, graphs.values())
+graphs.clear()
 bpy.ops.export_scene.gltf(**forge.export_options(out, draco))
 if picture_curves.unknown:
     print(f"ISR_COURT_CURVE_UNKNOWN {len(picture_curves.unknown)}: {sorted(picture_curves.unknown)[:10]}", flush=True)
@@ -1015,7 +1090,7 @@ def optimize(path):
     target = path + ".optimized"
     print("ISR_COURT_CENTRE %.2f %.2f" % forge.ground_of(court.centre), flush=True)
     files = SimpleNamespace(exists=lambda p: Path(p).is_file(), replace=lambda p: os.replace(p, path), remove=lambda p: Path(p).unlink(missing_ok=True))
-    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=forge.OPTIMIZE_SECONDS, check=False)  # NOSONAR: our own script, fixed arguments
+    run = lambda command: subprocess.run(command, capture_output=True, text=True, timeout=forge.OPTIMIZE_SECONDS, check=False, env=rig.with_threads(os.environ, CPUS))  # NOSONAR: our own script, fixed arguments
     phone = post.phone_path(path)
     for line in forge.optimize_court(run, forge.optimize_command(NODE, OPTIMIZE, path, target, forge.ground_of(court.centre), phone), target, files,
                                      skip="the meshes are Draco-compressed already" if draco else None, phone=phone):
@@ -1029,6 +1104,7 @@ print("ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_size(sk
 for line in materials.notes() + materials.report():
     print(line, flush=True)
 print(f"Materials: {len(materials.made)} baked: {baked}", flush=True)
+print(f"ISR_COURT_PIECES reused {PIECES.reused} made {PIECES.made}", flush=True)
 if tally.everything():
     print(tally.everything(), flush=True)
 print(tally.summary(), flush=True)

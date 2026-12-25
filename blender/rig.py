@@ -12,7 +12,10 @@ from pathlib import Path
 
 import numpy
 
+import kept
+
 # The Principled inputs of a material's own light
+BASE_COLOUR = "Base Color"
 EMISSION_COLOUR, EMISSION_STRENGTH = "Emission Color", "Emission Strength"
 
 # Pieces the game's data does not give a permutation of their own: shoulder pads are attachments linked into their
@@ -380,6 +383,12 @@ def limit_threads(render, cpus):
         render.threads = cpus
 
 
+def with_threads(environment, cpus):
+    """The environment for the Node steps: as many pictures encoded at once as the container has CPUs. Node's own pool, which
+    its picture library works in, has four threads whatever the machine."""
+    return {**environment, "UV_THREADPOOL_SIZE": str(min(cpus or os.cpu_count() or 4, 16))}
+
+
 def has_light(rgba):
     return any(any(rgba[channel::4]) for channel in range(3))
 
@@ -687,6 +696,25 @@ def touch_reused(files, unwrap, touch=os.utime):
         touch(path)
 
 
+# How much of the game's pictures may stay read in memory between two pieces' bakes, in bytes
+KEPT_PICTURES = 512 * 1024 * 1024
+
+
+def release_pictures(images, keep=KEPT_PICTURES):
+    """Lets go of the game's pictures read for the bakes so far once they take more than `keep`: Blender keeps each one it
+    has read, whole, until it ends, and a map reads hundreds. One needed again is read from its file again. A picture
+    made here (baked, or changed) has no file to come back from, and stays. Returns the bytes let go of."""
+    # (has_data first: asking an unread picture for its size reads it)
+    read = [x for x in images if x.source == "FILE" and x.has_data and not x.is_dirty and x.packed_file is None]
+    held = sum(x.size[0] * x.size[1] * (16 if x.is_float else 4) for x in read)
+    if held <= keep:
+        return 0
+    for image in read:
+        image.gl_free()
+        image.buffers_free()
+    return held
+
+
 def bake_alone(objects, obj, bake):
     """What `bake` gives, run with every mesh but `obj` hidden from render, which it shows again after. Each bake call makes Cycles
     sync every renderable mesh and its shaders (Ekur's are large), though no pass reads another object (no light, no
@@ -989,7 +1017,7 @@ def plain_blade_material(material):
     nt.nodes.clear()
     out_node = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Base Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    bsdf.inputs[BASE_COLOUR].default_value = (0.0, 0.0, 0.0, 1.0)
     bsdf.inputs[EMISSION_COLOUR].default_value = (0.55, 0.8, 1.0, 1.0)
     bsdf.inputs[EMISSION_STRENGTH].default_value = 1.0
     bsdf.inputs["Alpha"].default_value = 0.6
@@ -1087,6 +1115,129 @@ def metallic_as_emission(trees):
             back()
 
     return restore
+
+
+# Of a surface's colour, what its mirror takes at specular level 1: Cycles' colour pass is what is left (measured on a
+# plain grey: 0.959 at the usual level 0.5, up to roughness 0.5; 0.982 at roughness 1)
+MIRROR_TAKES = 0.082
+
+
+class Shown:
+    """Has every Principled BSDF of these trees give off one of what it is baked for, chosen by `show`: `colour`, `rough`,
+    `metal`, `surface` (occlusion, roughness and metal as red, green and blue) or `glow`, as Cycles bakes it: less by how much
+    shows through it (all but `rough`, a mean over what reflects) and, its colour, by what its mirror takes.
+
+    All of `names` are wired in at once, each times a number that is 1 for the one shown: another is shown by changing
+    numbers, where wiring each in turn is a new shader for the graphics driver to make. `back` puts the trees back."""
+
+    # (by name: Blender lists sockets that cannot be asked for)
+    READ = (BASE_COLOUR, "Roughness", "Metallic", "Specular IOR Level", "Alpha", EMISSION_COLOUR, EMISSION_STRENGTH)
+
+    def __init__(self, trees, names):
+        self.numbers, self.undo = {name: [] for name in names}, []
+        for tree, node in _principled(trees):
+            self._wire(tree, node, names)
+
+    def show(self, name):
+        for other, numbers in self.numbers.items():
+            for number in numbers:
+                number.outputs[0].default_value = float(other == name)
+
+    def back(self):
+        for back in reversed(self.undo):
+            back()
+        self.undo = []
+
+    def _wire(self, tree, node, names):
+        made = []
+
+        def math(operation, *terms, kind="ShaderNodeMath"):
+            made.append(_node(tree, kind, operation, *terms))
+            return made[-1].outputs[0]
+
+        given = {name: _given(tree, node.inputs[name]) for name in self.READ}
+        alpha, last = given["Alpha"], None
+        for name in names:
+            number = tree.nodes.new("ShaderNodeValue")
+            made.append(number)
+            self.numbers[name].append(number)
+            weight = number.outputs[0]
+            if name != "rough" and alpha != 1:
+                weight = math("MULTIPLY", weight, alpha)
+            if name == "colour":
+                weight = math("MULTIPLY", weight, math("MULTIPLY_ADD", given["Specular IOR Level"], -MIRROR_TAKES, 1.0))
+            if name == "glow":
+                weight = math("MULTIPLY", weight, given[EMISSION_STRENGTH])
+            shown = math(None, *self._looks(tree, given, name, math), kind="ShaderNodeCombineColor") if name not in ("colour", "glow") else given[BASE_COLOUR if name == "colour" else EMISSION_COLOUR]
+            part = _scaled(tree, made, shown, weight)
+            last = part if last is None else math("ADD", last, part, kind="ShaderNodeVectorMath")
+        colour, strength, opaque = node.inputs[EMISSION_COLOUR], node.inputs[EMISSION_STRENGTH], node.inputs["Alpha"]
+        self.undo += [_removing(tree, made), _cut(tree, colour), _cut(tree, strength), _cut(tree, opaque)]
+        strength.default_value = opaque.default_value = 1.0
+        tree.links.new(last, colour)
+
+    @staticmethod
+    def _looks(tree, given, name, math):
+        """The red, green and blue of a pass that is no colour of its own."""
+        if name != "surface":
+            return (given["Roughness" if name == "rough" else "Metallic"],) * 3
+        wear = _wear(tree)
+        occlusion = 1.0 if wear is None else math(None, wear, kind="ShaderNodeSeparateColor")
+        return occlusion, given["Roughness"], given["Metallic"]
+
+
+def see_through(tree):
+    """Whether a Principled BSDF of this tree lets something show through it, by its own value or by a picture given from
+    outside its group (a decal's; Ekur's armour works its own out, and is whole)."""
+    for inner, node in _principled([tree]):
+        alpha = _given(inner, node.inputs["Alpha"])
+        source = next((link.from_node for link in _into(inner, node.inputs["Alpha"])), None)
+        if (source is None and alpha != 1) or getattr(source, "type", None) in ("GROUP_INPUT", "TEX_IMAGE"):
+            return True
+    return False
+
+
+def _given(tree, socket):
+    """What a socket is given: the socket linked into it, or its own value."""
+    links = _into(tree, socket)
+    return links[0].from_socket if links else getattr(socket, "default_value", None)
+
+
+def _feed(tree, socket, term):
+    """Gives a socket a value (a number, or a colour's) or what another socket has."""
+    if isinstance(term, (int, float)) or (hasattr(term, "__len__") and not hasattr(term, "default_value")):
+        # (a colour's four into a vector's three)
+        socket.default_value = term if isinstance(term, (int, float)) else tuple(term)[:len(socket.default_value)]
+    else:
+        tree.links.new(term, socket)
+
+
+def _node(tree, kind, operation, *terms):
+    """A new node of these terms, in the order of its inputs."""
+    node = tree.nodes.new(kind)
+    if operation:
+        node.operation = operation
+    for socket, term in zip(node.inputs, terms):
+        _feed(tree, socket, term)
+    return node
+
+
+def _scaled(tree, made, colour, weight):
+    """A colour times a number."""
+    node = tree.nodes.new("ShaderNodeVectorMath")
+    node.operation = "SCALE"
+    made.append(node)
+    _feed(tree, node.inputs[0], colour)
+    _feed(tree, node.inputs["Scale"], weight)
+    return node.outputs[0]
+
+
+def _removing(tree, nodes):
+    def remove():
+        for node in nodes:
+            tree.nodes.remove(node)
+
+    return remove
 
 
 def surface_as_emission(trees):
@@ -1217,9 +1368,11 @@ def made_linear(pixels):
 def scaled_picture(bpy, path, size, folder, jpeg=False, name=None, srgb=False):
     """A picture file's bytes, no larger than `size`, as a PNG or (`jpeg`) a JPEG: as it is when it already fits as a
     PNG, else scaled and written to `folder` (named after `name`, or the file). One stored `srgb`-encoded is made linear
-    before it is scaled, as the game's sampler does before it blends its texels."""
-    path = Path(path)
-    name = name or path.stem
+    before it is scaled, as the game's sampler does before it blends its texels. Kept between runs (kept.py)."""
+    return kept.of(path, ["scaled", size, jpeg, srgb], lambda: _scale_picture(bpy, Path(path), size, folder, jpeg, name or Path(path).stem, srgb))
+
+
+def _scale_picture(bpy, path, size, folder, jpeg, name, srgb):
     img = bpy.data.images.load(str(path), check_existing=False)
     try:
         w, h = img.size
