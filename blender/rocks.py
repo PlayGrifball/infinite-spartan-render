@@ -6,6 +6,8 @@ import glbfile
 # The game's two sets of texture coordinates, by the names Ekur's model import gives them
 UVS = ("UV0", "UV1")
 COLOUR, EMISSION, STRENGTH = "Base Color", "Emission Color", "Emission Strength"
+# The node that holds what a rock's own grain leaves of the light: probelight.py finds it by its name
+GRAIN = "grain"
 MATHS = {"add": "ADD", "sub": "SUBTRACT", "mul": "MULTIPLY", "div": "DIVIDE", "below": "LESS_THAN", "root": "SQRT"}
 PLAIN = ((1.0, 1.0), (0.0, 0.0))
 
@@ -140,6 +142,9 @@ class Graph:
         self.links.new(self.unit(of(surface.normal)), shader.inputs["Normal"])
         self.links.new(self.made[surface.rough], shader.inputs["Roughness"])
         self.links.new(self.vector(self.made[surface.shade], self.made[surface.rough], self.value(0.0)), shader.inputs[EMISSION])
+        held = self.new("ShaderNodeClamp")
+        held.name = GRAIN
+        self.links.new(self.made[surface.shade], held.inputs["Value"])
 
 
 # The glTF material extension a baked rock carries, for a viewer that lays the rock's layers itself, per pixel, as the

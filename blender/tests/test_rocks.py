@@ -62,7 +62,8 @@ def test_a_rock_has_a_node_for_each_step_and_each_picture_once(tmp_path):
     count = lambda *operations: sum(1 for step in sums.steps if step[0] in operations)
 
     assert len(tree.of("ShaderNodeTexImage")) == 8, "three control pictures, three normal pictures, the mask and the rock's own normals"
-    assert len(tree.of("ShaderNodeMath")) == count(*rocks.MATHS) and len(tree.of("ShaderNodeClamp")) == count("sat")
+    assert len(tree.of("ShaderNodeMath")) == count(*rocks.MATHS) and len(tree.of("ShaderNodeClamp")) == count("sat") + 1
+    assert [node.name for node in tree.of("ShaderNodeClamp") if getattr(node, "name", None)] == [rocks.GRAIN], "what its grain leaves of the light, for probelight.py"
     assert {node.operation for node in tree.of("ShaderNodeMath")} <= set(rocks.MATHS.values())
     assert len(tree.of("ShaderNodeNormalMap")) == 3 and len(tree.of("ShaderNodeNewGeometry")) == 1
     assert len(tree.of("ShaderNodeValue")) == count("value") + 1, "and the metal a rock has none of"

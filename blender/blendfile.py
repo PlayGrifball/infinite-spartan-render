@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy
 
 import gamesky
+import sunlight
 from nodemath import THREE, Nodes, Wire
 
 SUN, SKY = "sun", "sky"
@@ -23,6 +24,9 @@ PICTURE_SIDE = 1024
 # FITTED on the game's own pictures of a court, whose light probes the file has not: how much of the sky's light reaches a surface that
 # faces up, how much less one that faces to a side, and how much of the sun's
 SKY_REACH, SIDE_REACH, SUN_REACH = 0.12, 0.2, 0.6
+# FITTED, in a file that has them (probelight.py): what the shade between things on the screen, which the game has and the file has not, takes
+# on the whole
+BAKED_SUN_REACH = 0.7
 # FITTED on the same pictures: how much of the haze's light there is, and how many times its deep colour a water gives off (the
 # game's caustics and shallows are not in the file)
 HAZE_REACH, WATER_REACH = 0.75, (1.7, 3.0, 3.9)
@@ -269,15 +273,15 @@ def shines(towards):
     return -x, z, -y
 
 
-def light(bpy, scene, towards, vector, strength=None):
+def light(bpy, scene, towards, vector, strength=None, reach=SUN_REACH, gleam=1.0):
     """A sun where the map's own stands (`towards` it, in the GLB's axes), of the light the game gives it. A map whose sun is not known
     gets one from above, so the file is not dark when it is opened."""
     lamp = bpy.data.lights.new(SUN, "SUN")
-    lamp.energy, lamp.angle = SUN_STRENGTH, SUN_ANGLE
+    lamp.energy, lamp.angle, lamp.specular_factor = SUN_STRENGTH, SUN_ANGLE, gleam
     if strength:
         # The game shades with no 1 / pi, and Blender with it
         most = max(strength)
-        lamp.energy, lamp.color = most * math.pi * SUN_REACH, [c / most for c in strength]
+        lamp.energy, lamp.color = most * math.pi * reach, [c / most for c in strength]
     sun = bpy.data.objects.new(SUN, lamp)
     if towards:
         sun.rotation_mode = "QUATERNION"
@@ -358,14 +362,16 @@ def look_from_afar(screens):
             space.clip_start, space.clip_end = NEAREST, FARTHEST
 
 
-def save(bpy, scene, collection, path, environment, vector):
-    """The scene as the Blender file `path`: the map in its collection, the game's sky, sun and colours, and every picture."""
+def save(bpy, scene, collection, path, environment, vector, baked=False):
+    """The scene as the Blender file `path`: the map in its collection, the game's sky, sun and colours, and every picture. `baked`: its surfaces
+    have the sky's light from the map's own light probes (probelight.py), and need no lamps for it."""
     keep_only(bpy.data, collection)
     told = gamesky.settings(environment)
-    light(bpy, scene, gamesky.in_the_glb(told["sun"]) if told else None, vector, told and told["sunLight"])
+    light(bpy, scene, gamesky.in_the_glb(told["sun"]) if told else None, vector, told and told["sunLight"], *((BAKED_SUN_REACH, sunlight.GLEAM) if baked else (SUN_REACH, 1.0)))
     if told:
-        sky(bpy, scene, gamesky.picture(told), gamesky.reflected(environment))
-        sky_lamps(bpy, scene, gamesky.sky_light(environment) or (), vector)
+        sky(bpy, scene, gamesky.picture(told), 0.0 if baked else gamesky.reflected(environment))
+        if not baked:
+            sky_lamps(bpy, scene, gamesky.sky_light(environment) or (), vector)
     if (environment or {}).get("display"):
         view(scene, lambda light: gamesky.shown(environment["display"], light))
     look_from_afar(bpy.data.screens)

@@ -493,7 +493,14 @@ mirrors goes by the direction: dark where a map's cliffs stand, bright above the
 of the views all round. Water shows what is
 under it as deep water does, without the game's caustics and shallows, and its waves move; a waterfall's long streaks are the
 game's own shader (`blender/moving.py`), without its steam and splashes; the scoreboard shows no score yet, with its teams'
-emblems (`blender/boards.py`). `draco` and `lightProbes` change nothing in it.
+emblems (`blender/boards.py`). `draco` changes nothing in it.
+
+Post the map's `lightProbes` with it (Light probes, below): they are most of the game's look. With them every surface has, through one node
+group ("baked light"), the light the map's own probes give its place by the way it faces (`blender/probelight.py`), mirrors its surroundings as
+the game has it, dimmed where little sky is seen (`blender/mirrors.py`), and takes the sun by the game's formula, under the level's cloud
+shadows (`blender/sunlight.py`); a rock's grain and a block's baked occlusion shade it. The sun is then the file's only lamp, and the picture
+round the scene lights nothing. Without them the sky's light comes from lamps fitted by eye, and towers in the shade are too light. A file has one
+exposure: the game's camera brightens a dark view and dims a bright one.
 
 **The queue.** When the slot frees it takes, of what is waiting: an animation file first (seconds, and a viewer waits
 for it); then a Spartan render a person asked for (`"priority": "asked"` in the body of `POST /spartans` or
