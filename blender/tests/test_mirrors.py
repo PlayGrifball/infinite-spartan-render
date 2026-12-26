@@ -15,7 +15,9 @@ def test_over_the_map_its_ground_lies_under_the_horizon_and_in_a_volume_its_clif
     assert above.shape == court.shape == (mirrors.HEIGHT, mirrors.WIDTH, 3)
     # Straight up both have the sky; under the horizon neither, and the volume's cliffs reach over it
     assert above[top] * mirrors.VOLUME_SKY == pytest.approx(court[top]) and (above[0] < above[top]).all()
-    assert (court[half + 2] == court[0]).all() and (above[half + 2] != court[half + 2]).all()
+    assert (court[half + 2] == court[0]).all() and (above[half + 2] < above[top]).all()
+    # Over the mountains, which stand lower than the cliffs do from the court
+    assert (above[half + 10] * mirrors.VOLUME_SKY > court[half + 10]).all()
     assert above.max() <= mirrors.GLARE
 
 
