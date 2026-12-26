@@ -51,7 +51,7 @@ INPUTS = {"ShaderNodeMath": [("a", 0.0), ("b", 0.0)], "ShaderNodeVectorMath": [(
           "ShaderNodeTexImage": [("Vector", (0.0,) * 3)], "ShaderNodeNormalMap": [("Strength", 1.0), ("Color", (0.5, 0.5, 1.0, 1.0))],
           "ShaderNodeEmission": [("Color", (1.0,) * 4), ("Strength", 1.0)], "ShaderNodeMixShader": [("Fac", 0.5), ("a", None), ("b", None)],
           "ShaderNodeAddShader": [("a", None), ("b", None)]}
-INPUTS |= {"BSDF_PRINCIPLED": [("Alpha", 1.0), ("Specular IOR Level", 0.5)], "OUTPUT_MATERIAL": [("Surface", None)]}
+INPUTS |= {"BSDF_PRINCIPLED": [("Alpha", 1.0), ("Specular IOR Level", 0.5), ("Emission Color", (1.0,) * 4), ("Emission Strength", 0.0)], "OUTPUT_MATERIAL": [("Surface", None)]}
 OUTPUTS = {"ShaderNodeSeparateXYZ": ["X", "Y", "Z"], "ShaderNodeTexImage": ["Color", "Alpha"], "ShaderNodeVectorMath": ["Vector", "Value"],
            "ShaderNodeNewGeometry": ["Normal", "Incoming", "Backfacing"]}
 
@@ -236,6 +236,7 @@ def test_a_pane_keeps_its_shader_and_takes_its_opacity_from_its_picture():
     walls.draw(material, light("glass"), {"opacity": picture("opacity")}, "glass")
     shader = next(node for node in material.node_tree if node.kind == "BSDF_PRINCIPLED")
     assert shader.inputs["Alpha"].source is not None and shader.inputs["Specular IOR Level"].default_value == pytest.approx(0.0)
+    assert shader.inputs["Emission Color"].default_value == pytest.approx((*walls.VEIL, 1.0)) and shader.inputs["Emission Strength"].default_value == pytest.approx(1.0)
     assert material.surface_render_method == "BLENDED"
 
 

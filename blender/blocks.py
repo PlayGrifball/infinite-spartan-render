@@ -65,9 +65,20 @@ def _coordinates(m, layer):
     return Pair(m.part(wire, 0), m.part(wire, 1))
 
 
-def draw(material, coating, images, grime_layer):
+def glow_factor(coating, as_shown):
+    """What a block's glow is multiplied by, a colour, for a view that shows `as_shown(colour)` as the game shows the colour: that of the layer
+    that glows the most."""
+    glowing = [zone for zone in coating["zones"][:SLOTS] if zone and zone["emissive"] > 0]
+    if not glowing:
+        return 1.0, 1.0, 1.0
+    zone = max(glowing, key=lambda z: z["emissive"])
+    light = [c * zone["emissive"] for c in zone["mid"][:3]]
+    return tuple(made / own if own > 0 else 1.0 for made, own in zip(as_shown(light), light))
+
+
+def draw(material, coating, images, grime_layer, as_shown=tuple):
     """Gives a block's material the game's nodes in place of Ekur's: `images` are the file's pictures by name, `grime_layer` the UV layer
-    its grime is read through. Its Principled BSDF."""
+    its grime is read through, `as_shown` what glow_factor takes. Its Principled BSDF."""
     tree = material.node_tree
     tree.nodes.clear()
     m = Nodes(tree)
@@ -101,6 +112,8 @@ def draw(material, coating, images, grime_layer):
         made = m.node("ShaderNodeNormalMap", uv_map=layer)
         m.put((*value, 1.0) if isinstance(value, tuple) else value, made.inputs["Color"])
         return Wire(m, made.outputs[0], THREE)
+    # FITTED: a glowing line shows its glow alone. In the game's pictures of a court it has that colour, in the sun as in the shade
+    unlit = 1.0 - m.clamp(glow)
     # The block's own normal map in its own frame, and the swatches' tilts along the frame of the set they repeat over: u, and the
     # game's v, which runs down
     flat = picture(coating["normal"], own, (0.5, 0.5, 1.0))
@@ -113,7 +126,7 @@ def draw(material, coating, images, grime_layer):
     straight = m.node("ShaderNodeVectorMath", operation="NORMALIZE")
     m.put(normal, straight.inputs[0])
     shader, out = m.node("ShaderNodeBsdfPrincipled"), m.node("ShaderNodeOutputMaterial")
-    for value, name in ((colour, "Base Color"), (rough, "Roughness"), (metal, "Metallic"), (lit, "Emission Color"), (glow, "Emission Strength"),
+    for value, name in ((colour * unlit, "Base Color"), (rough, "Roughness"), (metal, "Metallic"), (lit * glow_factor(coating, as_shown), "Emission Color"), (glow, "Emission Strength"),
                         (Wire(m, straight.outputs[0], THREE), "Normal")):
         m.put(value, shader.inputs[name])
     tree.links.new(shader.outputs[0], out.inputs["Surface"])

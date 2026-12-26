@@ -60,3 +60,10 @@ def test_a_blocks_material_gets_the_games_nodes():
     assert sorted(node.image for node in tree.made if node.image) == ["A", "B", "G", "G", "M", "N", "N"]
     for name in ("Base Color", "Roughness", "Metallic", "Emission Color", "Emission Strength", "Normal"):
         assert tree.into(shader.inputs[name]) is not None, name
+
+
+def test_a_glow_is_made_for_the_view_by_the_layer_that_glows_the_most():
+    asked = []
+    factor = blocks.glow_factor(coating(zone(), zone((0.2, 0.4, 0.0), emissive=10), zone(emissive=3)), lambda light: asked.append(light) or (1.0, 6.0, 0.0))
+    assert asked == [pytest.approx([2.0, 4.0, 0.0])] and factor == pytest.approx((0.5, 1.5, 1.0))
+    assert blocks.glow_factor(coating(zone()), None) == pytest.approx((1.0, 1.0, 1.0))

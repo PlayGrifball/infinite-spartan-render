@@ -192,6 +192,27 @@ def test_a_surface_goes_through_the_haze():
     assert (lit[0].position, lit[-1].position) == (pytest.approx(0, abs=0.01), 1.0)
 
 
+def test_the_haze_is_thicker_toward_the_sun_and_away_from_it_and_thinner_up_and_down():
+    class Worked(blendfile.Nodes):
+        def __init__(self, incoming):
+            super().__init__(None)
+            self.incoming = incoming
+
+        def node(self, _):
+            return SimpleNamespace(outputs={"Incoming": None})
+
+        def dot(self, _, way):
+            return sum(a * b for a, b in zip(self.incoming, way))
+
+        def part(self, _, k):
+            return self.incoming[k]
+    # The sun on the game's x, which is Blender's y
+    much = lambda incoming: blendfile.toward_the_sun(Worked(incoming), (1.0, 0.0, 0.0), 1.25, [5.0, 2.0])
+    assert [much((0.0, way, 0.0)) for way in (-1.0, 1.0)] == pytest.approx([1.6, 1.6]) and much((1.0, 0.0, 0.0)) == pytest.approx(0.8)
+    # The ray to the eye goes down where one looks up
+    assert much((0.0, 0.0, -1.0)) == pytest.approx(0.8 * 0.8) and much((0.0, 0.0, 1.0)) == pytest.approx(0.8 * 0.5)
+
+
 def test_a_map_without_haze_keeps_its_materials():
     none = numpy.zeros((len(blendfile.HAZE_AT), 3))
     for light in (None, none):

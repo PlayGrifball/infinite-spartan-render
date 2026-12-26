@@ -29,7 +29,7 @@ WAYS = numpy.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0,
 # the probes' light goes over into the sky's own
 NEAR_SHARE, FAR_FROM, FAR_TO = 0.5, 300.0, 400.0
 # FITTED on the game's own pictures of a court, as the sun's is (blendfile.BAKED_SUN_REACH): how much of the light from all round arrives
-REACH = 0.7
+REACH = 0.63
 
 
 def small_floats(raw):
