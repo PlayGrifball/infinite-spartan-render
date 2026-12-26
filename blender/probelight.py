@@ -220,30 +220,40 @@ def light_up(bpy, shaders, box, environment, volumes, reach, clouds=None):
         m = Nodes(tree)
         lit = m.node("ShaderNodeGroup")
         lit.node_tree = made
-        for name, socket in (("Color", "Base Color"), ("Metallic", "Metallic"), ("Roughness", "Roughness"), ("Normal", "Normal")):
-            own = shader.inputs[socket]
-            if own.links:
-                tree.links.new(own.links[0].from_socket, lit.inputs[name])
-            elif name == "Normal":
-                tree.links.new(m.node("ShaderNodeNewGeometry").outputs["Normal"], lit.inputs[name])
-            else:
-                lit.inputs[name].default_value = own.default_value
-        for name, held in (("Shade", blocks.SHADE), ("Grain", rocks.GRAIN)):
-            found = tree.nodes.get(held)
-            if found:
-                tree.links.new(found.outputs[0], lit.inputs[name])
-            else:
-                lit.inputs[name].default_value = 1.0
-        glow, strength = shader.inputs["Emission Color"], shader.inputs["Emission Strength"]
-        own = m.math("MULTIPLY", wire(m, glow, THREE), wire(m, strength, ONE))
-        m.put(Wire(m, lit.outputs["Light"], THREE) + own, glow)
-        for socket in (strength, shader.inputs["Metallic"]):
-            for link in list(socket.links):
-                tree.links.remove(link)
-        strength.default_value, shader.inputs["Metallic"].default_value = 1.0, 0.0
-        for name, socket in (("Base", "Base Color"), ("IOR", "IOR"), ("Tint", "Specular Tint")):
-            m.put(Wire(m, lit.outputs[name], ONE if name == "IOR" else THREE), shader.inputs[socket])
+        tell(m, shader, lit)
+        take(m, shader, lit)
     return len(shaders)
+
+
+def tell(m, shader, lit):
+    """Plugs what a surface is into the group: its shader's inputs, and what its own hollows leave (1 where it says nothing of them)."""
+    for name, socket in (("Color", "Base Color"), ("Metallic", "Metallic"), ("Roughness", "Roughness"), ("Normal", "Normal")):
+        own = shader.inputs[socket]
+        if own.links:
+            m.tree.links.new(own.links[0].from_socket, lit.inputs[name])
+        elif name == "Normal":
+            m.tree.links.new(m.node("ShaderNodeNewGeometry").outputs["Normal"], lit.inputs[name])
+        else:
+            lit.inputs[name].default_value = own.default_value
+    for name, held in (("Shade", blocks.SHADE), ("Grain", rocks.GRAIN)):
+        found = m.tree.nodes.get(held)
+        if found:
+            m.tree.links.new(found.outputs[0], lit.inputs[name])
+        else:
+            lit.inputs[name].default_value = 1.0
+
+
+def take(m, shader, lit):
+    """Plugs what the group makes of a surface into its shader: its light on top of the glow, and what it is under the lamp."""
+    glow, strength = shader.inputs["Emission Color"], shader.inputs["Emission Strength"]
+    own = m.math("MULTIPLY", wire(m, glow, THREE), wire(m, strength, ONE))
+    m.put(Wire(m, lit.outputs["Light"], THREE) + own, glow)
+    for socket, plain in ((strength, 1.0), (shader.inputs["Metallic"], 0.0)):
+        for link in list(socket.links):
+            m.tree.links.remove(link)
+        socket.default_value = plain
+    for name, socket in (("Base", "Base Color"), ("IOR", "IOR"), ("Tint", "Specular Tint")):
+        m.put(Wire(m, lit.outputs[name], ONE if name == "IOR" else THREE), shader.inputs[socket])
 
 
 def wire(m, socket, width):

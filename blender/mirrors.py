@@ -109,10 +109,11 @@ def mirrored(m, images, place, normal, incoming, rough, sky_share, volume=None):
         x, y, z = (m.part(way, k) for k in range(3))
         flat = m.power(x * x + y * y, 0.5)
         across = (m.angle(y, x) / (2.0 * math.pi) + 0.5) * float(WIDTH) + 1.0
-        up = m.least(m.most((m.angle(z, flat) / math.pi + 0.5) * float(HEIGHT), 0.5), HEIGHT - 0.5)
+        # (Cubic: the other ways read a blur of the whole sheet where the direction jumps from one pixel to the next. It reads two texels to each side)
+        up = m.least(m.most((m.angle(z, flat) / math.pi + 0.5) * float(HEIGHT), 1.5), HEIGHT - 1.5)
 
         def tile(step):
-            found = m.node("ShaderNodeTexImage", image=image, extension="EXTEND")
+            found = m.node("ShaderNodeTexImage", image=image, extension="EXTEND", interpolation="Cubic")
             m.put(m.join(across / (WIDTH + 2.0), ((first + step) * float(HEIGHT) + up) / float(LEVELS * HEIGHT), 0.0), found.inputs["Vector"])
             return Wire(m, found.outputs["Color"], THREE)
         return m.mix(tile(0.0), tile(1.0), level - first)

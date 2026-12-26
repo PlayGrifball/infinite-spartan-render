@@ -96,7 +96,7 @@ def test_the_field_lies_in_one_picture_by_way_and_height():
     light[2, 1, 3, 4] = 1.0
     picture = probelight.sheet(light)
     assert picture.shape == (12, 30, 4)
-    assert picture[1 * 4 + 3, 2 * 5 + 4, 0] == 1.0 and picture.sum() == 4.0
+    assert picture[1 * 4 + 3, 2 * 5 + 4, 0] == pytest.approx(1.0) and picture.sum() == pytest.approx(4.0)
 
 
 def test_what_a_surface_mirrors_it_does_not_give_back():
@@ -142,11 +142,12 @@ def test_every_surface_reads_the_light_on_top_of_its_own_glow():
     assert probelight.light_up(bpy, [(tree, shader)], box(count=(2, 2, 2)), surroundings(), [], 0.75) == 1
 
     lit = next(node for node in tree.made if node.kind == "ShaderNodeGroup")
-    assert lit.node_tree is groups[0] and tree.into(lit.inputs["Color"]) is paint and lit.inputs["Metallic"].default_value == 0.7
+    assert lit.node_tree is groups[0] and tree.into(lit.inputs["Color"]) is paint and lit.inputs["Metallic"].default_value == pytest.approx(0.7)
     both = tree.into(shader.inputs["Emission Color"])
-    assert both.operation == "ADD" and both.inputs[1].default_value[:3] == (2.0, 1.0, 0.5) and shader.inputs["Emission Strength"].default_value == 1.0
+    assert both.operation == "ADD" and both.inputs[1].default_value[:3] == pytest.approx((2.0, 1.0, 0.5))
+    assert shader.inputs["Emission Strength"].default_value == pytest.approx(1.0)
     # The lamp finds what the sun leaves of it (sunlight.py), and no metal
-    assert all(tree.into(shader.inputs[name]) is lit for name in ("Base Color", "IOR", "Specular Tint")) and shader.inputs["Metallic"].default_value == 0.0
+    assert all(tree.into(shader.inputs[name]) is lit for name in ("Base Color", "IOR", "Specular Tint")) and shader.inputs["Metallic"].default_value == pytest.approx(0.0)
     # Two heights for each of the three ways it faces, all of the one picture
     light, above, _ = pictures
     assert [node.image for node in groups[0].made if node.kind == "ShaderNodeTexImage"] == [light] * 6 + [above] * 2
