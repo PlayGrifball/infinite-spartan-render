@@ -26,7 +26,9 @@ PICTURE_SIDE = 1024
 SKY_REACH, SIDE_REACH, SUN_REACH = 0.12, 0.2, 0.6
 # FITTED, in a file that has them (probelight.py): what the shade between things on the screen, which the game has and the file has not, takes
 # on the whole
-BAKED_SUN_REACH = 0.7
+BAKED_SUN_REACH = 0.6
+# ... and how much of the haze's light, which goes by the direction there (toward_the_sun)
+BAKED_HAZE_REACH = 0.85
 # FITTED on the same pictures: how much of the haze's light there is, and how many times its deep colour a water gives off (the
 # game's caustics and shallows are not in the file)
 HAZE_REACH, WATER_REACH = 0.75, (1.7, 3.0, 3.9)
@@ -146,9 +148,9 @@ def ramp(tree, at, colours):
     return made
 
 
-def haze_group(bpy, light, left):
+def haze_group(bpy, light, left, ways=None):
     """The node group that puts a surface in the game's haze (gamesky.haze): its colour and its own light, dimmed with the distance
-    from the camera, and the haze's light on top of them."""
+    from the camera, and the haze's light on top of them; `ways` (gamesky.haze_ways) has that light go by the view's direction."""
     tree = bpy.data.node_groups.new("distance haze", "ShaderNodeTree")
     for name, way, kind in (("Color", "INPUT", "Color"), ("Glow", "INPUT", "Color"), ("Strength", "INPUT", "Float"),
                             ("Color", "OUTPUT", "Color"), ("Glow", "OUTPUT", "Color")):
@@ -178,26 +180,38 @@ def haze_group(bpy, light, left):
     own = maths(vectors, "MULTIPLY", maths(vectors, "SCALE", given.outputs["Glow"], given.outputs["Strength"], 3), left_of_it)
     # Only to the eye: the haze lights nothing
     between = maths(vectors, "SCALE", maths(vectors, "SCALE", lit.outputs[0], most, 3), ray.outputs["Is Camera Ray"], 3)
+    if ways:
+        m = Nodes(tree)
+        between = m.math("MULTIPLY", Wire(m, between, THREE), toward_the_sun(m, *ways)).socket
     tree.links.new(maths(vectors, "ADD", own, between), out.inputs["Glow"])
     return tree
 
 
-def haze_of(environment):
-    """The haze at HAZE_AT (gamesky.haze), as the file has it; None for a map without."""
+def toward_the_sun(m, sun, mean, ends):
+    """How much of the haze's light there is in the direction of a view (gamesky.haze_ways): more toward the sun and away from it, less up and down."""
+    x, y, z = sun
+    incoming = Wire(m, m.node("ShaderNodeNewGeometry").outputs["Incoming"], THREE)
+    cosine, rise = m.dot(incoming, (-y, x, z)), m.part(incoming, 2) * -1.0
+    fall = m.most(rise / ends[0], rise / -ends[1])
+    return (1.0 + cosine * cosine) * (1.0 / mean) * (1.0 - m.clamp(fall))
+
+
+def haze_of(environment, reach=HAZE_REACH):
+    """The haze at HAZE_AT (gamesky.haze), as the file has it, `reach` of its light; None for a map without."""
     haze = gamesky.haze(environment, [min(d, HAZE_END) for d in HAZE_AT])
     if haze is None:
         return None
     light, left = haze
-    # (the group gives HAZE_REACH of the light, and measures what is left against what is close)
-    light[-1], left[-1] = gamesky.low_sky(environment) / HAZE_REACH, LEFT_OF_THE_FAR * left[0]
+    # (the group gives `reach` of the light, and measures what is left against what is close)
+    light[-1], left[-1] = gamesky.low_sky(environment) / reach, LEFT_OF_THE_FAR * left[0]
     return light, left
 
 
-def in_the_haze(bpy, shaders, haze):
+def in_the_haze(bpy, shaders, haze, reach=HAZE_REACH, ways=None):
     """Puts every Principled BSDF of `shaders` ((tree, node) each) in the map's `haze` (gamesky.haze at HAZE_AT). How many."""
     if haze is None or not haze[0].max() > 0:
         return 0
-    group = haze_group(bpy, haze[0] * HAZE_REACH, haze[1])
+    group = haze_group(bpy, haze[0] * reach, haze[1], ways)
     for tree, shader in shaders:
         node = tree.nodes.new("ShaderNodeGroup")
         node.node_tree = group

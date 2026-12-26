@@ -20,6 +20,11 @@ STAND_IN_SIDE = 16
 PULSE_POWER = 5.0
 # How far outside the hard light's faces a wall's other layers have theirs, in meters
 BEAM_OUT, PANE_OUT = 0.01, 0.02
+# FITTED: the light a pane of glass has of its own, as strong all over it: with it and the 34% it lets through, what is seen through one is what the
+# game shows (the website's panes, each layer drawn alone, against the same place without it)
+VEIL = (0.0224, 0.049, 0.09)
+# FITTED, on the same: how much of the hard light's own light there is
+HARD_LIGHT = 0.58
 # How Eevee draws a see-through material: DITHERED ones first, with their depth, then the BLENDED ones over them
 DITHERED, BLENDED = "DITHERED", "BLENDED"
 
@@ -179,6 +184,7 @@ def draw(material, light, images, glass):
         shader = next(node for node in tree.nodes if node.type == "BSDF_PRINCIPLED")
         m.put(m.part(pictures("opacity", coordinates(m, hardlight.UVS[0])), 0) * front, shader.inputs["Alpha"])
         shader.inputs["Specular IOR Level"].default_value = 0.0
+        shader.inputs["Emission Color"].default_value, shader.inputs["Emission Strength"].default_value = (*VEIL, 1.0), 1.0
         return
     fields = {name: list(values) for name, values in light.values}
     for node in [node for node in tree.nodes if node.type in ("BSDF_PRINCIPLED",)]:
@@ -197,7 +203,7 @@ def draw(material, light, images, glass):
     else:
         colour, opacity = hard_light(m, fields, pictures, uv0, coordinates(m, hardlight.UVS[1]), coordinates(m, hardlight.SCALE_UV),
                                      parallax(m, hardlight.UVS[0], geometry), seconds(m))
-        m.put(colour, glow.inputs["Color"])
+        m.put(colour * HARD_LIGHT, glow.inputs["Color"])
         joined = m.node("ShaderNodeMixShader")
         m.put(opacity * front, joined.inputs[0])
         tree.links.new(behind.outputs[0], joined.inputs[1])

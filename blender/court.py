@@ -849,6 +849,29 @@ def wear_the_rocks():
     return worn
 
 
+def surroundings():
+    """The environment of the level the map is made on, with the map's own settings (environment.py); None when the data
+    folder has none."""
+    try:
+        set_by_the_map = map_base.get_by_id(1)
+        return environment.with_map(environment.read_environment(DATA, set_by_the_map.get_by_id(0).get_by_id(0).value), None,
+                                    environment.plain(set_by_the_map.get_by_id(39)))
+    except Exception as e:  # noqa: BLE001 a file without the map's sky and sun is still the map
+        print(f"No surroundings for the file: {type(e).__name__}: {e}", flush=True)
+        return None
+
+
+AROUND = surroundings() if forge.read_blend(Path(job_path).read_text()) else None  # NOSONAR
+
+
+def glow_shown(colour):
+    """A glow's colour as a Blender file has it (gamesky.for_the_view); without the level's grade no more than the file may show, in its hue."""
+    if (AROUND or {}).get("display"):
+        return gamesky.for_the_view(AROUND["display"], colour)
+    most = max(*colour, blendfile.MOST_GLOW)
+    return tuple(c * blendfile.MOST_GLOW / most for c in colour)
+
+
 def the_games_own(graph, glowing, block):
     """The game's material for a graph: a Forge block's (`block`) as its own shader works it out (blocks.py), another as Ekur builds it, with
     its glow (`glowing`: blendfile.glow_in_full's groups)."""
@@ -860,8 +883,7 @@ def the_games_own(graph, glowing, block):
     strength = graph.strength if graph.glow else 0.0
     coating = infinite_coating.read(material) if block else None
     if coating:
-        shader = blocks.draw(material, infinite_coating.brighter(coating, strength), bpy.data.images, infinite_coating.GRIME_UV)
-        blendfile.held_glow(material.node_tree, shader, 1.0)
+        blocks.draw(material, infinite_coating.brighter(coating, strength), bpy.data.images, infinite_coating.GRIME_UV, glow_shown)
     else:
         blendfile.glow_in_full(material.node_tree, strength, glowing)
     return material
@@ -1051,18 +1073,6 @@ report = ["ISR_COURT_BAKED " + json.dumps(forge.picture_counts(forge.picture_siz
           f"ISR_COURT_PIECES reused {PIECES.reused} made {PIECES.made}", tally.everything(), tally.summary()]
 
 
-def surroundings():
-    """The environment of the level the map is made on, with the map's own settings (environment.py); None when the data
-    folder has none."""
-    try:
-        set_by_the_map = map_base.get_by_id(1)
-        return environment.with_map(environment.read_environment(DATA, set_by_the_map.get_by_id(0).get_by_id(0).value), None,
-                                    environment.plain(set_by_the_map.get_by_id(39)))
-    except Exception as e:  # noqa: BLE001 a file without the map's sky and sun is still the map
-        print(f"No surroundings for the file: {type(e).__name__}: {e}", flush=True)
-        return None
-
-
 def cloud_picture(around):
     """The settings of the level's cloud shadows and their picture (sunlight.py); None for a level without."""
     clouds = around.get("cloudShadows")
@@ -1078,7 +1088,7 @@ def baked_light(shaders, around):
         placed = map_base.get_by_id(3)
         volumes = reflections.reflection_volumes(level.objects, reflections.boundaries(placed.get_elements() if placed else [], environment.plain),
                                                  forge.to_viewer, forge.usable)
-        return probelight.light_up(bpy, shaders, probelight.region(Path(path)), around, volumes, blendfile.HAZE_REACH, cloud_picture(around))  # NOSONAR
+        return probelight.light_up(bpy, shaders, probelight.region(Path(path)), around, volumes, blendfile.BAKED_HAZE_REACH, cloud_picture(around))  # NOSONAR
     except (OSError, ValueError) as e:
         print(f"No baked light in the file: {type(e).__name__}: {e}", flush=True)
         return 0
@@ -1096,7 +1106,7 @@ if BLEND:
         # The light goes through the water and the see-through walls, as in the game
         if any(slot.material and (slot.material.name in materials.waters or forge.hard_light_of(slot.material.name) is not None) for slot in obj.material_slots):
             obj.visible_shadow = False
-    around = surroundings()
+    around = AROUND
     try:
         listed = map_base.get_by_id(3)
         flags = banners.placed(level.objects, banners.teams_of(listed.get_elements() if listed else [], environment.plain), forge.to_viewer, forge.usable)
@@ -1114,7 +1124,9 @@ if BLEND:
     print(f"ISR_BLEND_LEAVES {blendfile.through_leaves(pieces.values())}", flush=True)
     lit = baked_light(rig._principled([m.node_tree for m in pieces.values()]), around)
     print(f"ISR_BLEND_BAKED_LIGHT {lit}", flush=True)
-    print(f"ISR_BLEND_HAZE {blendfile.in_the_haze(bpy, rig._principled([m.node_tree for m in pieces.values()]), blendfile.haze_of(around))}", flush=True)
+    reach = blendfile.BAKED_HAZE_REACH if lit else blendfile.HAZE_REACH
+    hazy = blendfile.haze_of(around, reach), reach, gamesky.haze_ways(around) if lit else None
+    print(f"ISR_BLEND_HAZE {blendfile.in_the_haze(bpy, rig._principled([m.node_tree for m in pieces.values()]), *hazy)}", flush=True)
     blendfile.save(bpy, scene, collection, out, around, Vector, baked=lit > 0)
     phase("export")
     for line in filter(None, report):

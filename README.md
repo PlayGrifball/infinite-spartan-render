@@ -499,7 +499,9 @@ Post the map's `lightProbes` with it (Light probes, below): they are most of the
 group ("baked light"), the light the map's own probes give its place by the way it faces (`blender/probelight.py`), mirrors its surroundings as
 the game has it, dimmed where little sky is seen (`blender/mirrors.py`), and takes the sun by the game's formula, under the level's cloud
 shadows (`blender/sunlight.py`); a rock's grain and a block's baked occlusion shade it. The sun is then the file's only lamp, and the picture
-round the scene lights nothing. Without them the sky's light comes from lamps fitted by eye, and towers in the shade are too light. A file has one
+round the scene lights nothing. Without them the sky's light comes from lamps fitted by eye, and towers in the shade are too light. A line's glow has the colour the game's
+whole grade table gives it, which the view's three curves cannot (`gamesky.for_the_view`), and the haze is thicker toward the sun and away from
+it. Blender shows a floor's grooves from low down only with its anisotropic filter at 16x (Preferences, Viewport). A file has one
 exposure: the game's camera brightens a dark view and dims a bright one.
 
 **The queue.** When the slot frees it takes, of what is waiting: an animation file first (seconds, and a viewer waits

@@ -50,14 +50,17 @@ def test_blenders_picture_looks_where_blender_reads_it():
     assert middle[1] < -0.8 and abs(middle[0]) < 1e-6
 
 
-def test_a_grey_goes_through_the_exposure_and_the_grade():
-    size = 32
+def plain_display(size=32):
+    """The game's own display, but for a grade that changes nothing."""
     ramp = numpy.arange(size) / (size - 1)
     table = numpy.zeros((size, size, size, 3))
     table[..., 0], table[..., 1], table[..., 2] = ramp[None, None, :], ramp[None, :, None], ramp[:, None, None]
-    # The game's own table, but for a grade that changes nothing: it spans the upper half of the curve
     lut = base64.b64encode((table * 65535).round().astype("<u2").tobytes()).decode()
-    display = {"size": size, "lut": lut, "paperWhite": 200, "shoulder": [10, 50]}
+    return {"size": size, "lut": lut, "paperWhite": 200, "shoulder": [10, 50]}
+
+
+def test_a_grey_goes_through_the_exposure_and_the_grade():
+    display = plain_display()
     out = gamesky.shown(display, [0.2, 1.0, 1000.0])
     assert out[:, 0] == pytest.approx(out[:, 2]) and (numpy.diff(out[:, 0]) >= 0).all() and out.max() <= 1
 
@@ -102,3 +105,22 @@ def test_the_far_haze_is_the_sky_over_the_cliffs():
     peaks = blendfile.HAZE_AT.index(3000.0)
     assert light[peaks] == pytest.approx(light[blendfile.HAZE_AT.index(600.0)]), "the peaks are in no more haze than the cliffs"
     assert blendfile.haze_of(MAP) is None
+
+
+def test_the_whole_table_shows_a_grey_as_the_curves_do_and_a_colour_by_all_three_of_its_channels():
+    display = plain_display()
+    assert gamesky.graded(display, [(0.3, 0.3, 0.3)])[0] == pytest.approx(gamesky.shown(display, [0.3])[0])
+    # One that takes from the red where there is much green, as the game's does
+    table = numpy.frombuffer(base64.b64decode(display["lut"]), "<u2").reshape(32, 32, 32, 3).astype(float)
+    table[..., 0] *= 1.0 - 0.1 * numpy.arange(32)[None, :, None] / 31
+    display["lut"] = base64.b64encode(table.round().astype("<u2").tobytes()).decode()
+    cyan = (0.3, 0.8, 0.8)
+    made = gamesky.for_the_view(display, cyan)
+    assert made[0] < 0.3 and made[1:] == pytest.approx(cyan[1:], rel=0.05)
+    assert [gamesky.shown(display, [value])[0][k] for k, value in enumerate(made)] == pytest.approx(list(gamesky.graded(display, [cyan])[0]), abs=0.01)
+    assert max(gamesky.for_the_view(display, (50.0, 50.0, 50.0))) <= gamesky.MOST_SHOWN
+
+
+def test_the_haze_goes_by_the_direction_of_a_view():
+    sun, mean, ends = gamesky.haze_ways({**MAP, "mapLighting": {**MAP["mapLighting"], "atmosphericFog": {"falloffUp": 5, "falloffDown": 4}}})
+    assert sum(v * v for v in sun) == pytest.approx(1.0) and 1.0 < mean < 2.0 and ends == pytest.approx([5.0, 4.0])

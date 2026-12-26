@@ -19,6 +19,8 @@ TRANSMITTANCE = (256, 64)
 LAYERS, MU, MU_S, NU = 32, 128, 32, 8
 # The camera's exposure in stops where the game's meter leaves it in most views of a map (its range's least), and its paper white
 EXPOSURE_EV = -1.0
+# The brightest a glow is made in a Blender file (for_the_view)
+MOST_SHOWN = 6.0
 # A map's sky settings: (the field, its override's bit in the first flag set)
 MAP_SKY = {"rayleighScale": (23, 25), "mieScale": (24, 26), "rayleighTintStrength": (27, 28), "mieTintStrength": (30, 30)}
 # The game's "forge colors" that maps use for their sun, by index
@@ -279,6 +281,16 @@ def picture(sky, width=512, height=256):
     return numpy.nan_to_num(radiance(sky, directions(width, height), disc=False)).astype(numpy.float32)
 
 
+def haze_ways(environment):
+    """How the haze's light goes by the direction of a view, for one that is the mean of the views all round (haze): (the way to the sun, in the
+    game's axes, the mean of 1 + the squared cosine between the two, how far up and how far down the light falls off)."""
+    sun, fog = numpy.array(settings(environment)["sun"]), ((environment or {}).get("mapLighting") or {}).get("atmosphericFog") or {}
+    turn, flat = numpy.arange(HAZE_VIEWS) * 2.0 * math.pi / HAZE_VIEWS, math.sqrt(1.0 - HAZE_UP ** 2)
+    cosines = flat * (numpy.cos(turn) * sun[0] + numpy.sin(turn) * sun[1]) + HAZE_UP * sun[2]
+    ends = [max(number(fog.get(name), 1e6), 1e-6) for name in ("falloffUp", "falloffDown")]
+    return tuple(sun), float((1.0 + cosines ** 2).mean()), ends
+
+
 def low_sky(environment):
     """The sky's light a little over a map's cliffs, on the mean of the views all round."""
     sky, turn = settings(environment), numpy.arange(HAZE_VIEWS) * 2.0 * math.pi / HAZE_VIEWS
@@ -349,6 +361,32 @@ def to_pq(light):
 def from_pq(value):
     p = numpy.power(numpy.maximum(value, 0.0), 1.0 / 78.84375)
     return numpy.power(numpy.maximum(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), 1.0 / 0.159301758)
+
+
+def graded(display, colours, exposure=EXPOSURE_EV):
+    """What colours of the scene's, (n, 3), are on the screen, linear, by the whole grade table: it takes the three channels together, and a
+    strong colour keeps its hue in it where the view's curves (shown) let it go white."""
+    size, (t0, t1), white = display["size"], display["shoulder"], display["paperWhite"]
+    table = numpy.frombuffer(base64.b64decode(display["lut"]), "<u2").reshape(size, size, size, 3) / 65535.0
+    c = numpy.asarray(colours, dtype=float) * 2.0 ** exposure
+    c = numpy.where(c < t0, c, t0 + (t1 - t0) * (1.0 - numpy.exp2((c - t0) / (t1 - t0) * -1.44269502)))
+    at = numpy.clip(((to_pq(c * 1e-4 * white) - 0.5) * (size - 1) / size + 0.5) * size - 0.5, 0.0, size - 1.0)
+    first = numpy.minimum(at.astype(int), size - 2)
+    share, out = at - first, 0.0
+    for corner in range(8):
+        step = numpy.array([corner & 1, corner >> 1 & 1, corner >> 2 & 1])
+        i = first + step
+        # (the table's rows run by blue, then green, then red)
+        out = out + table[i[:, 2], i[:, 1], i[:, 0]] * numpy.where(step, share, 1.0 - share).prod(1)[:, None]
+    return numpy.clip(from_pq(out) * 1e4 / white, 0.0, 1.0)
+
+
+def for_the_view(display, colour):
+    """The colour a glow must have for the view's curves to show it as the game's grade shows `colour`; none of it over MOST_SHOWN, from where
+    on the curves tell little apart."""
+    light = numpy.concatenate([[0.0], numpy.geomspace(1e-4, MOST_SHOWN, 2000)])
+    curves, wanted = shown(display, light), graded(display, [colour])[0]
+    return tuple(float(numpy.interp(wanted[k], curves[:, k], light)) for k in range(3))
 
 
 def shown(display, light, exposure=EXPOSURE_EV):
