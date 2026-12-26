@@ -15,7 +15,7 @@ STREAM = "energyStream"
 # A stream's strength goes by the camera's distance: as it is from a map's court, over the effect's own range, and how far that is in meters
 FROM_AFAR, AWAY = 0.3, 180.0
 # FITTED on the game's own pictures of a court: how much of its light there is (the haze's own light over it is not drawn)
-REACH = 2.5
+REACH = 4.0
 
 
 def function_at(function, x):

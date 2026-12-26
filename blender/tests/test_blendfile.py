@@ -275,3 +275,18 @@ def test_the_files_views_reach_from_the_courts_lines_to_the_mountains():
     view, other = SimpleNamespace(type="VIEW_3D"), SimpleNamespace(type="OUTLINER")
     blendfile.look_from_afar([SimpleNamespace(areas=[SimpleNamespace(spaces=[view, other])])])
     assert (view.clip_start, view.clip_end) == (blendfile.NEAREST, blendfile.FARTHEST) and not hasattr(other, "clip_start")
+
+
+def test_the_sun_shines_through_what_is_cut_out():
+    def leaf(cut, picture=None):
+        socket = lambda name, *links: SimpleNamespace(name=name, links=list(links), default_value=(0.1, 0.4, 0.1, 1.0) if name == "Base Color" else 0.0)
+        inputs = Things([socket("Base Color", *([SimpleNamespace(from_socket=picture)] if picture else [])), socket("Emission Color"), socket("Emission Strength"),
+                         socket("Alpha", *(["cut"] if cut else []))])
+        joined = []
+        tree = SimpleNamespace(nodes=[SimpleNamespace(type="BSDF_PRINCIPLED", inputs=inputs), SimpleNamespace(type="TEX_IMAGE")],
+                               links=SimpleNamespace(new=lambda a, b: joined.append((a, b.name))))
+        return SimpleNamespace(node_tree=tree), inputs, joined
+    (needles, on, joined), (plain, flat, _), (stone, off, _) = leaf(True, "picture"), leaf(True), leaf(False)
+    assert blendfile.through_leaves([needles, plain, stone]) == 2
+    assert joined == [("picture", "Emission Color")] and on["Emission Strength"].default_value == blendfile.THROUGH_LEAVES
+    assert flat["Emission Color"].default_value == flat["Base Color"].default_value and off["Emission Strength"].default_value == pytest.approx(0)
