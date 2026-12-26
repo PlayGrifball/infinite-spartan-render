@@ -10,8 +10,8 @@ from nodemath import Nodes
 
 
 
-def picture(name="p", users=1, packed=None, source="FILE", fails=False, size=(64, 64)):
-    made = SimpleNamespace(name=name, users=users, packed_file=packed, source=source, size=size, scaled=None, freed=False)
+def picture(name="p", users=1, packed=None, source="FILE", fails=False, size=(64, 64), is_float=False):
+    made = SimpleNamespace(name=name, users=users, packed_file=packed, source=source, size=size, scaled=None, freed=False, is_float=is_float)
     made.scale = lambda *size: setattr(made, "scaled", size)
     made.buffers_free = lambda: setattr(made, "freed", True)
 
@@ -35,7 +35,9 @@ def test_only_the_map_stays_in_the_file():
 def test_every_picture_goes_into_the_file_no_larger_than_it_may_be(capsys):
     baked, there, unused, missing = picture("baked", source="GENERATED"), picture(packed=b"x"), picture(users=0), picture("missing", fails=True)
     large, small = picture(size=(4096, 2048)), picture(size=(512, 512))
-    assert blendfile.pack([baked, there, unused, missing, large, small], 1024) == 1
+    light = picture(size=(696, 6496), is_float=True)
+    assert blendfile.pack([baked, there, unused, missing, large, small, light], 1024) == 1
+    assert light.scaled is None and light.packed_file, "a picture of places keeps every one"
     assert (baked.packed_file, there.packed_file, unused.packed_file) == (b"png", b"x", None)
     assert (large.scaled, small.scaled, large.freed) == ((1024, 512), None, True)
     assert "ISR_BLEND_NOT_PACKED missing" in capsys.readouterr().out
