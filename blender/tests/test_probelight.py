@@ -151,4 +151,4 @@ def test_every_surface_reads_the_light_on_top_of_its_own_glow():
     # Two heights for each of the three ways it faces, all of the one picture
     light, above, _ = pictures
     assert [node.image for node in groups[0].made if node.kind == "ShaderNodeTexImage"] == [light] * 6 + [above] * 2
-    assert light.size == (6 * 8, 8 * 8)
+    assert light.size == (6 * 4, 4 * 4)

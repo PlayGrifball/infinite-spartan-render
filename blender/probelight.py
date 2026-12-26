@@ -20,8 +20,8 @@ import sunlight
 from nodemath import ONE, THREE, Nodes, Wire
 
 NAME = "baked light"
-# Points along each axis for one probe
-FINER = 4
+# Points along each axis for one probe (they stand some 40 m apart; four look no different, and take 60 MB of the file)
+FINER = 2
 UNIT = gamesky.UNIT
 # The ways along the game's axes, in the order the picture has them: a pair for each axis, the way up it first
 WAYS = numpy.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)], float)
