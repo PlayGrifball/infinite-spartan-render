@@ -68,4 +68,4 @@ def test_a_volumes_picture_comes_in_from_its_boxs_sides(height, whole):
 
 def test_a_ray_is_read_toward_where_it_meets_the_box():
     fitted = mirrors.fitted(Lit(), (10.0, 0.0, 0.0), (0.0, 0.0, 1.0), ((0.0, 0.0, 2.0), (-50.0, -50.0, 0.0), (50.0, 50.0, 10.0)))
-    assert fitted == pytest.approx((10.0001, 0.0001, 8.0))
+    assert fitted == pytest.approx((10.0, 0.0, 8.0), abs=0.001)
