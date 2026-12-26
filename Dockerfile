@@ -15,9 +15,14 @@ ARG BLENDER_SHA256=8019580ee1b7262e505f4196a00237ccf743c88d205b38d34201510676e60
 ARG EKUR_COMMIT
 RUN apt-get update && apt-get install -y --no-install-recommends curl xz-utils ca-certificates git libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libegl1 libx11-6 libxext6 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
-# download.blender.org is blocked from the cluster's network; this mirror carries the same release.
-RUN curl -fsSL -o /tmp/blender.tar.xz https://mirror.clarkson.edu/blender/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz \
-    && echo "${BLENDER_SHA256}  /tmp/blender.tar.xz" | sha256sum -c - \
+# download.blender.org is blocked from the cluster's network; these mirrors carry the same release (checked by its hash), asked in turn as each
+# of them is away at times.
+RUN for mirror in https://mirror.clarkson.edu/blender https://mirrors.ocf.berkeley.edu/blender https://mirrors.dotsrc.org/blender https://ftp.halifax.rwth-aachen.de/blender; do \
+        curl -fsSL --connect-timeout 20 --speed-limit 100000 --speed-time 30 -o /tmp/blender.tar.xz "$mirror/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz" \
+            && echo "${BLENDER_SHA256}  /tmp/blender.tar.xz" | sha256sum -c - && break; \
+        rm -f /tmp/blender.tar.xz; \
+    done \
+    && test -s /tmp/blender.tar.xz \
     && mkdir /opt/blender && tar -xJf /tmp/blender.tar.xz -C /opt/blender --strip-components=1 && rm /tmp/blender.tar.xz
 RUN git clone https://github.com/PlayGrifball/ekur /opt/ekur && git -C /opt/ekur checkout "${EKUR_COMMIT}" \
     && git -C /opt/ekur submodule update --init --recursive
