@@ -20,8 +20,8 @@ import sunlight
 from nodemath import ONE, THREE, Nodes, Wire
 
 NAME = "baked light"
-# Points along each axis for one probe
-FINER = 4
+# Points along each axis for one probe (they stand some 40 m apart; four look no different, and take 60 MB of the file)
+FINER = 2
 UNIT = gamesky.UNIT
 # The ways along the game's axes, in the order the picture has them: a pair for each axis, the way up it first
 WAYS = numpy.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)], float)
@@ -170,13 +170,15 @@ def group(bpy, box, light, around, volume, sun, clouds):
     at, n = game(place), game(normal)
     levels, rows, columns = light.shape[1:4]
     low, high = numpy.array(box["min"], float) * UNIT, numpy.array(box["max"], float) * UNIT
-    # In points along each axis, held half a point inside the tile's edge
-    x, y, z = (m.least(m.most((at[k] - float(low[k])) * float(size / (high[k] - low[k])), 0.5), size - 0.5) for k, size in enumerate((columns, rows, levels)))
+    # In points along each axis, held inside the tile's edge: what is beyond it is another way's or height's. (Cubic reads two points to each
+    # side, and no blur of the whole sheet where the way jumps from one pixel to the next)
+    x, y, z = (m.least(m.most((at[k] - float(low[k])) * float(size / (high[k] - low[k])), edge), size - edge)
+               for k, (size, edge) in enumerate(((columns, 1.5), (rows, 1.5), (levels, 0.5))))
     level = m.least(m.floor(z - 0.5), levels - 2.0)
     above = z - 0.5 - level
 
     def tile(way, up):
-        found = m.node("ShaderNodeTexImage", image=image, extension="EXTEND")
+        found = m.node("ShaderNodeTexImage", image=image, extension="EXTEND", interpolation="Cubic")
         m.put(m.join((way * float(columns) + x) / float(width), ((level + float(up)) * float(rows) + y) / float(height), 0.0), found.inputs["Vector"])
         return Wire(m, found.outputs["Color"], THREE), Wire(m, found.outputs["Alpha"])
 

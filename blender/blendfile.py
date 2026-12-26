@@ -64,15 +64,15 @@ def keep_only(data, collection):
 
 
 def pack(images, side=PICTURE_SIDE):
-    """Every picture into the file, no larger than `side`: a path to the data folder is nothing to who opens it. How many could
-    not be."""
+    """Every picture into the file, no larger than `side` but for those of light, whose texels are places (probelight.py): a path to the data
+    folder is nothing to who opens it. How many could not be."""
     lost = 0
     for image in images:
         if image.packed_file or not image.users or image.source not in ("FILE", "GENERATED"):
             continue
         try:
             most = max(image.size)
-            if most > side:
+            if most > side and not image.is_float:
                 image.scale(*(max(1, round(n * side / most)) for n in image.size))
             image.pack()
             image.buffers_free()
