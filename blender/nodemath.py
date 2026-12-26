@@ -7,7 +7,8 @@ import math
 ONE, THREE = 1, 3
 _OPERATIONS = {"ADD": lambda a, b: a + b, "SUBTRACT": lambda a, b: a - b, "MULTIPLY": lambda a, b: a * b,
                "DIVIDE": lambda a, b: a / b if b else 0.0, "MINIMUM": min, "MAXIMUM": max,
-               "POWER": lambda a, b: a ** b if a > 0 or b == int(b) and a else float(b == 0), "GREATER_THAN": lambda a, b: float(a > b)}
+               "POWER": lambda a, b: a ** b if a > 0 or b == int(b) and a else float(b == 0), "GREATER_THAN": lambda a, b: float(a > b),
+               "ARCTAN2": math.atan2}
 
 
 class Wire:
@@ -30,6 +31,9 @@ class Wire:
 
     def __mul__(self, other):
         return self.nodes.math("MULTIPLY", self, other)
+
+    def __rtruediv__(self, other):
+        return self.nodes.math("DIVIDE", other, self)
 
     def __rmul__(self, other):
         return self.nodes.math("MULTIPLY", other, self)
@@ -112,6 +116,10 @@ class Nodes:
         """1 where a is more than b, else 0."""
         return self.math("GREATER_THAN", a, b)
 
+    def angle(self, y, x):
+        """The angle of (x, y) round the middle, from the way of x."""
+        return self.math("ARCTAN2", y, x)
+
     def mix(self, a, b, share):
         return a + (b + a * -1.0) * share if isinstance(a, Wire) else self.math("ADD", a, self.math("MULTIPLY", self.math("SUBTRACT", b, a), share))
 
@@ -121,18 +129,30 @@ class Nodes:
             return self.join(*(self.power(self.part(value, i), exponent) for i in range(3)))
         return self.math("POWER", value, exponent)
 
-    def sine(self, value):
+    def _of_one(self, operation, plain, value):
         if not isinstance(value, Wire):
-            return math.sin(value)
-        made = self.node("ShaderNodeMath", operation="SINE")
+            return plain(value)
+        made = self.node("ShaderNodeMath", operation=operation)
         self.put(value, made.inputs[0])
         return Wire(self, made.outputs[0])
+
+    def sine(self, value):
+        return self._of_one("SINE", math.sin, value)
+
+    def floor(self, value):
+        return self._of_one("FLOOR", math.floor, value)
 
     def dot(self, a, b):
         made = self.node("ShaderNodeVectorMath", operation="DOT_PRODUCT")
         self.put(a, made.inputs[0])
         self.put(b, made.inputs[1])
         return Wire(self, made.outputs["Value"])
+
+    def half(self, a, b):
+        """The way half between two."""
+        made = self.node("ShaderNodeVectorMath", operation="NORMALIZE")
+        self.put(a + b, made.inputs[0])
+        return Wire(self, made.outputs[0], THREE)
 
     def join(self, x, y, z):
         made = self.node("ShaderNodeCombineXYZ")

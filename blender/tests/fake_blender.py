@@ -11,6 +11,7 @@ class Socket:
     def __init__(self, name, node, driver_add):
         self.name, self.node, self.driver_add = name, node, driver_add
         self.default_value = 0.0 if name in NUMBERS else (0.0,) * 4
+        self.links = []
 
 
 class Sockets(list):
@@ -24,12 +25,13 @@ class Links(list):
     def new(self, start, end):
         self[:] = [link for link in self if link.to_socket is not end]
         self.append(SimpleNamespace(from_socket=start, to_socket=end, from_node=start.node, to_node=end.node))
+        end.links = self[-1:]
 
 
 class Tree:
     def __init__(self):
         self.links, self.drivers, self.made = Links(), [], []
-        self.nodes = SimpleNamespace(new=self.node, clear=self.made.clear)
+        self.nodes = SimpleNamespace(new=self.node, clear=self.made.clear, get=lambda name: next((n for n in self.made if getattr(n, "name", None) == name), None))
 
     def node(self, kind):
         made = SimpleNamespace(kind=kind, type=TYPES.get(kind, kind), image=None)
@@ -39,7 +41,7 @@ class Tree:
             return SimpleNamespace(driver=self.drivers[-1])
 
         made.inputs = Sockets(Socket(name, made, driver_add) for name in ("Vector", "Color", "Strength", "Surface", "Base Color", "Roughness", "Metallic",
-                                                                                     "Emission Color", "Emission Strength", "Normal"))
+                                                                                     "Emission Color", "Emission Strength", "Normal", "Value"))
         made.outputs = Sockets(Socket(name, made, driver_add) for name in ("Color", "Backfacing", "Alpha"))
         self.made.append(made)
         return made

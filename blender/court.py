@@ -35,6 +35,7 @@ import rocks  # noqa: E402
 import hardlight  # noqa: E402
 import lighter  # noqa: E402
 import lightprobes  # noqa: E402
+import probelight  # noqa: E402
 import lights  # noqa: E402
 import moving  # noqa: E402
 import pieces  # noqa: E402
@@ -50,6 +51,7 @@ import water  # noqa: E402
 import rig  # noqa: E402
 import telemetry  # noqa: E402
 import scoreboard  # noqa: E402
+import sunlight  # noqa: E402
 import shadowmeshes  # noqa: E402
 
 DATA = os.environ.get("ISR_DATA", "/data")
@@ -1061,6 +1063,27 @@ def surroundings():
         return None
 
 
+def cloud_picture(around):
+    """The settings of the level's cloud shadows and their picture (sunlight.py); None for a level without."""
+    clouds = around.get("cloudShadows")
+    return (clouds, boards.picture(bpy, clouds["pictures"][clouds["cascades"][0]["picture"]])) if sunlight.readable(clouds) else None
+
+
+def baked_light(shaders, around):
+    """Gives a Blender file's surfaces the light of the map's own light probes (probelight.py), where the job has them. How many."""
+    path = forge.read_light_probes(Path(job_path).read_text())  # NOSONAR
+    if not path or not gamesky.sky_light(around):
+        return 0
+    try:
+        placed = map_base.get_by_id(3)
+        volumes = reflections.reflection_volumes(level.objects, reflections.boundaries(placed.get_elements() if placed else [], environment.plain),
+                                                 forge.to_viewer, forge.usable)
+        return probelight.light_up(bpy, shaders, probelight.region(Path(path)), around, volumes, blendfile.HAZE_REACH, cloud_picture(around))  # NOSONAR
+    except (OSError, ValueError) as e:
+        print(f"No baked light in the file: {type(e).__name__}: {e}", flush=True)
+        return 0
+
+
 if BLEND:
     # The see-through walls as the game's shaders draw them (walls.py)
     lights_worn = list(materials.hard_lights)
@@ -1089,8 +1112,10 @@ if BLEND:
               if slot.material and slot.material.node_tree and forge.hard_light_of(slot.material.name) is None}
     blendfile.with_layer({obj.data for obj in collection.all_objects if obj.type == "MESH"}, infinite_coating.GRIME_UV, infinite_coating.FORGE_UV)
     print(f"ISR_BLEND_LEAVES {blendfile.through_leaves(pieces.values())}", flush=True)
+    lit = baked_light(rig._principled([m.node_tree for m in pieces.values()]), around)
+    print(f"ISR_BLEND_BAKED_LIGHT {lit}", flush=True)
     print(f"ISR_BLEND_HAZE {blendfile.in_the_haze(bpy, rig._principled([m.node_tree for m in pieces.values()]), blendfile.haze_of(around))}", flush=True)
-    blendfile.save(bpy, scene, collection, out, around, Vector)
+    blendfile.save(bpy, scene, collection, out, around, Vector, baked=lit > 0)
     phase("export")
     for line in filter(None, report):
         print(line, flush=True)

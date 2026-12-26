@@ -5,10 +5,12 @@ the game adds the layers' glows up, and half of a court's lines were dark.
 
 A block has four layers: the first is its base, and the others lie where its mask picture's red, green and blue are, each as solid as
 the green of its pattern. Grime comes last, laid once over the whole block. The numbers and pictures are what coating.read
-gives. NOT CARRIED: the slopes of the scratches and the grime, how a stretched block tilts its normals less, and its occlusion."""
+gives. NOT CARRIED: the slopes of the scratches and the grime, how a stretched block tilts its normals less."""
 from nodemath import THREE, Nodes, Pair, Wire
 
 SLOTS, GRIME = 4, 7
+# The node that holds the block's own baked occlusion: probelight.py finds it by its name
+SHADE = "shade"
 # A block's own pictures are read through the one, and its swatches repeat over the other
 OWN, TILES = "UV1", "UV0"
 
@@ -87,8 +89,12 @@ def draw(material, coating, images, grime_layer):
         bent = swatch(k, "normal", (0.5, 0.5, 1.0)) if coating["detailNormals"] else (0.5, 0.5, 1.0)
         return Pair(m.part(bent, 0) * 2.0 - 1.0, m.part(bent, 1) * 2.0 - 1.0)
 
+    asg = picture(coating["asg"], own, (1.0, 0.0, 0.0))
+    shade = m.node("ShaderNodeClamp")
+    shade.name = SHADE
+    m.put(m.part(asg, 0), shade.inputs["Value"])
     colour, rough, metal, lit, glow, slope = laid(
-        m, coating, picture(coating["asg"], own, (1.0, 0.0, 0.0)), picture(coating["mask0"], own, (0.0, 0.0, 0.0)),
+        m, coating, asg, picture(coating["mask0"], own, (0.0, 0.0, 0.0)),
         lambda k: swatch(k, "gradient", (0.5, 1.0, 0.5)), tilt)
 
     def turned(value, layer):
