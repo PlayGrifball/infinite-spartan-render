@@ -28,6 +28,8 @@ SKY_REACH, SIDE_REACH, SUN_REACH = 0.12, 0.2, 0.6
 HAZE_REACH, WATER_REACH = 0.75, (1.7, 3.0, 3.9)
 # ... how much of a water's light does not mind a shadow on it, and how bright a white surface lies in the sun
 SCATTERED, SUNLIT = 0.5, 3.0
+# ... and how much of the light leaves let through
+THROUGH_LEAVES = 0.6
 # ... and from where on, in meters, the haze grows no more: a map's snowy peaks show through it. But what stands kilometers beyond them (the
 # ring in the sky) is all but the sky's own colour: this much is left of it, the last of HAZE_AT
 HAZE_END, LEFT_OF_THE_FAR = 500.0, 0.06
@@ -205,6 +207,24 @@ def in_the_haze(bpy, shaders, haze):
         tree.links.new(node.outputs["Glow"], shader.inputs[GLOW])
         shader.inputs[STRENGTH].default_value = 1.0
     return len(shaders)
+
+
+def through_leaves(materials):
+    """Has the sun shine through leaves and needles, as the game's foliage has it: what is cut out by a picture (its alpha is plugged in) gives
+    off a part of its own colour. How many materials."""
+    count = 0
+    for material in materials:
+        for node in material.node_tree.nodes:
+            if node.type != "BSDF_PRINCIPLED" or not node.inputs["Alpha"].links:
+                continue
+            colour = node.inputs[COLOUR]
+            if colour.links:
+                material.node_tree.links.new(colour.links[0].from_socket, node.inputs[GLOW])
+            else:
+                node.inputs[GLOW].default_value = colour.default_value
+            node.inputs[STRENGTH].default_value = THROUGH_LEAVES
+            count += 1
+    return count
 
 
 def under_water(values):
