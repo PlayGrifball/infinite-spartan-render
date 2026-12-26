@@ -11,6 +11,8 @@ from nodemath import THREE, Nodes, Pair, Wire
 SLOTS, GRIME = 4, 7
 # The node that holds the block's own baked occlusion: probelight.py finds it by its name
 SHADE = "shade"
+# FITTED: what the day over a court makes of a glowing line's colour
+IN_THE_DAY = (0.95, 1.02, 1.16)
 # A block's own pictures are read through the one, and its swatches repeat over the other
 OWN, TILES = "UV1", "UV0"
 
@@ -73,7 +75,7 @@ def glow_factor(coating, as_shown):
         return 1.0, 1.0, 1.0
     zone = max(glowing, key=lambda z: z["emissive"])
     light = [c * zone["emissive"] for c in zone["mid"][:3]]
-    return tuple(made / own if own > 0 else 1.0 for made, own in zip(as_shown(light), light))
+    return tuple(made / own * day if own > 0 else 1.0 for made, own, day in zip(as_shown(light), light, IN_THE_DAY))
 
 
 def draw(material, coating, images, grime_layer, as_shown=tuple):

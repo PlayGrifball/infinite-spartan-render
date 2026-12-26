@@ -65,5 +65,5 @@ def test_a_blocks_material_gets_the_games_nodes():
 def test_a_glow_is_made_for_the_view_by_the_layer_that_glows_the_most():
     asked = []
     factor = blocks.glow_factor(coating(zone(), zone((0.2, 0.4, 0.0), emissive=10), zone(emissive=3)), lambda light: asked.append(light) or (1.0, 6.0, 0.0))
-    assert asked == [pytest.approx([2.0, 4.0, 0.0])] and factor == pytest.approx((0.5, 1.5, 1.0))
+    assert asked == [pytest.approx([2.0, 4.0, 0.0])] and factor == pytest.approx((0.5 * blocks.IN_THE_DAY[0], 1.5 * blocks.IN_THE_DAY[1], 1.0))
     assert blocks.glow_factor(coating(zone()), None) == pytest.approx((1.0, 1.0, 1.0))

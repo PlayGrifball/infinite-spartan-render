@@ -29,6 +29,9 @@ SKY_REACH, SIDE_REACH, SUN_REACH = 0.12, 0.2, 0.6
 BAKED_SUN_REACH = 0.6
 # ... and how much of the haze's light, which goes by the direction there (toward_the_sun)
 BAKED_HAZE_REACH = 0.85
+# The most light of the sun's a surface sends to the eye: over it the screen is white. A bright edge thinner than a pixel, like a floor's grooves in
+# the sun, would light its neighbours too, and stand there as a broad white line where the game has a fine one
+MOST_LIT = 6.0
 # FITTED on the same pictures: how much of the haze's light there is, and how many times its deep colour a water gives off (the
 # game's caustics and shallows are not in the file)
 HAZE_REACH, WATER_REACH = 0.75, (1.7, 3.0, 3.9)
@@ -394,6 +397,8 @@ def save(bpy, scene, collection, path, environment, vector, baked=False):
     scene.render.engine = "BLENDER_EEVEE"
     # A whole map's shadows from two suns do not fit in what Eevee keeps for them, seen from its floor
     scene.eevee.shadow_pool_size = "1024"
+    if baked:
+        scene.eevee.clamp_surface_direct = MOST_LIT
     bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True, check_existing=False)
     print(f"ISR_BLEND objects {len(collection.all_objects)} meshes {len(bpy.data.meshes)} pictures {len(bpy.data.images)} "
           f"not_packed {lost} bytes {Path(path).stat().st_size}", flush=True)
