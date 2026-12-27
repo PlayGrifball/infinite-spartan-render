@@ -69,6 +69,11 @@ def test_r16_grey_is_its_value_in_every_channel():
     assert (picture[..., 0] == picture[..., 3]).all()
 
 
+def test_an_uncompressed_bitmap_has_its_blue_first_in_the_tag():
+    picture = bitmap.decode(bitmap_tag(2, 1, bitmap.BGRA8, 1, bytes([1, 2, 3, 4, 5, 6, 7, 8])))
+    assert picture.tolist() == [[[3, 2, 1, 4], [7, 6, 5, 8]]]
+
+
 def test_a_format_not_read_here_or_a_short_tag_is_refused():
     with pytest.raises(ValueError):
         bitmap.decode(bitmap_tag(4, 4, 47, 1, bytes(16)))  # bc6h, not read here

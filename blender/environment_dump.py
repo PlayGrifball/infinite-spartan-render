@@ -114,6 +114,16 @@ def stream_tags(folder):
             "bitmaps": bitmap_tags(folder, [i for i in effects.stream_bitmaps() if i not in beams.BITMAPS.values()])}
 
 
+def blast_tags(folder):
+    """The hammer's blast's tags from the probe folder (effects.describe_blast's `blast`): its model and its bitmaps. None when
+    the folder has no model (a data build from before the blast was probed)."""
+    blast = effects.MODELS["hammerBlast"]
+    model = folder / f"pmdf_{blast['model']}.bin"
+    if not model.is_file():  # NOSONAR: the probe's own output folder, given by the build
+        return None
+    return {"model": model.read_bytes(), "bitmaps": bitmap_tags(folder, blast["pictures"].values())}  # NOSONAR
+
+
 def flipbook_tags(folder):
     """The effects' flipbooks' tags from the probe's own output folder. The birds' came later than the others: a folder
     without it gives the effects without the birds."""
@@ -147,7 +157,7 @@ def main(argv):
         environment["beam"] = beams.describe(beam_tags(Path(argv[at + 1])), 3.048)
     if "--effects" in argv:
         folder = Path(argv[argv.index("--effects") + 1])
-        environment["effects"] = effects.describe(flipbook_tags(folder), 3.048, stream_tags(folder))
+        environment["effects"] = effects.describe(flipbook_tags(folder), 3.048, stream_tags(folder), blast_tags(folder))
     if "--stars" in argv:
         # The build's own probe files, like --dwsg
         environment["stars"] = stars.describe(bitmap_tags(Path(argv[argv.index("--stars") + 1]), stars.BITMAPS.values()))

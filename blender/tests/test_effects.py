@@ -295,3 +295,52 @@ def test_the_streams_tags_come_from_the_probe_folder_when_it_has_the_model(tmp_p
     # The beam's own pictures are not asked for again
     assert set(found["bitmaps"]) == {2085518271, -1466678930, 226144825, -1239267157, -525236736}
     assert found["bitmaps"][226144825] == (b"tag", [b"chunk"])
+
+
+def blast_model():
+    """The blast's model tag: a pmdf with a third buffer, its normals (10 bits each of x, y and z)."""
+    corners, uvs = [(0, 0, 0), (65535, 0, 32768), (0, 65535, 65535)], [(0, 0), (65535, 0), (0, 65535)]
+    compression = struct.pack("<HH", 3, 0) + struct.pack("<10f", -1, 1, 0, 2, -0.5, 0.5, 0, 1, 0, 1) + bytes(40)
+    first = b"".join(struct.pack("<4H", *p, 0) for p in corners)
+    second = b"".join(struct.pack("<2H", *uv) for uv in uvs)
+    third = struct.pack("<3I", 1023 << 20 | 512 << 10 | 512, 512 << 20 | 512 << 10 | 1023, 512 << 20 | 512 << 10)
+    data = bytes(96) + compression
+    blocks = [(96, 1, 0), (len(compression), 1, 96), (len(first), 2, 0), (len(second), 2, len(first)), (len(third), 2, len(first) + len(second))]
+    return tag_file(blocks, [(0, 0, 0, -1, 0), (1, 0, 1, 0, effects.PMDF_COMPRESSION)], data + first + second + third, len(data))
+
+
+def test_the_hammers_blast_is_described_with_its_sheet_and_pictures(monkeypatch):
+    monkeypatch.setattr(bitmap, "decode_layers", lambda data: [numpy.zeros((512, 512, 4), numpy.uint8)])
+    monkeypatch.setattr(bitmap, "decode", lambda data, resources: numpy.zeros((1024, 1024, 4) if data == b"big" else (256, 256, 4), numpy.uint8))
+    ids = effects.MODELS["hammerBlast"]["pictures"].values()
+    blast = {"model": blast_model(), "bitmaps": {tag_id: (b"big" if tag_id == 1922547406 else b"small", []) for tag_id in ids}}
+
+    described = effects.describe({631483598: b"steam", 414382808: b"splash"}, 3.048, None, blast)
+
+    mesh = described["models"]["hammerBlast"]["mesh"]
+    assert mesh["positions"] == pytest.approx([-1, 0, -0.5, 1, 0, 0, -1, 2, 0.5], abs=1e-4)
+    assert mesh["uvs"] == [0, 0, 1, 0, 0, 1]
+    assert mesh["normals"] == pytest.approx([0, 0, 1, 1, 0, 0, -1, 0, 0], abs=2e-3)
+    assert set(described["modelPictures"]) == {str(i) for i in ids}
+    png = base64.b64decode(described["modelPictures"]["1922547406"].split(",", 1)[1])
+    assert struct.unpack(">II", png[16:24]) == (512, 512)
+    # The table keeps the numbers only
+    assert "mesh" not in effects.MODELS["hammerBlast"]
+
+
+def test_a_blast_model_without_normals_is_refused():
+    with pytest.raises(ValueError):
+        effects.describe_blast({"model": pmdf_tag([(0, 0, 0)] * 3, [(0, 0)] * 3, (0, 1, 0, 1, 0, 1), (0, 1, 0, 1)), "bitmaps": {}})
+
+
+def test_the_blasts_tags_come_from_the_probe_folder_when_it_has_the_model(tmp_path):
+    assert environment_dump.blast_tags(tmp_path) is None
+    (tmp_path / "pmdf_-1177732635.bin").write_bytes(b"model")
+    for tag_id in effects.MODELS["hammerBlast"]["pictures"].values():
+        (tmp_path / f"bitm_{tag_id}.bin").write_bytes(b"tag")
+    (tmp_path / "bitm_1922547406_resource_3.bin").write_bytes(b"chunk")
+
+    found = environment_dump.blast_tags(tmp_path)
+
+    assert found["model"] == b"model"
+    assert found["bitmaps"][1922547406] == (b"tag", [b"chunk"])

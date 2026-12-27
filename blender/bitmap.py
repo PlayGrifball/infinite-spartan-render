@@ -23,9 +23,9 @@ from dws import TagFile
 BITMAPS = 0xD4
 # The header's word with the size of the tag's last section, its pixels (0 in a tag without them)
 PIXEL_SECTION = 0x44
-BC1, BC3, R16_UNORM_RRR0, BC5_SNORM, BC7 = 14, 16, 32, 39, 49  # BitmapFormat: bc1_unorm (dxt1), bc3_unorm (dxt5), r16_unorm_rrr0 (L16), bc5_snorm (dxn), bc7_unorm
+BGRA8, BC1, BC3, R16_UNORM_RRR0, BC5_SNORM, BC7 = 11, 14, 16, 32, 39, 49  # BitmapFormat: a8r8g8b8, bc1_unorm (dxt1), bc3_unorm (dxt5), r16_unorm_rrr0 (L16), bc5_snorm (dxn), bc7_unorm
 BYTES_PER_BLOCK = {BC1: 8, BC3: 16, BC5_SNORM: 16, BC7: 16}
-BYTES_PER_PIXEL = {R16_UNORM_RRR0: 2}
+BYTES_PER_PIXEL = {R16_UNORM_RRR0: 2, BGRA8: 4}
 LINEAR_CURVE, SRGB_CURVE = 3, 5  # BitmapCurve: linear, sRGB
 NO_BITMAP = "the tag has no bitmap"
 
@@ -232,6 +232,8 @@ def decode(data, resources=(), mip=0):
         rgba = decode_bc1(first, width, height)
     elif fmt == BC7:
         return bc7.decode(first, width, height)
+    elif fmt == BGRA8:
+        return numpy.frombuffer(first, numpy.uint8).reshape(height, width, 4)[:, :, [2, 1, 0, 3]].copy()
     elif fmt == BC5_SNORM:
         rgba = decode_bc5_snorm(first, width, height)
     else:
