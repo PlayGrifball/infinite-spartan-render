@@ -407,18 +407,16 @@ motion. The data has no first-person field of view; the pictures use 78 degrees 
 
 The scene's `extras` have `weaponClass`, `firstPerson` (true), `graph`, `frameRate` (30), `camera` (`b_camera_control`),
 `weaponRoot` (`b_c_root`) and `missing`: the hammer and the sword have no `throw_weapon`; the ball has no
-`melee_strike_2`, lunges, dashes, `melee_clang` or `ready_initial`. Left out: `throw_grenade` (no grenades in Grifball),
+lunges, dashes, `melee_clang` or `ready_initial`. Left out: `throw_grenade` (no grenades in Grifball),
 `look` (the aim, which the camera gives), `weapon_empty`, and the clips whose names are unknown (55 of the hammer's 85,
-51 of the sword's 81, 49 of the ball's 70; among them loops at the `hold` pose and the strikes' recoveries). The hammer's
+51 of the sword's 81, 50 of the ball's 71; among them loops at the `hold` pose and the strikes' recoveries). The hammer's
 strikes and lunges move alike (one swing); a strike ends near `hold`, a viewer crossfades back.
 
 **Which clips a class plays.** Each weapon has a first-person animation graph (`firstperson.GRAPHS`): the hammer
-`storm_fp_gravity_hammer` (-1925568172), the sword `storm_fp_energy_sword` (-308155202), and the ball the oddball's
-`storm_fp_skull` (-2077786621). The ball's is read from the game: the oddball weapon tag (`objects\weapons\multiplayer\odd_ball`)
-depends on that graph, and Forge's Generic Ball (the ball a Grifball map places) has the oddball's looks as its variants
-(`Default` and `Skull`). That Grifball's carried ball is the oddball weapon is inferred from that, not read from the
-game variant (which is not in the data); the clip set fits a carry (idle, sprint, strike, throw), and the third-person
-`ball` class is the oddball's as well. Other graphs (`storm_fp_carriable`, a flag's) carry other objects.
+`storm_fp_gravity_hammer` (-1925568172), the sword `storm_fp_energy_sword` (-308155202), and the ball its own
+(943299552). The ball's is read from the game: the weapon tag whose model is the generic ball's (weap 1379616328, class
+`ball`, render model 359243980) depends on that graph. The oddball weapon has another (`storm_fp_skull`, -2077786621), whose
+hand closes round a skull: the ball hung at the wrist on it. Other graphs (`storm_fp_carriable`, a flag's) carry other objects.
 
 **The arms.** A set's `fp-arms` item, or `POST /spartans` with `"output": "glb", "size": "fp"` (no stance, weapon or extra
 poses; `weaponCoatings` names the hammer's and the sword's coatings, nothing else). A set gives its arms its core, armor,
@@ -442,8 +440,8 @@ stance holds one of them, `weaponCoating`); no visor or stance, so a player's ar
   so when a clip moves `b_c_root` the weapon swings in the hands. A weapon keeps up to 12,000 triangles (the hammer
   12,000, the sword's handle 4,900) and the sword's two blade meshes half of their own (5,100, `PLAYGRIFBALL_energy_sword`,
   as in the other models); the arms keep every triangle up to 60,000. The ball is not
-  in the file: a viewer hangs the ball's model (`GET /objects/ball`, centred on its origin) from `b_c_root` the same way;
-  that its centre belongs at the root is unverified (Ekur cannot import the oddball weapon's own model to compare).
+  in the file: a viewer hangs the ball's model (`GET /objects/ball`, centred on its origin) from `b_c_root` the same way:
+  the ball's own model has its centre at its origin, and in the ball's clips the hand lies round it there.
 - *Size.* Mark VII with Capaxx gloves 2.8 MB (44,300 triangles), Yoroi 2.7 MB (38,300), Mark V [B] 3.1 MB (47,800), of
   which the arms are 16,300 to 25,800 triangles, the hammer 12,000 and the sword 10,000; the textures (about 850 KB) are
   a 1024 px atlas a map and the blade's pictures. A run takes about 100 s with the core imported (four minutes with its import).
