@@ -76,6 +76,13 @@ public sealed partial class RenderService
 
     public AnimationsAnswer Thruster() => ExportedObject(ThrusterObject, HasThrusterData);
 
+    // The replay's sounds (GET /objects/sounds): the data folder's recipe makes the file whole, so it is answered from there.
+    public AnimationsAnswer Sounds()
+    {
+        var path = Path.Combine(options.Value.DataDirectory, "sounds", "replay.glb");
+        return File.Exists(path) ? new(AnimationsState.Ready, Path.GetFullPath(path)) : new(AnimationsState.NoData);
+    }
+
     private AnimationsAnswer ExportedObject(string name, bool hasData) => Exported($"{ObjectPrefix}{name}-{_objectsRenderer.Value}", hasData, null, name);
 
     private static KeyValuePair<string, object?> KindOf(string? name) => name is null ? AnimationsKind : new("kind", name);

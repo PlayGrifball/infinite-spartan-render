@@ -56,7 +56,7 @@ public class AnimationsTests
         Start(withClips: true);
     }
 
-    private void Start(bool withClips, int maxQueued = 20, bool withForge = true, bool withFirstPerson = true, bool withThruster = true)
+    private void Start(bool withClips, int maxQueued = 20, bool withForge = true, bool withFirstPerson = true, bool withThruster = true, bool withSounds = false)
     {
         _client?.Dispose();
         _factory?.Dispose();
@@ -66,6 +66,7 @@ public class AnimationsTests
         if (withForge) File.WriteAllText(Path.Combine(data, "forge_objects.json"), "{}");
         if (withFirstPerson) Directory.CreateDirectory(Path.Combine(data, "anims", "spartan_fp", "base"));
         if (withThruster) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(data, "models")).FullName, "1896936491.ekur"), "");
+        if (withSounds) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(data, "sounds")).FullName, "replay.glb"), "the sounds");
         _runner = new FakeRunner();
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
@@ -360,6 +361,35 @@ public class AnimationsTests
             Assert.That(response.Headers.RetryAfter, Is.Null);
             Assert.That(await Error(response), Does.Contain("1896936491.ekur"));
             Assert.That(_runner.Balls, Is.Zero);
+        }
+    }
+
+    [Test]
+    public async Task TheSounds_AreTheDataFoldersOwnFile_AnsweredWithoutARun()
+    {
+        Start(withClips: true, withSounds: true);
+
+        using var response = await _client.GetAsync("/objects/sounds");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("model/gltf-binary"));
+            Assert.That(await response.Content.ReadAsStringAsync(), Is.EqualTo("the sounds"));
+            Assert.That(_runner.Balls, Is.Zero);
+        }
+    }
+
+    [Test]
+    public async Task WithoutSoundsInTheDataFolder_TheyAreUnavailable()
+    {
+        using var response = await _client.GetAsync("/objects/sounds");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(response.Headers.RetryAfter, Is.Null);
+            Assert.That(await Error(response), Does.Contain("sounds/replay.glb"));
         }
     }
 
