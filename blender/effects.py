@@ -157,6 +157,9 @@ MODELS["hammerBlast"] = {
                  "streakAlpha": 1367936301, "ripple": -1903044088},
 }
 
+# How a picture is written into the environment
+DATA_URI = "data:image/png;base64,"
+
 # The flipbooks: bitm id, and the atlas they are laid out in (cell side in pixels, columns)
 BITMAPS = {"steam": (631483598, 256, 4), "splash": (414382808, 256, 2), "birds": (941494087, 256, 4)}
 
@@ -258,7 +261,7 @@ def describe_stream(stream):
         picture = bitmap.decode(tag, resources)
         if max(picture.shape[:2]) > PICTURE_SIDE:
             picture = bitmap.shrink(picture, max(picture.shape[:2]) // PICTURE_SIDE)
-        pictures[str(tag_id)] = "data:image/png;base64," + base64.b64encode(bitmap.encode_png(picture)).decode()
+        pictures[str(tag_id)] = DATA_URI + base64.b64encode(bitmap.encode_png(picture)).decode()
     return entry, pictures
 
 
@@ -288,7 +291,7 @@ def describe_blast(blast):
         picture = bitmap.decode(*blast["bitmaps"][tag_id])
         if max(picture.shape[:2]) > PICTURE_SIDE:
             picture = bitmap.shrink(picture, max(picture.shape[:2]) // PICTURE_SIDE)
-        pictures[str(tag_id)] = "data:image/png;base64," + base64.b64encode(bitmap.encode_png(picture)).decode()
+        pictures[str(tag_id)] = DATA_URI + base64.b64encode(bitmap.encode_png(picture)).decode()
     return dict(entry, mesh=mesh), pictures
 
 
@@ -363,7 +366,7 @@ def describe(tags, meters, stream=None, blast=None):
             continue  # a probe older than the effect: a viewer leaves out a system without its picture
         frames = bitmap.decode_layers(tags[tag_id])
         png = bitmap.encode_png(bitmap.atlas(frames, cell, columns))
-        pictures[name] = {"uri": "data:image/png;base64," + base64.b64encode(png).decode(), "columns": columns,
+        pictures[name] = {"uri": DATA_URI + base64.b64encode(png).decode(), "columns": columns,
                           "rows": -(-len(frames) // columns)}
     models, model_pictures = MODELS, {}
     if stream is not None:
