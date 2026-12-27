@@ -20,8 +20,9 @@ from vecmath import q_unit
 
 ARMATURE = "spartan_fp_Armature"
 # Each weapon class's first-person animation graph (a tag: objects\characters\storm_fp\weapons\...\storm_fp_<weapon>).
-# The ball is the oddball's: the oddball weapon tag (objects\weapons\multiplayer\odd_ball) depends on storm_fp_skull.
-GRAPHS = {"hammer": -1925568172, "sword": -308155202, "ball": -2077786621}
+# The ball's is the graph the generic ball's weapon tag names (weap 1379616328, class `ball`, render model 359243980: the ball a Grifball
+# map places). The oddball's (storm_fp_skull, -2077786621) holds a skull: a ball played on it hangs at the wrist.
+GRAPHS = {"hammer": -1925568172, "sword": -308155202, "ball": 943299552}
 # The node the weapon hangs from; the clip files name it by the hash of its name only
 WEAPON_ROOT = "b_c_root"
 WEAPON_ROOT_HASH = str(gameplay.murmur3(WEAPON_ROOT.encode()))

@@ -117,7 +117,7 @@ def test_the_weapon_root_is_b_c_root_by_its_hash():
 
 
 def test_each_weapon_class_has_its_first_person_graph():
-    assert firstperson.GRAPHS == {"hammer": -1925568172, "sword": -308155202, "ball": -2077786621}
+    assert firstperson.GRAPHS == {"hammer": -1925568172, "sword": -308155202, "ball": 943299552}
 
 
 def test_the_actions_are_grifballs_and_name_each_layer_and_loop():
