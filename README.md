@@ -1085,6 +1085,12 @@ The game's lighting shader (`pbr_lighting_deferred`) shades a light by a distanc
 near..range, a cubed near fade and, for a spot, a cone linear in the cosine; how Brightness becomes its energy (the CPU
 code that fills the light's row) is not read yet.
 
+**The hammer's blast.** `effects.models.hammerBlast` is what a Gravity Hammer sends out as its swing lands (weap 32486's hit effect -1465803216),
+for a viewer to draw at each hit; the map places none. It has the wave's sheet (`mesh`: plain `positions` in units, `normals` and `uvs`, three corners a
+triangle; its z bulges forward), how it grows and fades (functions of its age), and the `streaks`, the `ripple` (a ring whose normal map bends the
+picture) and the `light` that go with it; its seven pictures are in `modelPictures` by the ids in `pictures`. Read from the tags, but when the second and third
+`waves` leave (inferred). A data folder probed without the blast gives the numbers alone.
+
 **Team banners.** The Forge object "Team Banner" (`368654796`) is a frame and a black see-through film; its team's
 colour and emblem are an effect the game plays over it (effe `1079702081` at the model's marker, 0.504485 units up):
 two flat, still, added sprites. The panel (prt3 `-1529191262`) has the team's colour, the emblem (prt3 `1196230522`)

@@ -131,6 +131,35 @@ MODELS = {
     },
 }
 
+# The Gravity Hammer's blast, what goes out from its head as a swing lands: weap 32486's hit effect -1465803216. It fires three shots
+# (proj -1893216031 and, from it, 987379636 twice) that each carry the wave, effe -421839187: one particle a wave, the model pmdf
+# -1177732635 drawn through prt3 1813567568 (shbc -861437242 and -2087468055). With it: streaks (prt3 287235177), a ring that bends the
+# picture (prt3 -1632800235: its normal map) and a light (gldf 715907552). EXACT (tags) but `waves`, when each shot leaves, which
+# is INFERRED (the second and third leave the first at its end, 0.01 s on). Lengths in units, times in seconds; the curves are of
+# each particle's age, the light's of its own 1 s. Not described: the shimmer behind each wave (prt3 -836796763), the generator's
+# pieces (efge 1544191730) and the screen's kick.
+MODELS["hammerBlast"] = {
+    "effect": -1465803216, "model": -1177732635, "prt3": 1813567568, "waves": [0.0, 0.01, 0.02], "lifespan": 0.5, "size": 6.5,
+    "scale": function(0.5, 1.0, [cubic(1e30, 0.947368, -2.89474, 2.94737, 0)]),
+    "scaleX": function(0.25, 1.0, [cubic(1e30, 2.71429, -6.42857, 4.71429, 0)]),
+    "alpha": function(0.0, 1.0, [cubic(0.09, 0, 0, 11.1111, 0), cubic(1e30, 0.9634, -0.80594, -1.27833, 1.12086)]),
+    "tint": [1.0, 1.0, 1.0], "intensity": 1.0, "exposureAmount": 0.25, "depthFade": 2.0, "fresnel": {"intensity": 1.2, "power": 2.0},
+    "distortion": {"scale": [1.25, 0.25], "slide": [0.0, -1.0], "strength": 0.1}, "slide": [0.0, -0.25],
+    "streaks": {"count": 15, "lifespan": [0.1, 0.3], "speed": [4.0, 15.0], "angle": 23.0, "radius": 0.5, "axis": [0.1, 0.5, 1.0], "size": 0.15,
+                "scale": function(0.25, 1.0, [cubic(1e30, -0.194444, -0.611111, 1.80556, 0)]), "stretch": [1.0, 8.0], "thin": 0.1, "intensity": 10.0,
+                "tint": [1.0, 1.0, 1.0], "alpha": function(0.0, 1.0, [cubic(1e30, -0.0625, 1.125, -2.0625, 1.0)]),
+                "palette": function(0.0, 1.0, [cubic(1e30, 0, 0.5, 0.5, 0)])},
+    "ripple": {"lifespan": 0.12, "size": 0.5, "scale": function(1.5, 4.0, [cubic(1e30, 1.17475, -3.3494, 3.17465, 0)]),
+               "alpha": function(0.0, 0.5, [cubic(1e30, 2.0, -3.0, 0, 1.0)]), "strength": 0.378},
+    "light": {"color": [0.274, 0.723, 1.0], "intensity": function(0.0, 10.0, [cubic(1e30, 0.26316, 0.47368, -1.73684, 1.0)]), "seconds": 1.0, "radius": 2.0},
+    # The bitmaps, by what they are to the drawing
+    "pictures": {"pattern": 1722828573, "distortion": 561571200, "alpha": -505930262, "palette": -757917367, "streak": 1922547406,
+                 "streakAlpha": 1367936301, "ripple": -1903044088},
+}
+
+# How a picture is written into the environment
+DATA_URI = "data:image/png;base64,"
+
 # The flipbooks: bitm id, and the atlas they are laid out in (cell side in pixels, columns)
 BITMAPS = {"steam": (631483598, 256, 4), "splash": (414382808, 256, 2), "birds": (941494087, 256, 4)}
 
@@ -232,8 +261,38 @@ def describe_stream(stream):
         picture = bitmap.decode(tag, resources)
         if max(picture.shape[:2]) > PICTURE_SIDE:
             picture = bitmap.shrink(picture, max(picture.shape[:2]) // PICTURE_SIDE)
-        pictures[str(tag_id)] = "data:image/png;base64," + base64.b64encode(bitmap.encode_png(picture)).decode()
+        pictures[str(tag_id)] = DATA_URI + base64.b64encode(bitmap.encode_png(picture)).decode()
     return entry, pictures
+
+
+def describe_blast(blast):
+    """The hammer's blast with what its tags give: `blast` {"model": pmdf bytes, "bitmaps": {id: (tag bytes, [resource chunk
+    bytes])}}. -> (the entry, {str(bitmap id): PNG data URI}): its sheet as "mesh", three corners a triangle: "positions"
+    (units), "normals" and "uvs" as plain numbers (192 corners)."""
+    tag = TagFile(blast["model"])
+    data, compression, buffers = blast["model"], tag.child(PMDF_COMPRESSION), tag.resources()
+    if compression is None or len(buffers) < 3 or buffers[1][1] * 2 != buffers[0][1] or buffers[2][1] != buffers[1][1]:
+        raise ValueError("not a particle model with normals")
+    count = buffers[0][1] // 8
+    ranges = numpy.array(struct.unpack_from("<10f", data, compression[0] + 4)).reshape(5, 2)
+    places = numpy.frombuffer(data, "<u2", count * 4, buffers[0][0]).reshape(count, 4)[:, :3] / 65535
+    uvs = numpy.frombuffer(data, "<u2", count * 2, buffers[1][0]).reshape(count, 2) / 65535
+    held = numpy.frombuffer(data, "<u4", count, buffers[2][0])
+    normals = numpy.stack([numpy.maximum((held >> (10 * i) & 1023) / 1023 * 2.00098 - 1.00049, -1.0) for i in range(3)], axis=1)
+    normals /= numpy.linalg.norm(normals, axis=1, keepdims=True)
+
+    def plain(values, digits):
+        return [round(float(v), digits) for v in values.reshape(-1)]
+
+    mesh = {"positions": plain(ranges[:3, 0] + places * (ranges[:3, 1] - ranges[:3, 0]), 5), "normals": plain(normals, 4),
+            "uvs": plain(ranges[3:, 0] + uvs * (ranges[3:, 1] - ranges[3:, 0]), 5)}
+    entry, pictures = MODELS["hammerBlast"], {}
+    for tag_id in entry["pictures"].values():
+        picture = bitmap.decode(*blast["bitmaps"][tag_id])
+        if max(picture.shape[:2]) > PICTURE_SIDE:
+            picture = bitmap.shrink(picture, max(picture.shape[:2]) // PICTURE_SIDE)
+        pictures[str(tag_id)] = DATA_URI + base64.b64encode(bitmap.encode_png(picture)).decode()
+    return dict(entry, mesh=mesh), pictures
 
 
 def _direction(vector, to_viewer):
@@ -295,10 +354,10 @@ def settings_of(elements, plain):
     return found
 
 
-def describe(tags, meters, stream=None):
+def describe(tags, meters, stream=None, blast=None):
     """The environment's "effects" entry: the systems (SYSTEMS), the gravity they fall by, and each flipbook as a PNG data
     URI (its frames in a grid: `columns` of `cell` pixels), from `tags`: {bitmap id: tag bytes} (a flipbook without its tag is
-    left out). With `stream` (see
+    left out). With `blast` (see describe_blast) the hammer's blast's sheet and pictures. With `stream` (see
     describe_stream) the energy stream's model, materials and pictures ("modelPictures", by bitmap id) too; without, its
     numbers only."""
     pictures = {}
@@ -307,12 +366,15 @@ def describe(tags, meters, stream=None):
             continue  # a probe older than the effect: a viewer leaves out a system without its picture
         frames = bitmap.decode_layers(tags[tag_id])
         png = bitmap.encode_png(bitmap.atlas(frames, cell, columns))
-        pictures[name] = {"uri": "data:image/png;base64," + base64.b64encode(png).decode(), "columns": columns,
+        pictures[name] = {"uri": DATA_URI + base64.b64encode(png).decode(), "columns": columns,
                           "rows": -(-len(frames) // columns)}
     models, model_pictures = MODELS, {}
     if stream is not None:
         entry, model_pictures = describe_stream(stream)
         models = dict(MODELS, energyStream=entry)
+    if blast is not None:
+        entry, blast_pictures = describe_blast(blast)
+        models, model_pictures = dict(models, hammerBlast=entry), {**model_pictures, **blast_pictures}
     return {"unitMeters": meters, "gravity": GRAVITY, "systems": SYSTEMS, "models": models, "pictures": pictures,
             "modelPictures": model_pictures,
             "source": "effe -590121296, 807061757 and -1324560775 (Forge objects 1694480405, -106979345, -1542820153); see the render README, \"Waterfall\" and \"Birds\""}
