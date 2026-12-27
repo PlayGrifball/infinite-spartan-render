@@ -97,6 +97,7 @@ public class HostingTests
         "get /spartan-animations/{weaponClass} GetSpartanAnimations: The game's own Spartan clips for a weapon class (hammer, sword, ball) as an animation-only GLB",
         "get /objects/ball GetBall: The ball of a ball game as a GLB: one node named ball, textured, centred on its origin",
         "get /objects/thruster GetThruster: The Thruster armor ability as a GLB: one node named thruster, textured, its lights glowing, in its own axes",
+        "get /objects/sounds GetSounds: The weapons' own sounds as a GLB with no scene: one recording (MP3) of all of them, and where each is in it",
         "get /first-person-animations/{weaponClass} GetFirstPersonAnimations: The game's own first-person clips for a weapon class (hammer, sword, ball) as an animation-only GLB of the first-person arms' skeleton",
     ];
 

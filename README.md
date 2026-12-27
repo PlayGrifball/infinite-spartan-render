@@ -129,6 +129,12 @@ material's emission (`KHR_materials_emissive_strength`): in the game an effect d
 `b_pelvis` at the body's marker `equipment`. It is not one of Forge's objects: a data folder without its model answers 503
 without Retry-After.
 
+`GET /objects/sounds` is the weapons' own sounds for a replay (the Gravity Hammer's swing and blast, the Energy Sword's lunge,
+the drawing of each), the data folder's `sounds/replay.glb` as it is: a GLB with no scene, whose binary chunk is one MP3 of
+every recording. `extras.sounds` says where each is: `{ "type": "audio/mpeg", "events": { "hammerBlast": [ [ [from, seconds],
+... ], ... ] } }`, an event's layers (which sound together), each a list of recordings to pick one of. Like the models, the sounds
+are the game's: they are made from your own copy and are not in this repository. 503 without Retry-After when the data folder has none.
+
 `GET /catalog` lists what a loadout may name:
 
 ```

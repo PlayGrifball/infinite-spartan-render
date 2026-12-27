@@ -111,6 +111,14 @@ app.MapGet("/objects/thruster", (RenderService service, HttpResponse response)
     .Produces<ErrorResponse>(StatusCodes.Status500InternalServerError)
     .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
+// The replay's sounds: the data folder's own file, nothing to make.
+app.MapGet("/objects/sounds", (RenderService service, HttpResponse response)
+    => Exported(service.Sounds(), response, "sounds.glb", "The sounds could not be read.", "The data folder has no sounds (sounds/replay.glb).", "The sounds are being made; ask again shortly."))
+    .WithName("GetSounds")
+    .WithSummary("The weapons' own sounds as a GLB with no scene: one recording (MP3) of all of them, and where each is in it")
+    .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
+    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
 // What a loadout may name. A core still importing is in pendingCores and joins when its import is done.
 app.MapGet("/catalog", (RenderService service) => Results.Ok(service.Catalog()))
     .WithName("GetCatalog")

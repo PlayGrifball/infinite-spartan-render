@@ -115,6 +115,12 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
         => GetMadeFileAsync("objects/thruster", wait, cancellationToken);
 
     /// <summary>
+    /// The weapons' own sounds, for a replay: a GLB with no scene, whose binary chunk is one MP3 of every recording and whose "extras.sounds" says where each is ("events": a name to a list of layers, each a list of [from, seconds] to pick one of). Throws RenderServiceException when the API's data folder has none.
+    /// </summary>
+    public Task<byte[]> GetSoundsAsync(CancellationToken cancellationToken = default)
+        => GetMadeFileAsync("objects/sounds", null, cancellationToken);
+
+    /// <summary>
     /// The game's own first-person clips for a weapon class ("hammer", "sword" or "ball") as one animation-only GLB: the
     /// skeleton of the first-person arms (a set's "fp-arms" model) and one clip an action ("hold", "melee_strike_1", ...),
     /// to play on any player's arms by bone name. Made once, waited for as <see cref="GetSpartanAnimationsAsync"/> is.

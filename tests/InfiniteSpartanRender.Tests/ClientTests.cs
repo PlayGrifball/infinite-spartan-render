@@ -250,6 +250,20 @@ public class ClientTests
     }
 
     [Test]
+    public async Task TheSounds_AreDownloaded()
+    {
+        var stub = new Stub((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([6, 7]) });
+
+        var file = await ClientFor(stub).GetSoundsAsync();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(file, Is.EqualTo(new byte[] { 6, 7 }));
+            Assert.That(stub.Requests.Select(r => (r.Method, r.Path)), Is.EqualTo(new[] { (HttpMethod.Get, "/objects/sounds") }));
+        }
+    }
+
+    [Test]
     public async Task FirstPersonAnimations_AreAskedForAgainWhileTheApiMakesThem_ThenDownloaded()
     {
         var asked = 0;
