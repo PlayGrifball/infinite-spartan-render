@@ -1,6 +1,9 @@
-"""lake_bed.py: what lies under the map's water, seen from straight above without it: its light and how deep it lies -> water/bed.npy (half floats: r, g, b, height)."""
+"""lake_bed.py -- <purp.blend> <water/bed.npy>: what lies under the map's water, seen from straight above without it: its light and how deep it lies (r, g, b, height). Run in the match's
+folder on the map's own .blend, before the match is built (match.py): the picture takes every surface and picture of the map into memory, some 3 GB, which are given back as this ends."""
 
 import json
+import os
+import sys
 from pathlib import Path
 
 import bpy
@@ -8,7 +11,12 @@ import numpy
 import OpenImageIO as oiio
 from mathutils import Vector
 
-from theater.job import JOB, told
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import telemetry  # noqa: E402
+from theater import own_light  # noqa: E402, F401 (its switch in the haze is what turns that off here)
+from theater.job import JOB, told  # noqa: E402
+
+phase = telemetry.Phases(lambda: bpy.data.images)
 
 s = bpy.context.scene
 SIDE = 4096
@@ -21,12 +29,7 @@ s.frame_set(1)
 for h in (bpy.app.handlers.frame_change_pre, bpy.app.handlers.frame_change_post):
     h.clear()
 for o in bpy.data.objects:
-    if (
-        o in waters
-        or "match" in o
-        or o.type == "ARMATURE"
-        or any(x.material and (x.material.surface_render_method == "BLENDED" or "hardlight" in x.material.name) for x in o.material_slots)
-    ):
+    if o in waters or any(x.material and (x.material.surface_render_method == "BLENDED" or "hardlight" in x.material.name) for x in o.material_slots):
         o.hide_render = True
 # No haze between: it is laid over the water itself
 bpy.data.node_groups["distance haze"].nodes["own light"].outputs[0].default_value = 1.0
@@ -90,3 +93,4 @@ print(
     flush=True,
 )
 numpy.save(f"{JOB}/water/bed.npy", numpy.dstack([colour, height - top])[::-1].astype(numpy.float32))
+phase("lake_bed")

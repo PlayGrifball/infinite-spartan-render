@@ -187,8 +187,8 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
     public Task RunObjectAsync(string name, string outputPath, CancellationToken cancellationToken)
         => RunBlenderAsync(options.Value.CourtScriptPath, $"{name}.json", JsonSerializer.Serialize(new { Object = name }), outputPath, null, name, null, Math.Max(1, options.Value.CourtTimeoutSeconds), cancellationToken);
 
-    // A match in three steps, each run in its folder: what it is made of (its movement by the site's own replay scene, in Node), the movement as the
-    // control rig has it, and all of it built into the map's file. On the device of the settings alone: only the lake's bed is drawn.
+    // A match in steps, each run in its folder and each giving back its memory: what it is made of (its movement by the site's own replay scene, in Node), the movement as the
+    // control rig has it, for a map with water a picture of its lake's bed, and all of it built into the map's file. On the device of the settings alone: only the lake's bed is drawn.
     public async Task RunMatchAsync(MatchJob match, string outputPath, CancellationToken cancellationToken)
     {
         var o = options.Value;
@@ -200,6 +200,9 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         string[] blender = ["-b", "--factory-startup", "--python-use-system-env", "--enable-autoexec"];
         string[] Script(string name) => ["--python-exit-code", "3", "--python", Path.Combine(o.MatchScripts, name), "--", rig];
         await Step(o.BlenderPath, Path.Combine(folder, "movement.npz"), [.. blender, .. Script("pack.py")]);
+        var water = Path.Combine(folder, "water");
+        var bed = Path.Combine(water, "bed.npy");
+        if (File.Exists(Path.Combine(water, "water.json"))) await Step(o.BlenderPath, bed, [.. blender, blend, .. Script("lake_bed.py"), bed]);
         await Step(o.BlenderPath, outputPath, [.. blender, blend, .. Script("match.py"), outputPath]);
     }
 
