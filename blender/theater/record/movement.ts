@@ -63,6 +63,8 @@ export interface Movement {
   frames: number;
   /** Where the scene has each player's feet: three numbers a player a frame. */
   stood: Float32Array;
+  /** When the body of someone who died comes down, and whose it is: [tick, player]. */
+  falls: [number, number][];
   /** Whether anyone wears a Thruster. */
   thruster: boolean;
   /** The file pack.py reads: its head (JSON, after its length), then the moving bones' places, the ball, and every bone's turn. */
@@ -85,6 +87,8 @@ export class Recorder {
     private readonly show: (tick: number) => void,
     private readonly start: number,
     private readonly end: number,
+    /** Where the body of a player who died has come down; null while it falls, and for the living. */
+    private readonly down: (player: number) => unknown,
   ) {
     this.seats = seatsOf(scene, ids);
     this.names = this.seats[0].bones.map(b => b.name);
@@ -141,10 +145,15 @@ export class Recorder {
       ball = new Float32Array(frames * 7),
       stood = new Float32Array(frames * P * 3),
       rows: unknown[] = [];
+    const falls: [number, number][] = [],
+      lay = new Map<number, boolean>();
     let thruster = false;
     for (let f = 0; f < frames; f++) {
       this.show(this.start + f * BY);
       const row = seats.map((seat, k) => {
+        const lies = this.down(seat.id) !== null;
+        if (lies && lay.get(seat.id) === false) falls.push([this.start + f * BY, seat.id]);
+        lay.set(seat.id, lies);
         const on = shown(seat.group),
           at = f * P + k,
           seen = seat.weapons.filter(shown);
@@ -187,6 +196,6 @@ export class Recorder {
     size.writeUInt32LE(text.length);
     // (the numbers begin at a multiple of four)
     const file = Buffer.concat([size, text, Buffer.alloc((4 - (text.length % 4)) % 4), ...[places, ball, turns].map(a => Buffer.from(a.buffer))]);
-    return { players: head.players, frames, stood, thruster, file };
+    return { players: head.players, frames, stood, falls, thruster, file };
   }
 }

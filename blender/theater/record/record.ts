@@ -54,7 +54,10 @@ function farBelow(): string {
 }
 
 /** The site's replay scene with the match's models in it: how to show a moment of it, and the scene it is shown in. */
-async function theater(replay: Replay, lite: Record<string, string>): Promise<{ show: (tick: number) => void; scene: THREE.Scene }> {
+async function theater(
+  replay: Replay,
+  lite: Record<string, string>,
+): Promise<{ show: (tick: number) => void; down: (player: number) => unknown; scene: THREE.Scene }> {
   let seen: THREE.Scene | null = null;
   const colors: any = new Proxy({}, { get: () => '#888888' }),
     warn = (...a: unknown[]) => log('WARN', ...a.map(x => (typeof x === 'string' ? x : JSON.stringify(x)).slice(0, 300)));
@@ -77,7 +80,7 @@ async function theater(replay: Replay, lite: Record<string, string>): Promise<{ 
   const show = (tick: number) => api.show(momentsAt(replay, tick), looseBallAt(replay, tick), tick);
   show(replay.start + 60);
   if (!seen) throw new Error('nothing was shown');
-  return { show, scene: seen };
+  return { show, down: player => api.down(player), scene: seen };
 }
 
 async function main(): Promise<void> {
@@ -85,12 +88,12 @@ async function main(): Promise<void> {
     court = needed('court.glb'),
     ids = replay.players.map(p => p.id).sort((a, b) => a - b),
     people = ids.map(String);
-  const { show, scene } = await theater(replay, each(people, 'lite'));
-  const movement = new Recorder(scene, ids, show, replay.start, replay.end).record(f => log('frame', f));
+  const { show, down, scene } = await theater(replay, each(people, 'lite'));
+  const movement = new Recorder(scene, ids, show, replay.start, replay.end, down).record(f => log('frame', f));
   fs.writeFileSync('movement.bin', movement.file);
   log('recorded', process.memoryUsage().rss >> 20, 'MB');
   const files = { court, sounds: have('sounds.glb'), clips: each(WEAPONS, 'clips'), firstPerson: each(WEAPONS, 'fpclips'), full: each(people, 'full') };
-  log('prepared', JSON.stringify(prepare(files, replay, ids, movement.stood, movement.frames)));
+  log('prepared', JSON.stringify(prepare(files, replay, ids, movement)));
   const players = ids.map((id, k) => ({ k, id, name: replay.players.find(p => p.id === id)!.name, team: replay.players.find(p => p.id === id)!.team }));
   const { thruster, frames } = movement;
   fs.writeFileSync(

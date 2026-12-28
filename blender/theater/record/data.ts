@@ -12,7 +12,7 @@ import { chaseShot, eyeShot } from '@replay/replayCamera';
 import { readGameFog } from '@replay/gameFog';
 import { readGameStars, starsLight, starsView } from '@replay/gameStars';
 import { readGameNebula, nebulaStrength } from '@replay/gameNebula';
-import { BY } from './movement';
+import { BY, Movement } from './movement';
 
 /** A foot, the film's own measure, in meters. */
 export const FEET = 0.3048;
@@ -93,9 +93,10 @@ function steps(replay: Replay, clips: Record<string, string>): Cue[] {
 }
 
 /** Every sound and which recording of it plays: [player, seconds from the first frame, where in the recordings, how long, sound]. */
-function sounds(replay: Replay, sheet: any, clips: Record<string, string>): unknown[][] {
+function sounds(replay: Replay, sheet: any, clips: Record<string, string>, falls: [number, number][]): unknown[][] {
+  const fallen = falls.map(([tick, player]): Cue => ({ tick, player, sound: 'bodyFall' }));
   const seconds = (tick: number) => +((tick - replay.start) / 60).toFixed(4);
-  return [...cuesOf(replay), ...steps(replay, clips)].flatMap(cue =>
+  return [...cuesOf(replay), ...steps(replay, clips), ...fallen].flatMap(cue =>
     recordingsOf(sheet, cue).map(([at, length]) => [cue.player, seconds(cue.tick), at, length, cue.sound]),
   );
 }
@@ -292,7 +293,7 @@ export interface Files {
 }
 
 /** Everything beside the movement, into the folder it works in. Says what it made. */
-export function prepare(files: Files, replay: Replay, ids: number[], stood: Float32Array, frames: number): Record<string, unknown> {
+export function prepare(files: Files, replay: Replay, ids: number[], { stood, frames, falls }: Movement): Record<string, unknown> {
   // Players go by their place among the match's (`ids`), in every file
   const k = (id: number | null): number | null => (id === null ? null : ids.indexOf(id)),
     told = marks(replay),
@@ -317,7 +318,7 @@ export function prepare(files: Files, replay: Replay, ids: number[], stood: Floa
   const said: Record<string, unknown> = { blasts: hits.length, kills: told.kills.length, map: map(env, replay) };
   if (files.sounds) {
     const { doc, body } = opened(files.sounds),
-      list = sounds(replay, doc.extras.sounds, files.clips).map(([p, ...rest]) => [k(p as number), ...rest]);
+      list = sounds(replay, doc.extras.sounds, files.clips, falls).map(([p, ...rest]) => [k(p as number), ...rest]);
     write('sound', 'list.json', list);
     write('sound', 'all.mp3', piece(doc, body, 0));
     said['sounds'] = list.length;
