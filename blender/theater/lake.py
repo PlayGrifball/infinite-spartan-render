@@ -7,8 +7,10 @@ from nodemath import THREE, Nodes, Wire
 from theater.job import JOB, UNIT, told
 
 s = bpy.context.scene
+# The picture of what lies under the water
+BED = "lake bed"
 water = told("water/water.json")
-if "lake bed" in bpy.data.images:
+if BED in bpy.data.images:
     # Built once already: its bed is in the file, and lies where lake_bed.py had it
     from mathutils import Vector
 
@@ -44,11 +46,11 @@ def image(name, pixels, colour, kind, depth):
 
 
 srgb = lambda x: numpy.where(x <= 0.0031308, x * 12.92, 1.055 * numpy.clip(x, 1e-9, None) ** (1 / 2.4) - 0.055)
-if "lake bed" in bpy.data.images:
-    under_image, deep_image = bpy.data.images["lake bed"], bpy.data.images["lake depth"]
+if BED in bpy.data.images:
+    under_image, deep_image = bpy.data.images[BED], bpy.data.images["lake depth"]
 else:
     data = numpy.load(f"{JOB}/water/bed.npy")
-    under_image = image("lake bed", srgb(numpy.clip(data[:, :, :3] / REACH, 0, 1)), True, "PNG", 8)
+    under_image = image(BED, srgb(numpy.clip(data[:, :, :3] / REACH, 0, 1)), True, "PNG", 8)
     deep_image = image("lake depth", numpy.repeat(data[::2, ::2, 3:], 3, axis=2), False, "OPEN_EXR", 16)
 material = bpy.data.materials[water["material"]]
 t = material.node_tree

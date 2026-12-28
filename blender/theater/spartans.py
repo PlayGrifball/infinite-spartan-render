@@ -1,6 +1,7 @@
 """spartans.py: every Spartan of the match on Purplmunkii's control rig (purp.blend, from Ekur), what they hold and carry, the ball, the cameras, the kills on the timeline,
 and the packed movement (pack.py) that match_play.py plays."""
 
+import itertools
 import json
 import lzma
 import math
@@ -16,12 +17,13 @@ import probelight
 from nodemath import Nodes
 from theater.job import FLOOR, JOB, MATCH, RIG, UNIT, told
 
+SWORD = "Energy Sword"
 # The hammer's and the sword's meshes in a full model, by their model's id; and the sword's handle, which is what shows of a stowed one
-WEAPONS = {"Gravity Hammer": "-1920253304", "Energy Sword": "765117097"}
+WEAPONS = {"Gravity Hammer": "-1920253304", SWORD: "765117097"}
 HANDLE = "765117097_1120495519_1216764162"
 # Where a weapon is carried that is not in the hands (Grif's replayStowed.ts): its bone, the body's marker and the weapon's own, each a place and a turn (x, y, z, w)
 STOWED = {
-    "Energy Sword": ("b_r_thigh", ((0.04379, 0.04691, -0.00195), (0.00272, 0.00464, 0.7266, 0.68704)), ((-0.00116, 0.01086, -0.00186), (0, 0, 0, 1))),
+    SWORD: ("b_r_thigh", ((0.04379, 0.04691, -0.00195), (0.00272, 0.00464, 0.7266, 0.68704)), ((-0.00116, 0.01086, -0.00186), (0, 0, 0, 1))),
     "Gravity Hammer": (
         "b_torso",
         ((-0.08218, -0.01305, 0.02919), (0.66745, 0.69752, -0.1728, 0.19522)),
@@ -118,80 +120,84 @@ def hang(o, rig, bone, place):
     o.matrix_world = Matrix(place.tolist())
 
 
-def add(player):
-    k, name = player["k"], player["name"]
-    path, lite = (f"{JOB}/{size}-{player['id']}.glb" for size in ("full", "lite"))
-    group = bpy.data.collections.new(name)
-    PLAYERS.children.link(group)
-    came = imported(path)
-    armature = max((o for o in came if o.type == "ARMATURE"), key=lambda o: len(o.data.bones))
+def sorted_out(came, group):
+    """What a full model has, into the player's collection: its skeleton, its armor's pieces, and each weapon's. What else its pose holds goes."""
     held, body = {weapon: [] for weapon in WEAPONS}, []
     for o in came:
         weapon = next((w for w, i in WEAPONS.items() if o.type == "MESH" and o.name.startswith(i)), None)
-        if (
-            o.type not in ("MESH", "ARMATURE", "EMPTY")
-            or o.name.startswith("Icosphere")
-            or o.type == "MESH"
-            and o.parent_type == "BONE"
-            and o.parent_bone == "b_r_grip"
-            and not weapon
-        ):
+        in_hand = o.type == "MESH" and o.parent_type == "BONE" and o.parent_bone == "b_r_grip"
+        if o.type not in ("MESH", "ARMATURE", "EMPTY") or o.name.startswith("Icosphere") or in_hand and not weapon:
             bpy.data.objects.remove(o)
             continue
         group.objects.link(o)
         if o.type == "MESH":
             (held[weapon] if weapon else body).append(o)
+    return max((o for o in group.objects if o.type == "ARMATURE"), key=lambda o: len(o.data.bones)), body, held
+
+
+def take_over(rig, armature, group):
+    """The control rig in the place of the game's bare skeleton. At rest the two are bone on bone: what hangs from the one hangs from the other the same."""
+    for o in [o for o in bpy.data.objects if o.parent is armature]:
+        world, bone = o.matrix_world.copy(), o.parent_bone if o.parent_type == "BONE" else ""
+        o.parent, o.parent_type = rig, "BONE" if bone else "OBJECT"
+        if bone:
+            o.parent_bone = bone
+        layer.update()
+        o.matrix_world = world
+    for modifier in (m for o in group.objects for m in o.modifiers if m.type == "ARMATURE" and m.object is armature):
+        modifier.object = rig
+    bpy.data.objects.remove(armature)
+
+
+def arm(player, rig, group, weapon, parts, rests, grip):
+    """A weapon in the hand, and its copies: where it is carried on the body, and one that goes its own way once it is let go of."""
+    k, name = player["k"], player["name"]
+    bone, on_body, anchor = STOWED[weapon]
+    for o in parts:
+        hang(o, rig, "b_r_grip", AXES @ rests["b_r_grip"] @ grip @ AXES.T)
+        o["match"] = f"held:{k}:{weapon}"
+        loose = bpy.data.objects.new(f"{name}: {weapon}, dropped", o.data)
+        group.objects.link(loose)
+        loose.rotation_mode, loose.scale, loose["match"] = "QUATERNION", (UNIT,) * 3, f"loose:{k}:{weapon}"
+        if weapon == SWORD and not o.name.startswith(HANDLE):
+            continue
+        carried = bpy.data.objects.new(f"{name}: {weapon}, stowed", o.data)
+        group.objects.link(carried)
+        # The game's axes are Blender's own (z up): AXES takes the file's to them and back
+        hang(carried, rig, bone, AXES @ rests[bone] @ marker(*on_body) @ numpy.linalg.inv(marker(*anchor)) @ AXES @ AXES.T)
+        carried["match"] = f"stowed:{k}:{weapon}"
+
+
+def add(player):
+    k, name = player["k"], player["name"]
+    path, lite = (f"{JOB}/{size}-{player['id']}.glb" for size in ("full", "lite"))
+    group = bpy.data.collections.new(name)
+    PLAYERS.children.link(group)
+    armature, body, held = sorted_out(imported(path), group)
     for pose in armature.pose.bones:
         pose.matrix_basis = Matrix()
     armature.data.pose_position = "REST"
     layer.update()
     rests, grips = bind_places(path), in_the_hand(lite)
-    light(worn(body + sum(held.values(), [])))
+    light(worn(itertools.chain(body, *held.values())))
     rig = control_rig(name)
     group.objects.link(rig)
     rig.data.pose_position = "REST"
     layer.update()
-    # At rest the two are bone on bone: what hangs from the one hangs from the other the same
-    for o in [o for o in bpy.data.objects if o.parent is armature]:
-        world, bone = o.matrix_world.copy(), o.parent_bone if o.parent_type == "BONE" else None
-        o.parent = rig
-        if bone:
-            o.parent_type, o.parent_bone = "BONE", bone
-        else:
-            o.parent_type = "OBJECT"
-        layer.update()
-        o.matrix_world = world
-    for o in group.objects:
-        for modifier in o.modifiers:
-            if modifier.type == "ARMATURE" and modifier.object is armature:
-                modifier.object = rig
-    bpy.data.objects.remove(armature)
+    take_over(rig, armature, group)
     rig["match"], rig.show_in_front = f"rig:{k}", True
-    for o in body:
-        o["match"] = f"body:{k}"
-    for weapon, parts in held.items():
-        for o in parts:
-            hang(o, rig, "b_r_grip", AXES @ rests["b_r_grip"] @ grips[weapon] @ AXES.T)
-            o["match"] = f"held:{k}:{weapon}"
-        bone, on_body, anchor = STOWED[weapon]
-        for o in parts:
-            loose = bpy.data.objects.new(f"{name}: {weapon}, dropped", o.data)
-            group.objects.link(loose)
-            loose.rotation_mode, loose.scale, loose["match"] = "QUATERNION", (UNIT,) * 3, f"loose:{k}:{weapon}"
-            if weapon != "Energy Sword" or o.name.startswith(HANDLE):
-                carried = bpy.data.objects.new(f"{name}: {weapon}, stowed", o.data)
-                group.objects.link(carried)
-                # The game's axes are Blender's own (z up): AXES takes the file's to them and back
-                hang(carried, rig, bone, AXES @ rests[bone] @ marker(*on_body) @ numpy.linalg.inv(marker(*anchor)) @ AXES @ AXES.T)
-                carried["match"] = f"stowed:{k}:{weapon}"
     if thruster:
         o = bpy.data.objects.new(f"{name}: Thruster", thruster)
         group.objects.link(o)
         hang(o, rig, THRUSTER[0], AXES @ rests[THRUSTER[0]] @ marker(*THRUSTER[1]) @ AXES @ AXES.T)
+        body.append(o)
+    for o in body:
         o["match"] = f"body:{k}"
+    for weapon, parts in held.items():
+        arm(player, rig, group, weapon, parts, rests, grips[weapon])
     helmet_cameras(rig, name)
     rig.data.pose_position = "POSE"
-    print("SPARTAN", name, "body", len(body), {w: len(p) for w, p in held.items()}, flush=True)
+    print("SPARTAN", k, "body", len(body), {w: len(p) for w, p in held.items()}, flush=True)
 
 
 def camera(name, degrees, near=0.1):

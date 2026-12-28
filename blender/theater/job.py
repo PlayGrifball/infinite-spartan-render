@@ -13,11 +13,6 @@ UNIT = 3.048
 OURS = ("Ball", "Spartans", "Cameras", "Effects", "Marks", "Sounds", "Arms", "Spots", "Match movement", "Hammer blasts")
 
 
-def arguments(argv):
-    """What stands after Blender's own: the job's folder, the control rig's file and the file to make."""
-    return argv[argv.index("--") + 1 :][:3]
-
-
 def named_apart(players, taken):
     """Two players of one name, or one named as something in the map is, get a name of their own (a name in Blender holds 63 bytes)."""
     taken = set(taken)
@@ -30,7 +25,9 @@ def named_apart(players, taken):
     return players
 
 
-JOB, RIG, OUT = arguments(sys.argv)
+# The match's folder, which it runs in, and what stands after Blender's own arguments: the control rig's file and the file to make
+JOB = os.getcwd()
+RIG, OUT = sys.argv[sys.argv.index("--") + 1 :][:2]
 
 
 def told(name):

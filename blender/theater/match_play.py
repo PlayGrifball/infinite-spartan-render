@@ -10,6 +10,8 @@ from bpy.app.handlers import persistent
 from mathutils import Euler, Matrix, Quaternion, Vector
 
 STORE = "Match movement"
+# What a piece of the map has while the map is hidden, and the scene with it
+MAP_HIDDEN = "map hidden"
 # The ball's rim: its own color, or its carrier's team's (the first team is blue)
 FREE, TEAMS = (160, 215, 235), ((76, 141, 255), (229, 72, 77))
 SIDES = (("L", "l"), ("R", "r"))
@@ -154,6 +156,44 @@ def see(key, on):
         o.hide_viewport = o.hide_render = not on
 
 
+def carry(k, held, there):
+    """What a player holds, has on the back and has let go of."""
+    carried = {(w[0] if isinstance(w, list) else w): w for w in held}
+    for weapon, worn in (("Gravity Hammer", "~hammer"), ("Energy Sword", "~sword")):
+        w = carried.get(weapon)
+        loose = isinstance(w, list)
+        see(("held", k, weapon), w is not None and not loose)
+        see(("loose", k, weapon), loose)
+        see(("stowed", k, weapon), there and worn in carried)
+        for o in now["parts"].get(("loose", k, weapon), ()) if loose else ():
+            o.location, o.rotation_quaternion = placed(w[1:4], w[4:8])
+
+
+def move(scene, k, f, there):
+    """A player's rig: by its keys in a stretch that was made editable, else as the match has it."""
+    rig = rig_of(k)[0]
+    action = stretch(rig, scene.frame_current)
+    data = rig.animation_data or rig.animation_data_create()
+    if data.action is not action:
+        data.action = action
+        if action:
+            data.action_slot = action.slots[0]
+    handles(rig, action is not None)
+    if action is None and there:
+        pose(rig, k, f)
+
+
+def scoreboard(f):
+    """The map's own scoreboard: the parts of each team's number that are lit."""
+    board, scores = now["facts"].get("board", ()), (0, 0)
+    for first, *those in now["facts"].get("scores", ()):
+        scores = those if first <= f else scores
+    for team in board:
+        lit = team["scores"].get(str(scores[team["team"]]), ())
+        for place in team["segments"]:
+            see(("segment", place, ""), place in lit)
+
+
 def show(scene):
     if not now:
         begin()
@@ -162,44 +202,16 @@ def show(scene):
     ball, players = now["facts"]["rows"][f]
     for k, (on, held) in enumerate(players):
         # Through their own eyes nobody sees their own body, only their arms
-        on = bool(on) and k != own
-        held = held if k != own else [w for w in held if isinstance(w, list)]
-        see(("body", k, ""), on)
-        carried = {(w[0] if isinstance(w, list) else w): w for w in held}
-        for weapon, worn in (("Gravity Hammer", "~hammer"), ("Energy Sword", "~sword")):
-            w = carried.get(weapon)
-            loose = isinstance(w, list)
-            see(("held", k, weapon), w is not None and not loose)
-            see(("loose", k, weapon), loose)
-            see(("stowed", k, weapon), on and worn in carried)
-            if loose:
-                for o in now["parts"].get(("loose", k, weapon), ()):
-                    o.location, o.rotation_quaternion = placed(w[1:4], w[4:8])
-        rig = rig_of(k)[0]
-        action = stretch(rig, scene.frame_current)
-        data = rig.animation_data or rig.animation_data_create()
-        if data.action is not action:
-            data.action = action
-            if action:
-                data.action_slot = action.slots[0]
-        handles(rig, action is not None)
-        if action is None and on:
-            pose(rig, k, f)
-    # The map's own scoreboard: the parts of each team's number that are lit
-    if "board" in now["facts"]:
-        board, scores = now["facts"]["board"], (0, 0)
-        for first, *those in now["facts"]["scores"]:
-            scores = those if first <= f else scores
-        lit = {place for team in board for place in team["scores"].get(str(scores[team["team"]]), ())}
-        for team in board:
-            for place in team["segments"]:
-                see(("segment", place, ""), place in lit)
+        there = bool(on) and k != own
+        see(("body", k, ""), there)
+        carry(k, held if k != own else [w for w in held if isinstance(w, list)], there)
+        move(scene, k, f, there)
+    scoreboard(f)
     held = next((k for k, first, last in now["facts"].get("carries", ()) if first <= f <= last), None)
-    ball = ball and (held is None or held != own)
-    see(("ball", 0, ""), bool(ball))
-    if ball:
-        for o in now["parts"].get(("ballholder", 0, ""), ()):
-            o.location, o.rotation_quaternion = placed(now["ball"][f][:3], now["ball"][f][3:])
+    ball = bool(ball) and (held is None or held != own)
+    see(("ball", 0, ""), ball)
+    for o in now["parts"].get(("ballholder", 0, ""), ()) if ball else ():
+        o.location, o.rotation_quaternion = placed(now["ball"][f][:3], now["ball"][f][3:])
     marks(scene, now["ball"][f] if ball else None, held)
 
 
@@ -351,6 +363,15 @@ def turned_by(yaw, pitch):
     return numpy.array(Matrix.Rotation(yaw - math.pi / 2, 4, "Y") @ Matrix.Rotation(pitch, 4, "X"))
 
 
+def see_arms(player, kind, ball):
+    """Whose arms are seen (None: nobody's), with which weapon, and whether they hold the ball."""
+    for k in range(now["players"]):
+        see(("arms", k, ""), k == player)
+        for i, weapon in enumerate(IN_HAND[:2], 1):
+            see(("arms", k, HELD[weapon]), k == player and kind == i)
+    see(("armsball", 0, ""), player is not None and ball)
+
+
 def arms(scene):
     """Poses the arms of whoever the match is seen through now and puts the camera at their eye. Gives whose they are; None when nobody's, or they are down."""
     camera, kept = scene.camera, now.get("arms")
@@ -362,13 +383,7 @@ def arms(scene):
     f = min(max(scene.frame_current - 1, 0), len(kept["rows"]) - 1)
     row = kept["rows"][f, player] if player >= 0 else (0,)
     alive, kind = bool(row[0] & 4), int(row[0] & 3)
-    for k in range(now["players"]):
-        there = alive and kind > 0 and k == player
-        see(("arms", k, ""), there)
-        for i, weapon in enumerate(IN_HAND[:2], 1):
-            see(("arms", k, HELD[weapon]), there and kind == i)
-    ball = alive and kind > 0 and bool(row[0] & 8)
-    see(("armsball", 0, ""), ball)
+    see_arms(player if alive and kind > 0 else None, kind, bool(row[0] & 8))
     if player < 0:
         return None
     x, y, z, yaw, pitch = (float(v) for v in kept["places"][f, player])
@@ -395,7 +410,7 @@ def arms(scene):
         own = who["step"] @ numpy.linalg.inv(above) @ stands
         rig.pose.bones.foreach_set("matrix_basis", own.transpose(0, 2, 1).astype(numpy.float32).ravel())
         rig.update_tag()
-        if ball:
+        if row[0] & 8:
             root = numpy.array(rigid(Matrix(bones[nodes.index("b_c_root")].tolist())))
             for o in now["parts"].get(("armsballholder", 0, ""), ()):
                 o.matrix_world = Matrix((world @ root @ AXES.T).tolist())
@@ -462,83 +477,114 @@ def rigid(m):
     return Matrix.LocRotScale(m.to_translation(), m.to_quaternion(), (1, 1, 1))
 
 
-def make_editable(player, first, last, tell=lambda share: None):
-    """Keys a stretch of a player's movement on the rig's handles, and what they cannot carry on the game's own bones."""
-    facts, own = now["facts"], rig_of(player)[0]
-    names = facts["names"]
-    # On a copy in a scene of its own: the map and the others are not worked out again for each frame
-    room = bpy.data.scenes.new("Keying")
-    rig = own.copy()
-    # Its switches work by drivers, which are to look at the copy
-    rig.animation_data.action = None
-    for driver in rig.animation_data.drivers:
-        for variable in driver.driver.variables:
-            for target in variable.targets:
-                if target.id is own:
-                    target.id = rig
-    room.collection.objects.link(rig)
-    layer = room.view_layers[0]
-    bones = rig.pose.bones
-    rest = {b.name: rigid(b.matrix_local) for b in rig.data.bones}
-    ringed = {p.name for p in bones if any(c.type == "ARMATURE" and c.targets[0].subtarget == "Root" for c in p.constraints)}
-    for p in bones:
-        for c in p.constraints:
-            for t in [c] if hasattr(c, "target") else getattr(c, "targets", ()):
-                if t.target is own:
-                    t.target = rig
-    depth = {b.name: len(b.parent_recursive) for b in rig.data.bones}
-    game = sorted((n for n in names if n in bones), key=depth.get)
-    keyed = ["Root"] + [c for line in LINES for c, _ in line] + [c for c, _ in POLES] + game
-    keys = {n: ([], []) for n in keyed}
-    try:
-        # Where every bone is through the stretch, before the helpers are on
-        helpers(rig, False)
-        through = []
+def looks_at(rig, own):
+    """A copied rig's switches work by drivers, and some bones by constraints: they are to look at the copy."""
+    targets = [target for driver in rig.animation_data.drivers for variable in driver.driver.variables for target in variable.targets if target.id is own]
+    for target in targets:
+        target.id = rig
+    for c in (c for p in rig.pose.bones for c in p.constraints):
+        for t in [c] if hasattr(c, "target") else getattr(c, "targets", ()):
+            if t.target is own:
+                t.target = rig
+
+
+def flat_runs(values):
+    """A track, or its first value alone when it never changes."""
+    values = numpy.array(values)
+    return values[:1] if numpy.abs(values - values[:1]).max() < 1e-6 else values
+
+
+class Keying:
+    """A stretch of a player's movement, worked out on a copy of their rig in a scene of its own: the map and the others are not worked out again for each frame."""
+
+    def __init__(self, own):
+        self.own, self.room = own, bpy.data.scenes.new("Keying")
+        self.rig = rig = own.copy()
+        rig.animation_data.action = None
+        looks_at(rig, own)
+        self.room.collection.objects.link(rig)
+        self.layer, self.bones = self.room.view_layers[0], rig.pose.bones
+        self.rest = {b.name: rigid(b.matrix_local) for b in rig.data.bones}
+        self.ringed = {p.name for p in self.bones if any(c.type == "ARMATURE" and c.targets[0].subtarget == "Root" for c in p.constraints)}
+        depth = {b.name: len(b.parent_recursive) for b in rig.data.bones}
+        self.game = sorted((n for n in now["facts"]["names"] if n in self.bones), key=depth.get)
+        self.keyed = ["Root"] + [c for line in LINES for c, _ in line] + [c for c, _ in POLES] + self.game
+        self.keys = {n: ([], []) for n in self.keyed}
+
+    def away(self):
+        bpy.data.objects.remove(self.rig)
+        bpy.data.scenes.remove(self.room)
+
+    def through(self, player, first, last):
+        """Where every bone is through the stretch, before the helpers are on."""
+        helpers(self.rig, False)
+        found = []
         for frame in range(first, last + 1):
-            pose(rig, player, frame - 1)
-            layer.update()
-            through.append({n: rigid(bones[n].matrix) for n in game})
-        helpers(rig, True)
-        for frame, stands in enumerate(through, first):
-            moved = {n: stands[n] @ rest[n].inverted() for n in game}
-            for n in keyed:
-                bones[n].matrix_basis = Matrix()
-            hips = stands["b_pelvis"].to_translation()
-            ring = Matrix.Translation((hips.x, hips.y, now["ground"]))
-            bones["Root"].matrix = ring @ rest["Root"]
-            layer.update()
-            for line in LINES:
-                for control, bone in line:
-                    place = moved[bone] @ rest[control]
-                    bones[control].matrix = ring.inverted() @ place if control in ringed else place
-                layer.update()
-            for control, (a, b, c) in POLES:
-                A, B, C = (stands[n].to_translation() for n in (a, b, c))
-                ra, rb, rc = (rest[n].to_translation() for n in (a, b, c))
-                line, held = C - A, rc - ra
-                middle, before = A + line * ((B - A).dot(line) / line.length_squared), ra + held * ((rb - ra).dot(held) / held.length_squared)
-                side, far = B - middle, (rest[control].to_translation() - before).length
-                if side.length >= 0.02:
-                    place = moved[a] @ rest[control]
-                    place.translation = middle + side.normalized() * far
-                    bones[control].matrix = place
-            layer.update()
-            for n in game:
-                bone, parent = rig.data.bones[n], rig.data.bones[n].parent
-                base = stands[parent.name] if parent and parent.name in stands else rigid(bones[parent.name].matrix) if parent else Matrix()
-                local = (base @ (parent.matrix_local.inverted() if parent else Matrix()) @ bone.matrix_local).inverted() @ stands[n]
-                bones[n].location, bones[n].rotation_quaternion = local.to_translation(), local.to_quaternion()
-            for n in keyed:
-                places, turns = keys[n]
-                places.append(tuple(bones[n].location))
-                if bones[n].rotation_mode == "QUATERNION":
-                    q = bones[n].rotation_quaternion.copy()
-                    if turns and q.dot(type(q)(turns[-1])) < 0:
-                        q.negate()
-                    turns.append(tuple(q))
-                else:
-                    turns.append(tuple(bones[n].rotation_euler))
-            tell((frame - first + 1) / (last - first + 1))
+            pose(self.rig, player, frame - 1)
+            self.layer.update()
+            found.append({n: rigid(self.bones[n].matrix) for n in self.game})
+        helpers(self.rig, True)
+        return found
+
+    def key(self, stands):
+        """The handles and the game's own bones where one frame has them."""
+        bones, rest = self.bones, self.rest
+        moved = {n: stands[n] @ rest[n].inverted() for n in self.game}
+        for n in self.keyed:
+            bones[n].matrix_basis = Matrix()
+        hips = stands["b_pelvis"].to_translation()
+        ring = Matrix.Translation((hips.x, hips.y, now["ground"]))
+        bones["Root"].matrix = ring @ rest["Root"]
+        self.layer.update()
+        for line in LINES:
+            for control, bone in line:
+                place = moved[bone] @ rest[control]
+                bones[control].matrix = ring.inverted() @ place if control in self.ringed else place
+            self.layer.update()
+        for control, limb in POLES:
+            self.point(control, limb, stands, moved)
+        self.layer.update()
+        for n in self.game:
+            self.correct(n, stands)
+        for n in self.keyed:
+            self.keep(n)
+
+    def point(self, control, limb, stands, moved):
+        """A knee's or an elbow's own handle: on the side the joint bends to, as far off as at rest."""
+        A, B, C = (stands[n].to_translation() for n in limb)
+        ra, rb, rc = (self.rest[n].to_translation() for n in limb)
+        line, held = C - A, rc - ra
+        middle, before = A + line * ((B - A).dot(line) / line.length_squared), ra + held * ((rb - ra).dot(held) / held.length_squared)
+        side, far = B - middle, (self.rest[control].to_translation() - before).length
+        if side.length >= 0.02:
+            place = moved[limb[0]] @ self.rest[control]
+            place.translation = middle + side.normalized() * far
+            self.bones[control].matrix = place
+
+    def correct(self, n, stands):
+        """What the handles cannot carry, on the game's own bone."""
+        bone, parent = self.rig.data.bones[n], self.rig.data.bones[n].parent
+        base, hung = Matrix(), Matrix()
+        if parent:
+            base = stands[parent.name] if parent.name in stands else rigid(self.bones[parent.name].matrix)
+            hung = parent.matrix_local.inverted()
+        local = (base @ hung @ bone.matrix_local).inverted() @ stands[n]
+        self.bones[n].location, self.bones[n].rotation_quaternion = local.to_translation(), local.to_quaternion()
+
+    def keep(self, n):
+        bone, (places, turns) = self.bones[n], self.keys[n]
+        places.append(tuple(bone.location))
+        if bone.rotation_mode != "QUATERNION":
+            turns.append(tuple(bone.rotation_euler))
+            return
+        q = bone.rotation_quaternion.copy()
+        if turns and q.dot(type(q)(turns[-1])) < 0:
+            q.negate()
+        turns.append(tuple(q))
+
+    def write(self, first, last):
+        """The stretch as an action of the player's own rig."""
+        own = self.own
         action = bpy.data.actions.new(f"{own.name} {first}-{last}")
         action.use_fake_user = True
         (own.animation_data or own.animation_data_create()).action = action
@@ -550,18 +596,27 @@ def make_editable(player, first, last, tell=lambda share: None):
             made.keyframe_points.foreach_set("interpolation", [0 if flat else 1] * len(values))
             made.update()
 
-        for n in keyed:
-            for what, values in (("location", keys[n][0]), ("rotation_quaternion" if bones[n].rotation_mode == "QUATERNION" else "rotation_euler", keys[n][1])):
-                values = numpy.array(values)
-                if numpy.abs(values - values[:1]).max() < 1e-6:
-                    values = values[:1]
+        for n in self.keyed:
+            turn = "rotation_quaternion" if self.bones[n].rotation_mode == "QUATERNION" else "rotation_euler"
+            for what, values in zip(("location", turn), map(flat_runs, self.keys[n])):
                 for k in range(values.shape[1]):
                     curve(own.pose.bones[n].path_from_id(what), k, values[:, k], n, False)
         for limb in LIMBS:
             curve(f'pose.bones["Root"]["{limb}"]', 0, numpy.zeros(1), "Root", True)
+        return action
+
+
+def make_editable(player, first, last, tell=lambda share: None):
+    """Keys a stretch of a player's movement on the rig's handles, and what they cannot carry on the game's own bones."""
+    own = rig_of(player)[0]
+    keying = Keying(own)
+    try:
+        for done, stands in enumerate(keying.through(player, first, last), 1):
+            keying.key(stands)
+            tell(done / (last - first + 1))
+        action = keying.write(first, last)
     finally:
-        bpy.data.objects.remove(rig)
-        bpy.data.scenes.remove(room)
+        keying.away()
     known = json.loads(own.get("stretches", "{}"))
     known[action.name] = [first, last]
     own["stretches"] = json.dumps(known)
@@ -696,16 +751,16 @@ class MATCH_OT_map(bpy.types.Operator):
     bl_idname, bl_label = "match.map", "Hide the map"
 
     def execute(self, context):
-        hidden = [o for o in bpy.data.objects if "map hidden" in o]
+        hidden = [o for o in bpy.data.objects if MAP_HIDDEN in o]
         for o in hidden:
             o.hide_viewport = False
-            del o["map hidden"]
+            del o[MAP_HIDDEN]
         if not hidden:
             for o in bpy.data.objects:
                 if o.type == "MESH" and "match" not in o and not o.hide_viewport:
                     o.hide_viewport = True
-                    o["map hidden"] = True
-        context.scene["map hidden"] = not hidden
+                    o[MAP_HIDDEN] = True
+        context.scene[MAP_HIDDEN] = not hidden
         return {"FINISHED"}
 
 
@@ -722,7 +777,7 @@ class MATCH_PT_panel(bpy.types.Panel):
         row = box.row(align=True)
         row.operator("screen.marker_jump", text="Previous kill").next = False
         row.operator("screen.marker_jump", text="Next kill").next = True
-        box.operator("match.map", text="Show the map" if scene.get("map hidden") else "Hide the map")
+        box.operator("match.map", text="Show the map" if scene.get(MAP_HIDDEN) else "Hide the map")
         box.separator()
         box.prop(scene, "match_player")
         row = box.row(align=True)

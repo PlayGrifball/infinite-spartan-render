@@ -1,6 +1,5 @@
 """ripple.py: the ring of a hammer's blast that bends what is seen through it (Grif's gameHammerBlast.ts RIPPLE_FRAGMENT), in the picture's last steps: match_blast.py says where."""
 
-import json
 
 import bpy
 
@@ -56,8 +55,4 @@ for n in set(look.nodes) - before:
     n.label = "ripple"
 for socket in used:
     look.links.new(image, socket)
-home = bpy.data.collections["Hammer blasts"]
-told = json.loads(home["blast"])
-told["ripple"] = told("blast/blast.json")["ripple"]
-home["blast"] = json.dumps(told)
 plays("match_blast.py")

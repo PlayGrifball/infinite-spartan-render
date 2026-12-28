@@ -14,7 +14,8 @@ def job(monkeypatch, tmp_path):
     (tmp_path / "match.json").write_text(json.dumps({"floor": 152.4, "players": players}))
     named = types.SimpleNamespace(name="Rick")
     monkeypatch.setitem(sys.modules, "bpy", types.SimpleNamespace(data=types.SimpleNamespace(objects=[named], collections=[], texts=Texts())))
-    monkeypatch.setattr(sys, "argv", ["blender", "-b", "map.blend", "--python", "match.py", "--", str(tmp_path), "purp.blend", "out.blend"])
+    monkeypatch.setattr(sys, "argv", ["blender", "-b", "map.blend", "--python", "match.py", "--", "purp.blend", "out.blend"])
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delitem(sys.modules, "theater.job", raising=False)
     yield importlib.import_module("theater.job")
     sys.modules.pop("theater.job", None)
@@ -41,9 +42,9 @@ class Texts(dict):
 
 
 def test_the_job_is_read_from_its_folder(job, tmp_path):
-    assert (job.JOB, job.RIG, job.OUT, job.FLOOR) == (str(tmp_path), "purp.blend", "out.blend", 152.4)
+    assert (job.JOB, job.RIG, job.OUT, job.FLOOR) == (str(tmp_path), "purp.blend", "out.blend", pytest.approx(152.4))
     assert job.has("match.json") and not job.has("water/water.json")
-    assert job.told("match.json")["floor"] == 152.4
+    assert [p["id"] for p in job.told("match.json")["players"]] == [4, 5, 7]
 
 
 def test_a_player_named_as_something_in_the_file_gets_another_name(job):

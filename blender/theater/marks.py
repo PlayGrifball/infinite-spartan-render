@@ -8,6 +8,8 @@ import bpy
 from theater.job import plays, told
 
 s = bpy.context.scene
+# The modifier that draws a piece's outline (match_marks.py turns it on)
+OUTLINE = "Team outline"
 facts = told("sound/marks.json")
 old = bpy.data.collections.get("Marks")
 if old:
@@ -212,11 +214,11 @@ for o in bpy.data.objects:
         or any(m.material and (m.material.name.startswith("energy sword") or m.material.surface_render_method == "BLENDED") for m in o.material_slots)
     ):
         continue
-    had = o.modifiers.get("Team outline")
+    had = o.modifiers.get(OUTLINE)
     if had:
         o.modifiers.remove(had)
     group, unit = groups[sides[int(rest[0])]]
-    x = o.modifiers.new("Team outline", "NODES")
+    x = o.modifiers.new(OUTLINE, "NODES")
     x.node_group = group
     x[unit] = 1 / max(o.matrix_world.to_scale().x, 1e-6)
     x.show_render = x.show_viewport = False
@@ -225,7 +227,7 @@ print(
     "MARKS outlined pieces",
     count,
     "scales",
-    sorted({round(o.matrix_world.to_scale().x, 3) for o in bpy.data.objects if o.type == "MESH" and o.modifiers.get("Team outline")}),
+    sorted({round(o.matrix_world.to_scale().x, 3) for o in bpy.data.objects if o.type == "MESH" and o.modifiers.get(OUTLINE)}),
     flush=True,
 )
 # The Halo ring is all but the sky's own color behind it, a little darker, as the haze over it has it on the site

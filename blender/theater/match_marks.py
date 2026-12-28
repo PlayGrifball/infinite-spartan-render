@@ -56,6 +56,76 @@ def clock(seconds):
     return f"{int(max(seconds, 0)) // 60}:{int(max(seconds, 0)) % 60:02d}"
 
 
+class Pane:
+    """The pane right before the camera that the marks are on, in pixels of a picture 1080 high, from its middle."""
+
+    def __init__(self, scene):
+        camera, corners = scene.camera, scene.camera.data.view_frame(scene=scene)
+        self.right, self.top = (max(v[i] for v in corners) / -corners[0].z for i in (0, 1))
+        self.stand, self.far = camera.matrix_world.normalized(), max(camera.data.clip_start * 1.5, 0.02)
+        self.pixel, self.edge = self.top * self.far * 2 / 1080, self.right / self.top * 540
+
+    def put(self, o, x, y, size, nearer=0.0):
+        """At so many pixels from the pane's middle, so many high."""
+        near = self.pixel * (1 - nearer)
+        o.matrix_world = self.stand @ Matrix.Translation((x * near, y * near, -self.far * (1 - nearer))) @ Matrix.Scale(size * near, 4)
+
+    def place(self, at):
+        """Where a place in the world is on the pane; None behind the camera."""
+        there = self.stand.inverted() @ at
+        return (there.x / -there.z * self.far / self.pixel, there.y / -there.z * self.far / self.pixel) if there.z < -0.5 else None
+
+
+def name_of(k, pane, depsgraph, on, has_ball):
+    """A player's name over the head and the ring on the floor under them."""
+    parts = KEPT["parts"]
+    name, back, ring, ball = parts[f"name {k}"], parts[f"name back {k}"], parts[f"ring {k}"], parts[f"ball ring {k}"]
+    where = None
+    if on:
+        rig = KEPT["rigs"][k].evaluated_get(depsgraph)
+        head, middle, left, right = (rig.matrix_world @ rig.pose.bones[bone].matrix.translation for bone in ("b_head", "b_pelvis", "b_l_toe", "b_r_toe"))
+        ring.location = ball.location = (middle.x, middle.y, min(left.z, right.z) - 0.03)
+        where = pane.place(head + Vector((0, 0, 0.6)))
+    if where:
+        pane.put(name, *where, 21)
+        pane.put(back, *where, 21, -0.01)
+    for o, shown in ((name, where), (back, where), (ring, on), (ball, on and has_ball)):
+        seen(o, bool(shown))
+
+
+def score_line(pane, frame, alive):
+    """The score, the clock and who is alive, over the picture's middle."""
+    facts, parts, scores = KEPT["facts"], KEPT["parts"], [0, 0]
+    for tick, team, score in facts["scores"]:
+        if tick <= frame:
+            scores[team] = score
+    write(parts["score clock"], clock((frame - facts["start"]) / 30))
+    pane.put(parts["score clock"], 0, 540 - 58, 24, 0.02)
+    pane.put(parts["score plate"], 0, 540 - 48, 1)
+    for team, side in ((0, -1), (1, 1)):
+        write(parts[f"score points {team}"], str(scores[team]))
+        pane.put(parts[f"score points {team}"], side * 82, 540 - 62, 40, 0.02)
+        pane.put(parts[f"score name {team}"], side * 118, 540 - 55, 17, 0.02)
+        for i, player in enumerate(p for p in facts["players"] if p["team"] == team):
+            pip = parts[f"score pip {player['id']}"]
+            pane.put(pip, side * (70 + i * 18), 540 - 81, 1, 0.02)
+            pip.color = (1, 1, 1, 1) if alive[player["id"]] else (0.12, 0.12, 0.12, 1)
+
+
+def kill_line(pane, i, kill):
+    """A line of the kills, in the picture's corner."""
+    facts, o, glass = KEPT["facts"], KEPT["parts"][f"feed {i}"], KEPT["parts"][f"feed plate {i}"]
+    names = {p["id"]: (p["name"], p["team"]) for p in facts["players"]}
+    _, killer, victim, weapon = kill
+    pieces = [names[killer], (" killed ", 2), names[victim]] if killer in names else [names[victim], (" died", 2)]
+    pieces += [(f"  · {weapon}", 2)] if weapon else []
+    write(o, "".join(text for text, _ in pieces), [(len(text), slot) for text, slot in pieces])
+    pane.put(o, pane.edge - 28, 540 - 46 - i * 30, 17, 0.02)
+    pane.put(glass, pane.edge - 18, 540 - 46 - i * 30, 1)
+    # As wide as its words: about half as many letters' heights, told here because the text is measured only later
+    glass.matrix_world = glass.matrix_world @ Matrix.Diagonal((0.5 * 17 * len(o.data.body) + 22, 1, 1, 1))
+
+
 @persistent
 def on_marks(scene, depsgraph=None, *_):
     if not home() or depsgraph is None:
@@ -65,84 +135,22 @@ def on_marks(scene, depsgraph=None, *_):
     facts, parts, frame, camera = KEPT["facts"], KEPT["parts"], scene.frame_current, scene.camera
     if not camera or camera.type != "CAMERA":
         return
-    corners = camera.data.view_frame(scene=scene)
-    right, top, deep = (max(v[i] for v in corners) / -corners[0].z for i in (0, 1, 0))
-    stand = camera.matrix_world.normalized()
-    far = max(camera.data.clip_start * 1.5, 0.02)
-    # A pixel of a picture 1080 high, on the pane
-    pixel = top * far * 2 / 1080
-
-    def put(o, x, y, size, nearer=0.0):
-        """At so many pixels from the pane's middle, so many high."""
-        near = pixel * (1 - nearer)
-        o.matrix_world = stand @ Matrix.Translation((x * near, y * near, -far * (1 - nearer))) @ Matrix.Scale(size * near, 4)
-
-    looked_through = int(camera.get("eyes of", -1))
+    pane, looked_through = Pane(scene), int(camera.get("eyes of", -1))
     carrier = next((k for k, first, last in facts["carries"] if first <= frame <= last), None)
     alive = {p["id"]: any(first <= frame <= last for first, last in p["lives"]) for p in facts["players"]}
-    for player in facts["players"]:
-        k = player["id"]
-        on = scene.match_names and alive[k] and k != looked_through
-        name, back, ring, ball = parts[f"name {k}"], parts[f"name back {k}"], parts[f"ring {k}"], parts[f"ball ring {k}"]
-        if on:
-            rig = KEPT["rigs"][k].evaluated_get(depsgraph)
-            bones = rig.pose.bones
-            at = lambda bone: rig.matrix_world @ bones[bone].matrix.translation
-            head, feet = at("b_head"), min((at("b_l_toe"), at("b_r_toe")), key=lambda v: v.z)
-            middle = at("b_pelvis")
-            ring.location = ball.location = (middle.x, middle.y, feet.z - 0.03)
-            there = stand.inverted() @ (head + Vector((0, 0, 0.6)))
-            seen(name, there.z < -0.5)
-            seen(back, there.z < -0.5)
-            if there.z < -0.5:
-                put(name, there.x / -there.z * far / pixel, there.y / -there.z * far / pixel, 21)
-                put(back, there.x / -there.z * far / pixel, there.y / -there.z * far / pixel, 21, -0.01)
-        else:
-            seen(name, False)
-            seen(back, False)
-        seen(ring, on)
-        seen(ball, on and carrier == k)
+    for k in alive:
+        name_of(k, pane, depsgraph, scene.match_names and alive[k] and k != looked_through, carrier == k)
     showing = scene.match_score
-    for what, o in parts.items():
-        if what.startswith("score"):
-            seen(o, showing)
-    if not showing:
-        for i in range(FEED_LINES):
-            seen(parts[f"feed {i}"], False)
-            seen(parts[f"feed plate {i}"], False)
-        return
-    scores = [0, 0]
-    for tick, team, score in facts["scores"]:
-        if tick <= frame:
-            scores[team] = score
-    write(parts["score clock"], clock((frame - facts["start"]) / 30))
-    put(parts["score clock"], 0, 540 - 58, 24, 0.02)
-    put(parts["score plate"], 0, 540 - 48, 1)
-    for team, side in ((0, -1), (1, 1)):
-        write(parts[f"score points {team}"], str(scores[team]))
-        put(parts[f"score points {team}"], side * 82, 540 - 62, 40, 0.02)
-        put(parts[f"score name {team}"], side * 118, 540 - 55, 17, 0.02)
-        mates = [p for p in facts["players"] if p["team"] == team]
-        for i, player in enumerate(mates):
-            pip = parts[f"score pip {player['id']}"]
-            put(pip, side * (70 + i * 18), 540 - 81, 1, 0.02)
-            pip.color = (1, 1, 1, 1) if alive[player["id"]] else (0.12, 0.12, 0.12, 1)
-    names = {p["id"]: (p["name"], p["team"]) for p in facts["players"]}
-    lately = [k for k in facts["kills"] if 0 <= frame - k[0] < FEED_SECONDS * 30][::-1][:FEED_LINES]
+    for o in (o for what, o in parts.items() if what.startswith("score")):
+        seen(o, showing)
+    if showing:
+        score_line(pane, frame, alive)
+    lately = [k for k in facts["kills"] if 0 <= frame - k[0] < FEED_SECONDS * 30][::-1][:FEED_LINES] if showing else []
     for i in range(FEED_LINES):
-        o = parts[f"feed {i}"]
-        seen(o, i < len(lately))
+        seen(parts[f"feed {i}"], i < len(lately))
         seen(parts[f"feed plate {i}"], i < len(lately))
         if i < len(lately):
-            _, killer, victim, weapon = lately[i]
-            pieces = [names[killer], (" killed ", 2), names[victim]] if killer in names else [names[victim], (" died", 2)]
-            pieces += [(f"  · {weapon}", 2)] if weapon else []
-            write(o, "".join(text for text, _ in pieces), [(len(text), slot) for text, slot in pieces])
-            put(o, right / top * 540 - 28, 540 - 46 - i * 30, 17, 0.02)
-            glass = parts[f"feed plate {i}"]
-            put(glass, right / top * 540 - 18, 540 - 46 - i * 30, 1)
-            # As wide as its words: about half as many letters' heights, told here because the text is measured only later
-            glass.matrix_world = glass.matrix_world @ Matrix.Diagonal((0.5 * 17 * len(o.data.body) + 22, 1, 1, 1))
+            kill_line(pane, i, lately[i])
 
 
 class MATCH_PT_marks(bpy.types.Panel):

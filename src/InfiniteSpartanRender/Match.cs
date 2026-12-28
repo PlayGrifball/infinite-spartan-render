@@ -61,7 +61,7 @@ public static partial class MatchFiles
 
     private static string Shown(string name) => new([.. name.Take(60).Where(c => !char.IsControl(c))]);
 
-    private static string? Missing(ICollection<string> names)
+    private static string? Missing(SortedDictionary<string, string>.KeyCollection names)
     {
         if (Needed.FirstOrDefault(name => !names.Contains(name)) is { } needed) return needed;
         var players = names.Select(name => Player().Match(name)).Where(m => m.Success).Select(m => m.Groups["player"].Value).ToHashSet();

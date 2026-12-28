@@ -120,7 +120,7 @@ public class MatchTests
         throw new TimeoutException("the match never ended");
     }
 
-    private async Task Eventually(Func<bool> it)
+    private static async Task Eventually(Func<bool> it)
     {
         for (var i = 0; i < 400 && !it(); i++) await Task.Delay(20);
         Assert.That(it(), Is.True);
@@ -369,6 +369,7 @@ public class MatchTests
 }
 
 // The three steps of a match, with shell scripts in the programs' places
+[System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
 public class MatchRunnerTests
 {
     private string _dir = "";
@@ -395,9 +396,9 @@ public class MatchRunnerTests
         var told = Path.Combine(_dir, "told.txt");
         var options = Options.Create(new RenderOptions
         {
-            NodePath = Script("node", $"echo node \"$@\" >> {told}; echo made > {folder}/match.json"),
+            NodePath = Script("node", $"echo node \"$@\" >> {told}; echo made > match.json"),
             // The last argument is the rig when the movement is packed, and the file to make when the match is built
-            BlenderPath = Script("blender", $"echo blender \"$@\" >> {told}; for last; do :; done; case \"$last\" in *.blend) [ \"$last\" = {output} ] && echo done > \"$last\" || echo made > {folder}/movement.npz;; esac"),
+            BlenderPath = Script("blender", $"echo blender \"$@\" >> {told}; for last; do :; done; case \"$last\" in *.blend) [ \"$last\" = {output} ] && echo done > \"$last\" || echo made > movement.npz;; esac"),
             MatchScripts = "/theater",
             EkurAssets = "/assets",
             CacheDirectory = Path.Combine(_dir, "cache"),
@@ -410,9 +411,9 @@ public class MatchRunnerTests
         const string blender = "blender -b --factory-startup --python-use-system-env --enable-autoexec";
         Assert.That(await File.ReadAllLinesAsync(told), Is.EqualTo(new[]
         {
-            $"node /theater/record.cjs {folder}",
-            $"{blender} --python-exit-code 3 --python /theater/pack.py -- {folder} /assets/purp.blend",
-            $"{blender} /maps/map.blend --python-exit-code 3 --python /theater/match.py -- {folder} /assets/purp.blend {output}",
+            "node /theater/record.mjs",
+            $"{blender} --python-exit-code 3 --python /theater/pack.py -- /assets/purp.blend",
+            $"{blender} /maps/map.blend --python-exit-code 3 --python /theater/match.py -- /assets/purp.blend {output}",
         }));
     }
 

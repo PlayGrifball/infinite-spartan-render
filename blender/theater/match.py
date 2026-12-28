@@ -1,4 +1,4 @@
-"""match.py -- <job folder> <purp.blend> <out.blend>: a whole match as a Blender file (POST /matches). Run on the map's own .blend (court.py), after record/record.ts (what the match is
+"""match.py -- <purp.blend> <out.blend>: a whole match as a Blender file (POST /matches). Run in the match's folder, on the map's own .blend (court.py), after record/record.ts (what the match is
 made of) and pack.py (its movement): `blender -b --enable-autoexec court.blend --python match.py -- ...`. Each step is a module beside this one, which does its work as it is imported."""
 
 import gc
@@ -13,6 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from theater.job import CODE, MATCH, OUT, has, plays, told  # noqa: E402
 
 s, began = bpy.context.scene, time.time()
+# How the game shows light: what the steps of the look need of the map
+DISPLAY = "display.json"
 
 
 def step(name, *needs):
@@ -58,18 +60,18 @@ if has("fx/fx.json"):
     if "beam" in told("fx/fx.json"):
         step("beams")
 plays("match_play.py")
-step("look", "display.json")
-step("brightness", "display.json")
+step("look", DISPLAY)
+step("brightness", DISPLAY)
 step("arms", "arms/facts.json", "blade/blade.json")
 step("blast", "blast/blast.json")
 step("sounds", "sound/list.json")
 step("floor")
-step("sky", "sky/nums.json", "display.json")
+step("sky", "sky/nums.json", DISPLAY)
 if has("water/water.json"):
     lake_bed()
     for name in ("lake", "rocks_in_the_lake", "lake_mirror"):
         step(name)
-step("ripple", "blast/blast.json", "display.json")
+step("ripple", "blast/blast.json", DISPLAY)
 step("marks", "sound/marks.json")
 note = bpy.data.texts.get("Credits and license") or bpy.data.texts.new("Credits and license")
 note.clear()

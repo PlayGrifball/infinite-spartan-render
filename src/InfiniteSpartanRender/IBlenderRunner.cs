@@ -80,7 +80,7 @@ public sealed class RenderOptions
     public int CourtMaxQueued { get; set; } = 2;
     public int CourtMaxUploads { get; set; } = 2;
     // Matches as Blender files (POST /matches): the scripts (match.py, pack.py and the recorder built from Grif's replay,
-    // record.cjs) and the Node that runs the recorder; how much one may be posted as, how many may wait, how long each of its
+    // record.mjs) and the Node that runs the recorder; how much one may be posted as, how many may wait, how long each of its
     // steps may take; and how long, and how many, finished files are kept (each is most of a GB).
     public string MatchScripts { get; set; } = "/app/blender/theater";
     public string NodePath { get; set; } = "node";
@@ -187,7 +187,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
     public Task RunObjectAsync(string name, string outputPath, CancellationToken cancellationToken)
         => RunBlenderAsync(options.Value.CourtScriptPath, $"{name}.json", JsonSerializer.Serialize(new { Object = name }), outputPath, null, name, null, Math.Max(1, options.Value.CourtTimeoutSeconds), cancellationToken);
 
-    // A match in three steps: what it is made of (its movement by the site's own replay scene, in Node), the movement as the
+    // A match in three steps, each run in its folder: what it is made of (its movement by the site's own replay scene, in Node), the movement as the
     // control rig has it, and all of it built into the map's file. On the device of the settings alone: only the lake's bed is drawn.
     public async Task RunMatchAsync(MatchJob match, string outputPath, CancellationToken cancellationToken)
     {
@@ -195,10 +195,10 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
         var (folder, blend) = match;
         var rig = Path.Combine(o.EkurAssets, "purp.blend");
         Task Step(string program, string made, params string[] arguments)
-            => RunProcessAsync(program, _ => arguments, made, null, "match", null, Math.Max(1, o.MatchTimeoutSeconds), RenderDevice.Parse(o.Device), cancellationToken);
-        await Step(o.NodePath, Path.Combine(folder, "match.json"), Path.Combine(o.MatchScripts, "record.cjs"), folder);
+            => RunProcessAsync(program, _ => arguments, made, null, "match", null, Math.Max(1, o.MatchTimeoutSeconds), RenderDevice.Parse(o.Device), cancellationToken, folder);
+        await Step(o.NodePath, Path.Combine(folder, "match.json"), Path.Combine(o.MatchScripts, "record.mjs"));
         string[] blender = ["-b", "--factory-startup", "--python-use-system-env", "--enable-autoexec"];
-        string[] Script(string name) => ["--python-exit-code", "3", "--python", Path.Combine(o.MatchScripts, name), "--", folder, rig];
+        string[] Script(string name) => ["--python-exit-code", "3", "--python", Path.Combine(o.MatchScripts, name), "--", rig];
         await Step(o.BlenderPath, Path.Combine(folder, "movement.npz"), [.. blender, .. Script("pack.py")]);
         await Step(o.BlenderPath, outputPath, [.. blender, blend, .. Script("match.py"), outputPath]);
     }
@@ -248,9 +248,10 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             return Arguments(scriptPath, loadoutPath, outputPath, morePictures);
         }, outputPath, morePictures, output, said, timeoutSeconds, device, cancellationToken);
 
-    // Runs a program, which has to write outputPath, in a work folder of its own (its HOME), which `arguments` may put files in.
+    // Runs a program, which has to write outputPath, in a work folder of its own (its HOME), which `arguments` may put files in;
+    // it is started in `folder`, or where the service is.
     private async Task RunProcessAsync(string program, Func<string, IEnumerable<string>> arguments, string outputPath, IReadOnlyDictionary<string, string>? morePictures,
-        string output, Action<string>? said, int timeoutSeconds, string device, CancellationToken cancellationToken)
+        string output, Action<string>? said, int timeoutSeconds, string device, CancellationToken cancellationToken, string? folder = null)
     {
         var o = options.Value;
         var work = Path.Combine(o.WorkDirectory, Guid.NewGuid().ToString("N"));
@@ -261,6 +262,7 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                WorkingDirectory = folder ?? "",
             };
             foreach (var arg in arguments(work))
                 start.ArgumentList.Add(arg);

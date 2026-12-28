@@ -125,33 +125,40 @@ def start_of(emitter, seed):
     return [start[0] + r * z, start[1] + r * across * math.cos(theta), start[2] + r * across * math.sin(theta)]
 
 
+def wandered(push, chance, share, alive, lifespan, game):
+    """What a particle's own acceleration has done to it so far: to its speed and to its place."""
+    (a1, a2), (b1, b2) = (wander_sums(phase, share) for phase in push["phases"])
+    once, twice = (a1 + (b1 - a1) * chance) * lifespan, (a2 + (b2 - a2) * chance) * lifespan * lifespan
+
+    def turned(steady, wandering):
+        return [sum((push["a"][j] * steady + (push["b"][j] - push["a"][j]) * wandering) * game[j][i] for j in range(3)) for i in range(3)]
+
+    return turned(alive, once), turned(alive * alive / 2, twice)
+
+
+def particle(system, emitter, seed, lifespan, alive, pull, game, shape_scale):
+    """Where a live particle is in the effect's frame, and the way it goes."""
+    start = [v * shape_scale for v in start_of(emitter, seed)]
+    tilt, turn = math.acos(1 - hashed(seed, 9) * (1 - math.cos(math.radians(emitter["angle"])))), hashed(seed, 10) * 2 * math.pi
+    way = (math.cos(tilt), math.sin(tilt) * math.cos(turn), math.sin(tilt) * math.sin(turn))
+    v0, k = value(system["speed"], 0, 0, seed, 11), value(system["drag"], 0, 0, seed, 12)
+    glide = (1 - math.exp(-k * alive)) / k if k > 1e-6 else alive
+    fall = alive / k - (1 - math.exp(-k * alive)) / (k * k) if k > 1e-6 else alive * alive / 2
+    push = system.get("acceleration")
+    faster, moved = wandered(push, hashed(seed, 13), alive / lifespan, alive, lifespan, game) if push else ((0, 0, 0), (0, 0, 0))
+    at = [start[i] + way[i] * v0 * glide - game[2][i] * pull * fall + moved[i] for i in range(3)]
+    return at, [way[i] * v0 * math.exp(-k * alive) - game[2][i] * pull * glide + faster[i] for i in range(3)]
+
+
 def particles(name, system, seconds, gravity, game, shape_scale, seed_of_all):
     """What is alive: (its place in the effect's frame, its age 0 to 1, its seconds, its seed, its emitter, the way it goes)."""
     longest, pull = max(system["lifespan"]["min"], system["lifespan"]["max"]), 0.5 * system["gravity"] * gravity
     for e, emitter in enumerate(system["emitters"]):
         for born, seed in births(name, system, emitter, e, seconds, longest, seed_of_all):
             lifespan, alive = value(system["lifespan"], 1, 0, seed, 1), seconds - born
-            if alive < 0 or alive >= lifespan:
-                continue
-            start = [v * shape_scale for v in start_of(emitter, seed)]
-            tilt, turn = math.acos(1 - hashed(seed, 9) * (1 - math.cos(math.radians(emitter["angle"])))), hashed(seed, 10) * 2 * math.pi
-            way = (math.cos(tilt), math.sin(tilt) * math.cos(turn), math.sin(tilt) * math.sin(turn))
-            v0, k = value(system["speed"], 0, 0, seed, 11), value(system["drag"], 0, 0, seed, 12)
-            glide = (1 - math.exp(-k * alive)) / k if k > 1e-6 else alive
-            fall = alive / k - (1 - math.exp(-k * alive)) / (k * k) if k > 1e-6 else alive * alive / 2
-            faster, moved = (0, 0, 0), (0, 0, 0)
-            push = system.get("acceleration")
-            if push:
-                mixed = hashed(seed, 13)
-                (a1, a2), (b1, b2) = (wander_sums(phase, alive / lifespan) for phase in push["phases"])
-                once, twice = (a1 + (b1 - a1) * mixed) * lifespan, (a2 + (b2 - a2) * mixed) * lifespan * lifespan
-                turned = lambda steady, wandering: [
-                    sum((push["a"][j] * steady + (push["b"][j] - push["a"][j]) * wandering) * game[j][i] for j in range(3)) for i in range(3)
-                ]
-                faster, moved = turned(alive, once), turned(alive * alive / 2, twice)
-            at = [start[i] + way[i] * v0 * glide - game[2][i] * pull * fall + moved[i] for i in range(3)]
-            goes = [way[i] * v0 * math.exp(-k * alive) - game[2][i] * pull * glide + faster[i] for i in range(3)]
-            yield at, alive / lifespan, alive, seed, e, goes
+            if 0 <= alive < lifespan:
+                at, goes = particle(system, emitter, seed, lifespan, alive, pull, game, shape_scale)
+                yield at, alive / lifespan, alive, seed, e, goes
 
 
 def fade_at(fades, distance):
@@ -179,40 +186,43 @@ def frame_of(placed):
     return [in_blender(v) for v in (up, across, third)], game
 
 
+def is_solid(o):
+    """Whether something of the map's stops the eye: not what is ours, the sky, hidden or seen through."""
+    if o.type != "MESH" or "match" in o or o.name.startswith("Sky") or o.hide_render or o.name not in bpy.context.view_layer.objects:
+        return False
+    return not any(m and m.surface_render_method == "BLENDED" for m in o.data.materials)
+
+
+def reaches(o, origin, reach):
+    """Whether the box round something comes within so far of a place."""
+    box = [o.matrix_world @ Vector(c) for c in o.bound_box]
+    return all(min(b[i] for b in box) <= origin[i] + reach and max(b[i] for b in box) >= origin[i] - reach for i in range(3))
+
+
+def triangles_near(o, origin, reach):
+    """A piece's triangles within so far of a place, in the world: their corners' places, and which three each has."""
+    mesh = o.data
+    mesh.calc_loop_triangles()
+    co, tri = numpy.empty(len(mesh.vertices) * 3, numpy.float32), numpy.empty(len(mesh.loop_triangles) * 3, numpy.int32)
+    mesh.vertices.foreach_get("co", co)
+    mesh.loop_triangles.foreach_get("vertices", tri)
+    m = numpy.array(o.matrix_world)
+    co, tri = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3], tri.reshape(-1, 3)
+    tri = tri[(numpy.abs(co[tri].mean(axis=1) - numpy.array(origin)) < reach).all(axis=1)]
+    used, tri = numpy.unique(tri, return_inverse=True)
+    return co[used], tri.reshape(-1, 3)
+
+
 def solid_near(o, origin, reach):
     """What stands round an effect, for looking how close it is behind a sprite."""
     key = ("solid", o["effect"])
     if key not in KEPT:
         points, corners = [], []
-        for other in bpy.data.objects:
-            if (
-                other.type != "MESH"
-                or "match" in other
-                or other.name.startswith("Sky")
-                or other.name not in bpy.context.view_layer.objects
-                or other.hide_render
-            ):
-                continue
-            if any(m and m.surface_render_method == "BLENDED" for m in other.data.materials):
-                continue
-            box = [other.matrix_world @ Vector(c) for c in other.bound_box]
-            if any(min(b[i] for b in box) > origin[i] + reach or max(b[i] for b in box) < origin[i] - reach for i in range(3)):
-                continue
-            mesh = other.data
-            mesh.calc_loop_triangles()
-            co = numpy.empty(len(mesh.vertices) * 3, numpy.float32)
-            mesh.vertices.foreach_get("co", co)
-            tri = numpy.empty(len(mesh.loop_triangles) * 3, numpy.int32)
-            mesh.loop_triangles.foreach_get("vertices", tri)
-            m = numpy.array(other.matrix_world)
-            co = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
-            tri = tri.reshape(-1, 3)
-            near = (numpy.abs(co[tri].mean(axis=1) - numpy.array(origin)) < reach).all(axis=1)
-            tri = tri[near]
+        for other in (other for other in bpy.data.objects if is_solid(other) and reaches(other, origin, reach)):
+            co, tri = triangles_near(other, origin, reach)
             if len(tri):
-                used, tri = numpy.unique(tri, return_inverse=True)
-                corners.append(tri.reshape(-1, 3) + sum(map(len, points)))
-                points.append(co[used])
+                corners.append(tri + sum(map(len, points)))
+                points.append(co)
         KEPT[key] = BVHTree.FromPolygons(numpy.concatenate(points).tolist(), numpy.concatenate(corners).tolist(), all_triangles=True) if points else None
     return KEPT[key]
 
@@ -226,6 +236,53 @@ def room(tree, eye, place, range_):
     return 4.0 if hit is None else max(-12.0, min(4.0, (hit - away) / range_))
 
 
+class Squares:
+    """The corners of an effect's squares as they are filled in, and all that Blender's mesh of them has at each."""
+
+    def __init__(self, most, origin):
+        n = most * EACH
+        self.most, self.count = most, 0
+        self.corners, self.uvs, self.nexts = numpy.zeros((n, 3), numpy.float32), numpy.zeros((n, 2), numpy.float32), numpy.zeros((n, 2), numpy.float32)
+        self.tints, self.extra = numpy.zeros((n, 4), numpy.float32), numpy.zeros((n, 3), numpy.float32)
+        self.corners[:] = origin
+
+    def put(self, mesh):
+        mesh.vertices.foreach_set("co", self.corners.ravel())
+        # The pictures' places go by face corner, all else by point
+        loops = KEPT.setdefault(("loops", self.most), (numpy.arange(self.most)[:, None] * EACH + numpy.array(CORNERS)).ravel())
+        mesh.uv_layers["now"].data.foreach_set("uv", self.uvs[loops].ravel())
+        mesh.uv_layers["next"].data.foreach_set("uv", self.nexts[loops].ravel())
+        mesh.attributes["tint"].data.foreach_set("color", self.tints.ravel())
+        mesh.attributes["extra"].data.foreach_set("vector", self.extra.ravel())
+        mesh.update()
+
+
+def shades(system, colour, age, seed):
+    """A particle's own color: the system's tint by chance, the place's color, and how bright it is."""
+    light, tint = value(system["intensity"], 1, age, seed, 26), system.get("tint")
+    if not tint:
+        return [c * light for c in colour]
+    shade = hashed(seed, 23)
+    return [(a + (b - a) * shade) * c * light for a, b, c in zip(tint["a"], tint["b"], colour)]
+
+
+def spread(system, axes, goes, toward, flat, seed, alive):
+    """Which way a sprite's right and up are."""
+    if system.get("billboard") == "velocity":
+        ahead = (axes[0] * goes[0] + axes[1] * goes[1] + axes[2] * goes[2]).normalized()
+        return -ahead, ahead.cross(toward).normalized()
+    # Flat to the picture, as the game's: turned to the eye instead, a large one up close leans into the rock behind it
+    right, upward = flat
+    a = (value(system.get("rotation"), 0, 0, seed, 24) + value(system.get("rotationRate"), 0, 0, seed, 25) * alive) * 2 * math.pi
+    return right * math.cos(a) + upward * math.sin(a), upward * math.cos(a) - right * math.sin(a)
+
+
+def picture_place(picture, frame):
+    """Where a frame of a picture's sheet lies on it, for each corner of a square."""
+    column, row = frame % picture["columns"], frame // picture["columns"]
+    return numpy.stack([(column + (GRID_X + 1) / 2) / picture["columns"], 1 - (row + (1 - GRID_Y) / 2) / picture["rows"]], axis=1)
+
+
 def quads(o, facts, seconds, eye, flat):
     """The live particles of one placed effect as squares that face the eye."""
     placed = facts["placed"][o["effect"]]
@@ -233,69 +290,41 @@ def quads(o, facts, seconds, eye, flat):
     picture = facts["pictures"][system["picture"]]
     axes, game = frame_of(placed)
     origin, sized = in_blender(placed["position"]), unit * placed["fxScale"]
-    most = o["most"]
-    corners, uvs, nexts, tints, extra = (
-        numpy.zeros((most * EACH, 3), numpy.float32),
-        numpy.zeros((most * EACH, 2), numpy.float32),
-        numpy.zeros((most * EACH, 2), numpy.float32),
-        numpy.zeros((most * EACH, 4), numpy.float32),
-        numpy.zeros((most * EACH, 3), numpy.float32),
-    )
-    corners[:] = origin
-    range_ = system.get("depthFade", 0) * sized
-    count = 0
-    if (eye - origin).length / unit <= system["lodDropDistance"]:
-        colour = placed["primary"] if system["color"] == "primary" else placed["secondary"]
-        for at, age, alive, seed, e, goes in particles(
-            o["effect"], system, seconds, facts["gravity"], game, placed["fxScale"], hashed(facts["seed"], o["effect"]) * 4294967296
-        ):
-            if count >= most:
-                break
-            where = origin + (axes[0] * at[0] + axes[1] * at[1] + axes[2] * at[2]) * unit
-            size = value(system.get("size"), 1, age, seed, 20) * value(system["emitters"][e].get("scale") or system.get("scale"), 1, age, seed, 21) * sized
-            alpha = value(system.get("alpha"), 1, age, seed, 22) * system.get("alpha2", 1) * fade_at(system["fades"], (where - eye).length / unit)
-            if alpha <= 0 or size <= 0:
-                continue
-            tint = system.get("tint")
-            shade, light = hashed(seed, 23) if tint else 0, value(system["intensity"], 1, age, seed, 26)
-            rgb = [((tint["a"][i] + (tint["b"][i] - tint["a"][i]) * shade) if tint else 1) * colour[i] * light for i in range(3)]
-            toward = (eye - where).normalized()
-            if system.get("billboard") == "velocity":
-                ahead = (axes[0] * goes[0] + axes[1] * goes[1] + axes[2] * goes[2]).normalized()
-                right, upward = -ahead, ahead.cross(toward).normalized()
-            else:
-                # Flat to the picture, as the game's: turned to the eye instead, a large one up close leans into the rock behind it
-                right, upward = flat
-                a = (value(system.get("rotation"), 0, 0, seed, 24) + value(system.get("rotationRate"), 0, 0, seed, 25) * alive) * 2 * math.pi
-                right, upward = right * math.cos(a) + upward * math.sin(a), upward * math.cos(a) - right * math.sin(a)
-            wide, high = size * system.get("scaleX", 1), size * system.get("scaleY", 1)
-            phase = value(system["frameIndex"], 0, age, seed, 27) + value(system["animationRate"], 0, age, seed, 28) * alive
-            p = (phase - math.floor(phase)) * system["frames"]
-            f = math.floor(p)
-            # (from far off no one sees where a sprite ends at a rock)
-            tree = solid_near(o, origin, 40.0) if range_ > 0 and system.get("billboard") != "velocity" and (eye - origin).length < SOFT_WITHIN else None
-            own = slice(count * EACH, (count + 1) * EACH)
-            corners[own] = numpy.array(where) + numpy.outer(GRID_X * wide, right) + numpy.outer(GRID_Y * high, upward)
-            for frame, into in ((f, uvs), (f + 1, nexts)):
-                frame %= system["frames"]
-                into[own, 0] = (frame % picture["columns"] + (GRID_X + 1) / 2) / picture["columns"]
-                into[own, 1] = 1 - (frame // picture["columns"] + (1 - GRID_Y) / 2) / picture["rows"]
-            tints[count * EACH : (count + 1) * EACH] = (*rgb, alpha)
-            extra[count * EACH : (count + 1) * EACH] = (p - f, max(value(system.get("alphaWhite"), 1, age, seed, 29), 1e-3), 1)
-            if tree:
-                for i in range(count * EACH, (count + 1) * EACH):
-                    extra[i, 2] = room(tree, eye, Vector(corners[i]), range_)
-            count += 1
-    mesh = o.data
-    mesh.vertices.foreach_set("co", corners.ravel())
-    # The pictures' places go by face corner, all else by point
-    loops = KEPT.setdefault(("loops", most), (numpy.arange(most)[:, None] * EACH + numpy.array(CORNERS)).ravel())
-    mesh.uv_layers["now"].data.foreach_set("uv", uvs[loops].ravel())
-    mesh.uv_layers["next"].data.foreach_set("uv", nexts[loops].ravel())
-    mesh.attributes["tint"].data.foreach_set("color", tints.ravel())
-    mesh.attributes["extra"].data.foreach_set("vector", extra.ravel())
-    mesh.update()
-    return count
+    made, far = Squares(o["most"], origin), (eye - origin).length
+    if far / unit > system["lodDropDistance"]:
+        made.put(o.data)
+        return 0
+    range_, colour = system.get("depthFade", 0) * sized, placed["primary"] if system["color"] == "primary" else placed["secondary"]
+    # (from far off no one sees where a sprite ends at a rock)
+    tree = solid_near(o, origin, 40.0) if range_ > 0 and system.get("billboard") != "velocity" and far < SOFT_WITHIN else None
+    every = particles(o["effect"], system, seconds, facts["gravity"], game, placed["fxScale"], hashed(facts["seed"], o["effect"]) * 4294967296)
+    for at, age, alive, seed, e, goes in every:
+        if made.count >= made.most:
+            break
+        where = origin + (axes[0] * at[0] + axes[1] * at[1] + axes[2] * at[2]) * unit
+        size = value(system.get("size"), 1, age, seed, 20) * value(system["emitters"][e].get("scale") or system.get("scale"), 1, age, seed, 21) * sized
+        alpha = value(system.get("alpha"), 1, age, seed, 22) * system.get("alpha2", 1) * fade_at(system["fades"], (where - eye).length / unit)
+        if alpha <= 0 or size <= 0:
+            continue
+        right, upward = spread(system, axes, goes, (eye - where).normalized(), flat, seed, alive)
+        phase = value(system["frameIndex"], 0, age, seed, 27) + value(system["animationRate"], 0, age, seed, 28) * alive
+        p = (phase - math.floor(phase)) * system["frames"]
+        f, own = math.floor(p), slice(made.count * EACH, (made.count + 1) * EACH)
+        made.corners[own] = (
+            numpy.array(where) + numpy.outer(GRID_X * size * system.get("scaleX", 1), right) + numpy.outer(GRID_Y * size * system.get("scaleY", 1), upward)
+        )
+        made.uvs[own], made.nexts[own] = picture_place(picture, f % system["frames"]), picture_place(picture, (f + 1) % system["frames"])
+        made.tints[own] = (*shades(system, colour, age, seed), alpha)
+        made.extra[own] = (p - f, max(value(system.get("alphaWhite"), 1, age, seed, 29), 1e-3), 1)
+        if tree:
+            made.extra[own, 2] = [room(tree, eye, Vector(corner), range_) for corner in made.corners[own]]
+        made.count += 1
+    made.put(o.data)
+    return made.count
+
+
+# A square's corners, round
+SQUARE = ((-1, -1), (1, -1), (1, 1), (-1, 1))
 
 
 # The two beams from the towers: a ball that climbs, streaks that fall behind it, its sparks, haze and glows, 4 seconds on and 4 off (a port of Grif's gameBeams.ts)
@@ -319,6 +348,17 @@ def rate_births(rate, main):
     return KEPT[key]
 
 
+def streak(system, emitter, e, cycle, n, late, alive, loop):
+    """A streak alive: (how far up it is, across, its age 0 to 1, its seconds, its chance, its emitter); None when it is not."""
+    lifespan = function(system["lifespan"], 0, hashed(cycle, e, n, 2))
+    if alive < 0 or alive >= lifespan:
+        return None
+    v0, drag = function(system["speed"], 0, hashed(cycle, e, n, 1)) if "speed" in system else 0, system.get("drag", 0)
+    fell = v0 / drag * (1 - math.exp(-drag * alive)) if drag > 0 else v0 * alive
+    low, high = system["path"]
+    return low + (high - low) * late / loop["main"] + fell, (0, 0), alive / lifespan, alive, hashed(cycle, e, n), e
+
+
 def streaks(system, seconds, loop):
     period, (cycle_now, *_), out = loop["main"] + loop["delay"], beam_time(seconds, loop), []
     for cycle in (cycle_now - 1, cycle_now):
@@ -326,66 +366,51 @@ def streaks(system, seconds, loop):
         for e, emitter in enumerate(system["emitters"]):
             if "rate" not in emitter:
                 continue
-            born = [(-k, 0.0) for k in range(1, emitter.get("count", 0) + 1)] + [
-                (i + 1, t) for i, t in enumerate(rate_births(emitter["rate"], loop["main"])) if start + t <= seconds
-            ]
-            for n, t in born:
-                lifespan, alive = function(system["lifespan"], 0, hashed(cycle, e, n, 2)), seconds - (start + t)
-                if alive < 0 or alive >= lifespan:
-                    continue
-                v0, drag = function(system["speed"], 0, hashed(cycle, e, n, 1)) if "speed" in system else 0, system.get("drag", 0)
-                fell = v0 / drag * (1 - math.exp(-drag * alive)) if drag > 0 else v0 * alive
-                out.append(
-                    (
-                        system["path"][0] + (system["path"][1] - system["path"][0]) * t / loop["main"] + fell,
-                        (0, 0),
-                        alive / lifespan,
-                        alive,
-                        hashed(cycle, e, n),
-                        e,
-                    )
-                )
+            born = [(-k, 0.0) for k in range(1, emitter.get("count", 0) + 1)] + list(enumerate(rate_births(emitter["rate"], loop["main"]), 1))
+            out += [streak(system, emitter, e, cycle, n, late, seconds - (start + late), loop) for n, late in born]
+    return [one for one in out if one]
+
+
+def climbers(system, emitter, e, cycle, alive, loop):
+    """The sprites that come with a cycle and climb with it."""
+    (low, high), out = system["path"], []
+    for n in range(emitter["count"]):
+        chance = hashed(cycle, e, n)
+        lifespan = function(system["lifespan"], 0, chance)
+        if 0 <= alive < lifespan:
+            out.append((low + (high - low) * min(1, alive / loop["main"]), (0, 0), alive / lifespan, alive, chance, e))
+    return out
+
+
+def left_behind(system, emitter, e, cycle, since, loop):
+    """The sprites an emitter leaves along its way up."""
+    (low, high), out = system["path"], []
+    total = math.floor(abs(high - low) * emitter["perUnit"])
+    spray = system.get("spray") or {"radius": 0, "angle": 0}
+    for n in range(total):
+        alive = since - n / total * loop["main"]
+        if alive < 0:
+            break
+        lifespan = function(system["lifespan"], 0, hashed(cycle, e, n, 1))
+        if alive >= lifespan:
+            continue
+        speed = function(system["speed"], 0, hashed(cycle, e, n, 2)) if "speed" in system else 0
+        r, at = spray["radius"] * math.sqrt(hashed(cycle, e, n, 3)), hashed(cycle, e, n, 4) * 2 * math.pi
+        tilt, turn, travel = math.radians(hashed(cycle, e, n, 5) * spray["angle"]), hashed(cycle, e, n, 6) * 2 * math.pi, speed * alive
+        across = (r * math.cos(at) + math.sin(tilt) * math.cos(turn) * travel, r * math.sin(at) + math.sin(tilt) * math.sin(turn) * travel)
+        out.append((low + (high - low) * n / total + math.cos(tilt) * travel, across, alive / lifespan, alive, hashed(cycle, e, n), e))
     return out
 
 
 def sprites(system, seconds, loop):
     period, (cycle_now, *_), out, (low, high) = loop["main"] + loop["delay"], beam_time(seconds, loop), [], system["path"]
     for cycle in (cycle_now - 1, cycle_now):
-        start = cycle * period
+        since = seconds - cycle * period
         for e, emitter in enumerate(system["emitters"]):
             if emitter.get("count"):
-                for n in range(emitter["count"]):
-                    chance, alive = hashed(cycle, e, n), seconds - start
-                    lifespan = function(system["lifespan"], 0, chance)
-                    if 0 <= alive < lifespan:
-                        out.append((low + (high - low) * min(1, alive / loop["main"]), (0, 0), alive / lifespan, alive, chance, e))
-                continue
-            if not emitter.get("perUnit") or high == low:
-                continue
-            total = math.floor(abs(high - low) * emitter["perUnit"])
-            for n in range(total):
-                alive = seconds - (start + n / total * loop["main"])
-                if alive < 0:
-                    break
-                lifespan = function(system["lifespan"], 0, hashed(cycle, e, n, 1))
-                if alive >= lifespan:
-                    continue
-                speed, spray = (
-                    function(system["speed"], 0, hashed(cycle, e, n, 2)) if "speed" in system else 0,
-                    system.get("spray") or {"radius": 0, "angle": 0},
-                )
-                r, at = spray["radius"] * math.sqrt(hashed(cycle, e, n, 3)), hashed(cycle, e, n, 4) * 2 * math.pi
-                tilt, turn, travel = math.radians(hashed(cycle, e, n, 5) * spray["angle"]), hashed(cycle, e, n, 6) * 2 * math.pi, speed * alive
-                out.append(
-                    (
-                        low + (high - low) * n / total + math.cos(tilt) * travel,
-                        (r * math.cos(at) + math.sin(tilt) * math.cos(turn) * travel, r * math.sin(at) + math.sin(tilt) * math.sin(turn) * travel),
-                        alive / lifespan,
-                        alive,
-                        hashed(cycle, e, n),
-                        e,
-                    )
-                )
+                out += climbers(system, emitter, e, cycle, since, loop)
+            elif emitter.get("perUnit") and high != low:
+                out += left_behind(system, emitter, e, cycle, since, loop)
     return out
 
 
@@ -461,70 +486,104 @@ def beam_fade(system, origin, place, camera, unit, drop):
     return min(1, max(0, (depth - f["nearCutoff"]) / f["nearRange"])) * min(1, max(0, (f["farCutoff"] - depth) / f["farRange"]))
 
 
-def beam_squares(o, facts, seconds, camera):
-    beam = facts["beam"]
-    system, beacon, unit = next(s for s in beam["systems"] if s["name"] == o["system"]), facts["beacons"][o["beacon"]], beam["unitMeters"]
-    eye, origin, up = camera.matrix_world.translation, in_blender(beacon["position"]), in_blender(beacon["up"]).normalized()
-    # (the site's own sides of the up, in the file's axes)
-    fup = Vector(beacon["up"]).normalized()
-    fside = fup.cross(Vector((0, 1, 0)) if abs(fup.y) < 0.99 else Vector((1, 0, 0))).normalized()
-    side, other = in_blender(fside), in_blender(fup.cross(fside))
-    most, age = o["most"], beam_time(seconds, beam["loop"])[3]
-    corners, tints, extra = (
-        numpy.tile(numpy.float32(origin), (most * 4, 1)),
-        numpy.zeros((most * 4, 4), numpy.float32),
-        numpy.zeros((most * 4, 3), numpy.float32),
-    )
-    column = system.get("billboard") == "velocity"
-    of = lambda name, otherwise, a, c: function(system[name], a, c, age) if name in system else otherwise
-    _, _, wide, high = system.get("sprite") or (-1, -1, 2, 2)
-    view = camera.matrix_world.to_quaternion()
-    if any(e.get("perUnit") for e in system["emitters"]) and system["billboard"] == "camera":
-        live = shed(system, seconds, beam["loop"])[:most]
-        a, chance, count = live[:, 3], live[:, 4], len(live)
-        if count:
-            all_of = lambda name, otherwise: function_all(system[name], a, chance, age) if name in system else numpy.full(count, otherwise, float)
-            size = all_of("size", 1) * all_of("scale", 1) * unit
-            w, h = size * all_of("scaleX", 1) * wide / 2, size * all_of("scaleY", 1) * high / 2
-            turns = system.get("rotation", 0)
-            turns = (function_all(turns, a, chance, age) if isinstance(turns, dict) else numpy.full(count, turns, float)) * 2 * math.pi
-            X, Y = numpy.array(view @ Vector((1, 0, 0))), numpy.array(view @ Vector((0, 1, 0)))
-            c, s = numpy.cos(turns)[:, None], numpy.sin(turns)[:, None]
-            right, upward = (X * c + Y * s) * w[:, None], (Y * c - X * s) * h[:, None]
-            at = numpy.array(origin) + (numpy.outer(live[:, 0], up) + numpy.outer(live[:, 1], side) + numpy.outer(live[:, 2], other)) * unit
-            for j, (x, y) in enumerate(((-1, -1), (1, -1), (1, 1), (-1, 1))):
-                corners[j : count * 4 : 4] = at + right * x + upward * y
-            colours = numpy.array([beam["colors"].get(e["color"], (1, 1, 1)) for e in system["emitters"]])[live[:, 5].astype(int)]
-            drop = beam.get("lodDrop")
-            shown = numpy.clip(all_of("alpha", 1), 0, 1) * (0.0 if drop and (eye - origin).length > drop * unit else 1.0)
-            tints[: count * 4] = numpy.repeat(numpy.concatenate([colours * all_of("intensity", 1)[:, None], shown[:, None]], axis=1), 4, axis=0)
-        most = 0
-    for i, (rise, across, a, alive, chance, e) in enumerate((streaks if column else sprites)(system, seconds, beam["loop"])[:most] if most else ()):
-        at = origin + (up * rise + side * across[0] + other * across[1]) * unit
-        size = of("size", 1, a, chance) * (1 if column else of("scale", 1, a, chance))
-        w, h = size * of("scaleX", 1, a, chance) * wide / 2 * unit, size * of("scaleY", 1, a, chance) * high / 2 * unit
-        if column:
-            right = -up
-            upward, turns = right.cross((eye - at).normalized()).normalized(), 0.5
-        else:
-            right, upward = (side, other) if system["billboard"] == "marker" else (view @ Vector((1, 0, 0)), view @ Vector((0, 1, 0)))
-            turns = system.get("rotation", 0)
-            turns = function(turns, a, chance, age) if isinstance(turns, dict) else turns
-        c, s = math.cos(turns * 2 * math.pi), math.sin(turns * 2 * math.pi)
-        right, upward = right * c + upward * s, upward * c - right * s
-        for j, (x, y) in enumerate(((-1, -1), (1, -1), (1, 1), (-1, 1))):
-            corners[i * 4 + j] = at + right * (x * w) + upward * (y * h)
-        light = of("intensity", 1, a, chance)
-        shown = min(1, max(0, of("alpha", 1, a, chance) * (of("alpha2", 1, a, chance) if column else 1))) * beam_fade(
-            system, origin, at, camera, unit, beam.get("lodDrop")
+class BeamSquares:
+    """A beam's squares at one moment: where they are, and what Blender's mesh of them has at each corner."""
+
+    def __init__(self, o, facts, seconds, camera):
+        beam, beacon = facts["beam"], facts["beacons"][o["beacon"]]
+        self.beam, self.system, self.unit, self.camera = beam, next(s for s in beam["systems"] if s["name"] == o["system"]), beam["unitMeters"], camera
+        self.eye, self.view = camera.matrix_world.translation, camera.matrix_world.to_quaternion()
+        self.origin, self.up = in_blender(beacon["position"]), in_blender(beacon["up"]).normalized()
+        # (the site's own sides of the up, in the file's axes)
+        up = Vector(beacon["up"]).normalized()
+        side = up.cross(Vector((0, 1, 0)) if abs(up.y) < 0.99 else Vector((1, 0, 0))).normalized()
+        self.side, self.other = in_blender(side), in_blender(up.cross(side))
+        self.seconds, self.age, self.most = seconds, beam_time(seconds, beam["loop"])[3], o["most"]
+        self.wide, self.high = (self.system.get("sprite") or (-1, -1, 2, 2))[2:]
+        n = self.most * 4
+        self.corners, self.tints, self.extra = (
+            numpy.tile(numpy.float32(self.origin), (n, 1)),
+            numpy.zeros((n, 4), numpy.float32),
+            numpy.zeros((n, 3), numpy.float32),
         )
-        tints[i * 4 : i * 4 + 4] = (*(v * light for v in beam["colors"].get(system["emitters"][e]["color"], (1, 1, 1))), shown)
-        extra[i * 4 : i * 4 + 4] = (alive, chance, 0)
-    mesh = o.data
-    mesh.vertices.foreach_set("co", corners.ravel())
-    mesh.attributes["tint"].data.foreach_set("color", tints.ravel())
-    mesh.attributes["extra"].data.foreach_set("vector", extra.ravel())
-    mesh.update()
+
+    def of(self, name, otherwise, a, chance):
+        return function(self.system[name], a, chance, self.age) if name in self.system else otherwise
+
+    def color(self, e):
+        return self.beam["colors"].get(self.system["emitters"][e]["color"], (1, 1, 1))
+
+    def dropped(self):
+        drop = self.beam.get("lodDrop")
+        return bool(drop) and (self.eye - self.origin).length > drop * self.unit
+
+    def sparks(self):
+        """The many that an emitter sheds along its way, all at once."""
+        system, unit = self.system, self.unit
+        live = shed(system, self.seconds, self.beam["loop"])[: self.most]
+        a, chance, count = live[:, 3], live[:, 4], len(live)
+        if not count:
+            return
+
+        def of(name, otherwise):
+            return function_all(system[name], a, chance, self.age) if name in system else numpy.full(count, otherwise, float)
+
+        size = of("size", 1) * of("scale", 1) * unit
+        w, h = size * of("scaleX", 1) * self.wide / 2, size * of("scaleY", 1) * self.high / 2
+        turns = system.get("rotation", 0)
+        turns = (function_all(turns, a, chance, self.age) if isinstance(turns, dict) else numpy.full(count, turns, float)) * 2 * math.pi
+        X, Y = numpy.array(self.view @ Vector((1, 0, 0))), numpy.array(self.view @ Vector((0, 1, 0)))
+        c, s = numpy.cos(turns)[:, None], numpy.sin(turns)[:, None]
+        right, upward = (X * c + Y * s) * w[:, None], (Y * c - X * s) * h[:, None]
+        at = numpy.array(self.origin) + (numpy.outer(live[:, 0], self.up) + numpy.outer(live[:, 1], self.side) + numpy.outer(live[:, 2], self.other)) * unit
+        for j, (x, y) in enumerate(SQUARE):
+            self.corners[j : count * 4 : 4] = at + right * x + upward * y
+        colours = numpy.array([self.color(e) for e in range(len(system["emitters"]))])[live[:, 5].astype(int)]
+        shown = numpy.clip(of("alpha", 1), 0, 1) * (0.0 if self.dropped() else 1.0)
+        self.tints[: count * 4] = numpy.repeat(numpy.concatenate([colours * of("intensity", 1)[:, None], shown[:, None]], axis=1), 4, axis=0)
+
+    def spread(self, at, a, chance, column):
+        """Which way a square's right and up are."""
+        if column:
+            right = -self.up
+            upward, turns = right.cross((self.eye - at).normalized()).normalized(), 0.5
+        else:
+            right, upward = (self.side, self.other) if self.system["billboard"] == "marker" else (self.view @ Vector((1, 0, 0)), self.view @ Vector((0, 1, 0)))
+            turns = self.system.get("rotation", 0)
+            turns = function(turns, a, chance, self.age) if isinstance(turns, dict) else turns
+        c, s = math.cos(turns * 2 * math.pi), math.sin(turns * 2 * math.pi)
+        return right * c + upward * s, upward * c - right * s
+
+    def square(self, i, one, column):
+        """One streak or sprite."""
+        rise, across, a, alive, chance, e = one
+        unit, of = self.unit, self.of
+        at = self.origin + (self.up * rise + self.side * across[0] + self.other * across[1]) * unit
+        size = of("size", 1, a, chance) * (1 if column else of("scale", 1, a, chance))
+        w, h = size * of("scaleX", 1, a, chance) * self.wide / 2 * unit, size * of("scaleY", 1, a, chance) * self.high / 2 * unit
+        right, upward = self.spread(at, a, chance, column)
+        own = slice(i * 4, i * 4 + 4)
+        self.corners[own] = [at + right * (x * w) + upward * (y * h) for x, y in SQUARE]
+        light, solid = of("intensity", 1, a, chance), of("alpha", 1, a, chance) * (of("alpha2", 1, a, chance) if column else 1)
+        shown = min(1, max(0, solid)) * beam_fade(self.system, self.origin, at, self.camera, unit, self.beam.get("lodDrop"))
+        self.tints[own], self.extra[own] = (*(v * light for v in self.color(e)), shown), (alive, chance, 0)
+
+    def put(self, mesh):
+        mesh.vertices.foreach_set("co", self.corners.ravel())
+        mesh.attributes["tint"].data.foreach_set("color", self.tints.ravel())
+        mesh.attributes["extra"].data.foreach_set("vector", self.extra.ravel())
+        mesh.update()
+
+
+def beam_squares(o, facts, seconds, camera):
+    made = BeamSquares(o, facts, seconds, camera)
+    system, column = made.system, made.system.get("billboard") == "velocity"
+    if any(e.get("perUnit") for e in system["emitters"]) and system["billboard"] == "camera":
+        made.sparks()
+    else:
+        for i, one in enumerate((streaks if column else sprites)(system, seconds, made.beam["loop"])[: made.most]):
+            made.square(i, one, column)
+    made.put(o.data)
 
 
 def beam_ball(o, facts, seconds, camera):
@@ -572,11 +631,19 @@ def only_watched():
     return any(w.screen.is_animation_playing for w in windows)
 
 
+def watched(o, facts, scene):
+    """Whether an effect or a beam is near enough and in the picture."""
+    if "effect" in o:
+        placed = facts["placed"][o["effect"]]
+        reach, place = facts["systems"][placed["effect"]]["lodDropDistance"] * facts["unit"], in_blender(placed["position"])
+        return (place - scene.camera.matrix_world.translation).length <= reach and in_view(scene, place, 60.0)
+    half = facts["beam"]["rise"] * facts["beam"]["unitMeters"] / 2
+    return in_view(scene, in_blender(facts["beacons"][o["beacon"]]["position"]) + Vector((0, 0, half)), half + 15)
+
+
 @persistent
 def on_effects(scene, *_):
-    if only_watched() and scene.frame_current % 3:
-        return
-    if "Effects" not in bpy.data.collections or not scene.camera:
+    if (only_watched() and scene.frame_current % 3) or "Effects" not in bpy.data.collections or not scene.camera:
         return
     home = bpy.data.collections["Effects"]
     if "facts" not in KEPT:
@@ -586,27 +653,15 @@ def on_effects(scene, *_):
     flat = (turned.col[0].copy(), turned.col[1].copy())
     seconds = (facts.get("first", 1888) + 2 * (scene.frame_current - 1)) / 60
     shown = KEPT.setdefault("shown", {})
-    for o in home.objects:
-        if "effect" in o:
-            placed = facts["placed"][o["effect"]]
-            reach = facts["systems"][placed["effect"]]["lodDropDistance"] * facts["unit"]
-            on = (in_blender(placed["position"]) - eye).length <= reach and in_view(scene, in_blender(placed["position"]), 60.0)
-        elif "beacon" in o:
-            beam = facts["beam"]
-            foot = in_blender(facts["beacons"][o["beacon"]]["position"])
-            middle, half = foot + Vector((0, 0, beam["rise"] * beam["unitMeters"] / 2)), beam["rise"] * beam["unitMeters"] / 2 + 15
-            on = in_view(scene, middle, half)
-        else:
-            continue
+    for o in [o for o in home.objects if "effect" in o or "beacon" in o]:
         # Out of the picture nothing of it is worked out: only its going out of it is
+        on = watched(o, facts, scene)
         if shown.get(o.name) != on:
             shown[o.name] = on
             o.hide_viewport = o.hide_render = not on
-        if not on:
-            continue
-        if "effect" in o:
+        if on and "effect" in o:
             quads(o, facts, seconds, eye, flat)
-        else:
+        elif on:
             (beam_ball if o["ball"] else beam_squares)(o, facts, seconds, scene.camera)
 
 

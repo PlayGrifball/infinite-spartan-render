@@ -14,6 +14,14 @@ SEEN, EACH_FRAME = {}, 1
 RAYS = 0.07
 
 
+def lets_through(o):
+    """Whether the eye's ray goes on past something, and whether it counts as a pane of glass."""
+    kind, materials = o.get("match", "") if o else "", [s.material for s in o.material_slots if s.material] if o else []
+    water = any("own share" in m.node_tree.nodes for m in materials)
+    past = kind.startswith(("effect", "beam", "ballr")) or water or any(m.surface_render_method == "BLENDED" or "hardlight" in m.name for m in materials)
+    return past, past and not kind and not water
+
+
 def through(scene, depsgraph, at, way, far=20000.0):
     """The first solid thing a ray meets, past glass, light and water: (place, normal) or None."""
     panes = 0
@@ -21,15 +29,10 @@ def through(scene, depsgraph, at, way, far=20000.0):
         hit, place, normal, _, o, _ = scene.ray_cast(depsgraph, at, way, distance=far)
         if not hit:
             return None, panes
-        kind = o.get("match", "") if o else ""
-        slots = o.material_slots if o else ()
-        if kind.startswith(("effect", "beam", "ballr")) or any(
-            s.material and (s.material.surface_render_method == "BLENDED" or "hardlight" in s.material.name or "own share" in s.material.node_tree.nodes)
-            for s in slots
-        ):
-            at, panes = place + way * 0.02, panes + (0 if kind or any(s.material and "own share" in s.material.node_tree.nodes for s in slots) else 1)
-            continue
-        return (place, normal if normal.dot(way) < 0 else -normal), panes
+        past, pane = lets_through(o)
+        if not past:
+            return (place, normal if normal.dot(way) < 0 else -normal), panes
+        at, panes = place + way * 0.02, panes + pane
     return None, panes
 
 
@@ -108,6 +111,21 @@ def tell_rays(scene):
             at.default_value[0], at.default_value[1] = place
 
 
+def look_round(scene, depsgraph, going):
+    """What the camera sees, all of it after a cut or a jump in time, and else a few parts anew each frame, in turn, while the film goes on."""
+    if not going:
+        SEEN["parts"], SEEN["camera"], SEEN["next"] = parts(scene, scene.camera, depsgraph), scene.camera.name, 0
+        return
+    for _ in range(EACH_FRAME):
+        n = SEEN["next"] = (SEEN["next"] + 31) % (ACROSS * DOWN)
+        SEEN["parts"][n] = part(scene, scene.camera, n % ACROSS, n // ACROSS, depsgraph)
+
+
+def is_own(scene):
+    """Whether the light, or the brightness, is one's own."""
+    return getattr(scene, "match_light", "GAME") != "GAME" or not scene.get("auto brightness", True)
+
+
 @persistent
 def on_light(scene, depsgraph=None, *_):
     # (the scene as it has just been worked out: to have it worked out again in here brings Blender down)
@@ -116,24 +134,15 @@ def on_light(scene, depsgraph=None, *_):
     if scene.camera and scene.camera.type == "CAMERA":
         tell_floor(scene)
         tell_rays(scene)
-    if only_watched() and scene.frame_current % 2:
-        return
     look = bpy.data.node_groups.get("Look")
-    if not look or "brightness" not in look.nodes or not scene.camera:
+    if (only_watched() and scene.frame_current % 2) or not look or "brightness" not in look.nodes or not scene.camera:
         return
-    own = getattr(scene, "match_light", "GAME") != "GAME" or not scene.get("auto brightness", True)
     # The game's eye takes a moment, but not after a cut or a jump in time
-    # and a few parts are looked at anew each frame, in turn, while the film goes on
     before, last = scene.get("brightness", 0.0), scene.get("brightness frame", -10)
-    going = 0 < scene.frame_current - last <= 2 and SEEN.get("camera") == scene.camera.name
-    if not own:
-        if not going:
-            SEEN["parts"], SEEN["camera"], SEEN["next"] = parts(scene, scene.camera, depsgraph), scene.camera.name, 0
-        else:
-            for _ in range(EACH_FRAME):
-                n = SEEN["next"] = (SEEN["next"] + 31) % (ACROSS * DOWN)
-                SEEN["parts"][n] = part(scene, scene.camera, n % ACROSS, n // ACROSS, depsgraph)
-    wanted = 0.0 if own else stops(SEEN["parts"]) - LEAST
+    going, wanted = 0 < scene.frame_current - last <= 2 and SEEN.get("camera") == scene.camera.name, 0.0
+    if not is_own(scene):
+        look_round(scene, depsgraph, going)
+        wanted = stops(SEEN["parts"]) - LEAST
     if going:
         wanted = before + max(-0.1, min(0.1, (wanted - before) * 1.5 * (scene.frame_current - last) / 30))
     scene["brightness"], scene["brightness frame"] = wanted, scene.frame_current

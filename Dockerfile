@@ -77,7 +77,7 @@ RUN mkdir /opt/grif && tar -xzf /tmp/grif.tar.gz -C /opt/grif --strip-components
 COPY blender/theater/record/package.json blender/theater/record/package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev
 COPY blender/theater/record/ ./
-RUN node build.mjs /opt/grif /opt/record.cjs
+RUN node build.mjs /opt/grif /opt/record.mjs
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0
 RUN apt-get update && apt-get install -y --no-install-recommends libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libegl1 libx11-6 libxext6 libdbus-1-3 \
@@ -90,7 +90,7 @@ COPY --from=build /out .
 COPY blender/ blender/
 COPY --from=optimize /usr/local/bin/node /usr/local/bin/node
 COPY --from=optimize /opt/optimize/node_modules blender/optimize/node_modules
-COPY --from=record /opt/record.cjs blender/theater/record.cjs
+COPY --from=record /opt/record.mjs blender/theater/record.mjs
 # The Ekur commit joins the render ids (RenderService): another Ekur renders everything again
 ARG EKUR_COMMIT
 RUN echo "${EKUR_COMMIT}" > blender/ekur.version
