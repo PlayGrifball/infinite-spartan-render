@@ -1097,6 +1097,13 @@ triangle; its z bulges forward), how it grows and fades (functions of its age), 
 picture) and the `light` that go with it; its seven pictures are in `modelPictures` by the ids in `pictures`. Read from the tags, but when the second and third
 `waves` leave (inferred). A data folder probed without the blast gives the numbers alone.
 
+**A goal's explosion.** `effects.models.goalExplosion` (`blender/goal_explosion.json`) is what the Grifball mode sets off on the plate that is
+scored on (effe `1192997229`): eleven layers of fire and smoke (`systems`), the flash's dome, the light on the court, the sparks and embers,
+the wave that bends the picture, the lens flare, and what a camera near it feels (`shake`, `screen`: the blur and the color over the whole
+picture). Every curve is of the particle's age unless it says otherwise; `by` is which of a particle's eight random numbers it goes by. Its 17
+pictures are in `effects.modelPictures` when the `--effects` folder holds every one of them: the flipbooks, and the maps of how each frame moves
+into the next (BC5 signed: 128 + 127 x the shift), in a grid of `sheet`'s columns.
+
 **Team banners.** The Forge object "Team Banner" (`368654796`) is a frame and a black see-through film; its team's
 colour and emblem are an effect the game plays over it (effe `1079702081` at the model's marker, 0.504485 units up):
 two flat, still, added sprites. The panel (prt3 `-1529191262`) has the team's colour, the emblem (prt3 `1196230522`)
@@ -1131,8 +1138,8 @@ of 512 pixels; splash `414382808`, 2 of 1024; laid out in a grid of 256-pixel ce
 last bytes mip by mip, each mip every layer in turn (`bitmap.decode_layers`).
 
 Not read yet: how the FX scale reaches the effect (the particle shaders scale initial sizes and emission-shape offsets by an
-instance scale, not speeds, gravity or lifetimes: taken as that), the gravity constant the multiplier scales (taken as
-real gravity, 3.2174 units/s²), and the optical-flow maps the flipbook's frames blend by.
+instance scale, not speeds, gravity or lifetimes: taken as that), and the optical-flow maps the flipbook's frames blend by.
+The gravity the multiplier scales is the game's own, 4.1712594 units/s² (`effects.gravity`).
 
 The long streaks of such a waterfall are neither of those: they are a third object, "Forerunner Energy Stream Long 02"
 (`-735518571`, bloc `-788514390`, effect `-1153166606`), recoloured. Its two particle systems each hold one particle that

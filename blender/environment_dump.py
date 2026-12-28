@@ -124,6 +124,15 @@ def blast_tags(folder):
     return {"model": model.read_bytes(), "bitmaps": bitmap_tags(folder, blast["pictures"].values())}  # NOSONAR
 
 
+def goal_tags(folder):
+    """The goal explosion's bitmaps from the probe folder (effects.describe_goal's `tags`). None when the folder has not every one
+    (a data build from before they were probed)."""
+    ids = effects.goal_bitmaps()
+    if not all((folder / f"bitm_{tag_id}.bin").is_file() for tag_id in ids):  # NOSONAR: the probe's own output folder, given by the build
+        return None
+    return bitmap_tags(folder, ids)
+
+
 def flipbook_tags(folder):
     """The effects' flipbooks' tags from the probe's own output folder. The birds' came later than the others: a folder
     without it gives the effects without the birds."""
@@ -157,7 +166,7 @@ def main(argv):
         environment["beam"] = beams.describe(beam_tags(Path(argv[at + 1])), 3.048)
     if "--effects" in argv:
         folder = Path(argv[argv.index("--effects") + 1])
-        environment["effects"] = effects.describe(flipbook_tags(folder), 3.048, stream_tags(folder), blast_tags(folder))
+        environment["effects"] = effects.describe(flipbook_tags(folder), 3.048, stream_tags(folder), blast_tags(folder), goal_tags(folder))
     if "--stars" in argv:
         # The build's own probe files, like --dwsg
         environment["stars"] = stars.describe(bitmap_tags(Path(argv[argv.index("--stars") + 1]), stars.BITMAPS.values()))

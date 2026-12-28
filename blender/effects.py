@@ -8,8 +8,10 @@ property is a game function (beams.function): lerp(min, max, v) of the particle'
 number of its own. Camera-distance properties are given at the distance the game uses for them here (its lod curve
 clamps the input to 1 for the steam; the splashes' cut-off only applies within a unit of the camera)."""
 import base64
+import json
 import math
 import struct
+from pathlib import Path
 
 import numpy
 
@@ -31,10 +33,9 @@ MARKER_UP = 0.2
 FORGE_COLORS = palettes.BASIC
 DEFAULT_COLORS = {"steamFalling": (55, 55), "splashes": (0, 0), "energyStream": (None, None), "birds": (0, 0)}
 
-# The gravity the particle simulation's multiplier scales (units/s^2; the sim adds -0.5 x multiplier x this x dt each
-# step). INFERRED: the constant buffer's writer was not found and no other value is in the executable; 9.80665 m/s^2
-# in units of 3.048 m
-GRAVITY = 3.2174
+# The gravity the particle simulation's multiplier scales (units/s^2). EXACT: the program's own world gravity, which it gives
+# the particles' constant buffer
+GRAVITY = 4.1712594
 
 # Each effect's particle system: the waterfall's prt3s, effe -590121296 (steam) and 807061757 (splashes); and the birds'
 # (effe -1324560775), a white dove flying in 16 frames. EXACT (its acceleration's wander function: the particle update
@@ -156,6 +157,16 @@ MODELS["hammerBlast"] = {
     "pictures": {"pattern": 1722828573, "distortion": 561571200, "alpha": -505930262, "palette": -757917367, "streak": 1922547406,
                  "streakAlpha": 1367936301, "ripple": -1903044088},
 }
+
+# The explosion the Grifball mode sets off on a plate that is scored on, effe 1192997229 (goal_explosion.json): its fire and smoke
+# ("systems"), its flash's dome, its light (gldf 1906711274), its sparks and embers (efge -402289237 and -2013405311), the wave that bends
+# the picture (prt3 -977981258), its lens flare (lens 1018824038), and what it does to a camera near it (sefc 1695810265): the kick ("shake")
+# and the blur and color over the whole picture ("screen"). EXACT (its tags, and the shaders and the program that play them) but how the
+# flare's brightest parts turn white. Not described: the simpler versions it has for a camera over 20 units away. Lengths in units, times in
+# seconds, colors linear; a layer's "sheet" is its flipbook's columns, rows and frames.
+MODELS["goalExplosion"] = json.loads(Path(__file__).with_name("goal_explosion.json").read_text())
+# A frame of its flipbooks as laid out, in pixels a side (they are 512 in the game)
+GOAL_CELL = 256
 
 # How a picture is written into the environment
 DATA_URI = "data:image/png;base64,"
@@ -295,6 +306,35 @@ def describe_blast(blast):
     return dict(entry, mesh=mesh), pictures
 
 
+def goal_bitmaps():
+    """The goal explosion's bitmaps: {id: how many columns its flipbook is laid out in, None for a single picture}."""
+    goal = MODELS["goalExplosion"]
+    found = {}
+    for system in goal["systems"]:
+        columns, _, frames = system["sheet"]
+        found[system["pictures"]["base"]] = columns if frames > 1 else None
+        found[system["pictures"]["palette"]] = None
+        found[system["pictures"]["flow"]] = columns
+    singles = [*goal["flash"]["pictures"].values(), goal["wave"]["picture"], goal["wave"]["mask"], *(ring["picture"] for ring in goal["flare"]["rings"]),
+               *(picture for sparks in goal["sparks"] for picture in sparks["pictures"].values())]
+    found.update(dict.fromkeys(singles))
+    return {int(tag_id): columns for tag_id, columns in found.items() if tag_id is not None}
+
+
+def describe_goal(tags):
+    """The goal explosion's pictures, {str(bitmap id): PNG data URI}, from {id: (tag bytes, [resource chunk bytes])}: its flipbooks (and
+    the maps of how they move from frame to frame) laid out as their layers' "sheet" says, the others as they are."""
+    pictures = {}
+    for tag_id, columns in goal_bitmaps().items():
+        if columns is None:
+            picture = bitmap.decode(*tags[tag_id])
+        else:
+            frames = bitmap.decode_layers(tags[tag_id][0])
+            picture = bitmap.atlas(frames, min(GOAL_CELL, frames[0].shape[0]), columns)
+        pictures[str(tag_id)] = DATA_URI + base64.b64encode(bitmap.encode_png(picture)).decode()
+    return pictures
+
+
 def _direction(vector, to_viewer):
     origin = to_viewer((0.0, 0.0, 0.0))
     axis = [a - b for a, b in zip(to_viewer([float(v) for v in vector]), origin)]
@@ -354,10 +394,11 @@ def settings_of(elements, plain):
     return found
 
 
-def describe(tags, meters, stream=None, blast=None):
+def describe(tags, meters, stream=None, blast=None, goal=None):
     """The environment's "effects" entry: the systems (SYSTEMS), the gravity they fall by, and each flipbook as a PNG data
     URI (its frames in a grid: `columns` of `cell` pixels), from `tags`: {bitmap id: tag bytes} (a flipbook without its tag is
-    left out). With `blast` (see describe_blast) the hammer's blast's sheet and pictures. With `stream` (see
+    left out). With `blast` (see describe_blast) the hammer's blast's sheet and pictures, with `goal` (see describe_goal) the
+    goal explosion's. With `stream` (see
     describe_stream) the energy stream's model, materials and pictures ("modelPictures", by bitmap id) too; without, its
     numbers only."""
     pictures = {}
@@ -375,6 +416,8 @@ def describe(tags, meters, stream=None, blast=None):
     if blast is not None:
         entry, blast_pictures = describe_blast(blast)
         models, model_pictures = dict(models, hammerBlast=entry), {**model_pictures, **blast_pictures}
+    if goal is not None:
+        model_pictures = {**model_pictures, **describe_goal(goal)}
     return {"unitMeters": meters, "gravity": GRAVITY, "systems": SYSTEMS, "models": models, "pictures": pictures,
             "modelPictures": model_pictures,
             "source": "effe -590121296, 807061757 and -1324560775 (Forge objects 1694480405, -106979345, -1542820153); see the render README, \"Waterfall\" and \"Birds\""}

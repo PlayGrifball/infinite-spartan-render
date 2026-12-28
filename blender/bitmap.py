@@ -11,7 +11,8 @@ round its rows break apart at the mip edges. A bigger bitmap keeps its pixels in
 the largest mip is the chunk of exactly its size.
 
 Formats: BC1 (dxt1), BC3 (dxt5), BC7 (bc7.py), BC5 signed (bc5_snorm: a UV distortion map's two signed channels, written as
-128 + 127·value in red and green, to the nearest step; blue 128, alpha 255) and r16 grey."""
+128 + 127·value in red and green, to the nearest step; blue 128, alpha 255), r16 grey and ay8 grey (the value in every
+channel; written opaque, so that nothing that reads the picture weighs its colours by it)."""
 import struct
 import zlib
 
@@ -23,9 +24,9 @@ from dws import TagFile
 BITMAPS = 0xD4
 # The header's word with the size of the tag's last section, its pixels (0 in a tag without them)
 PIXEL_SECTION = 0x44
-BGRA8, BC1, BC3, R16_UNORM_RRR0, BC5_SNORM, BC7 = 11, 14, 16, 32, 39, 49  # BitmapFormat: a8r8g8b8, bc1_unorm (dxt1), bc3_unorm (dxt5), r16_unorm_rrr0 (L16), bc5_snorm (dxn), bc7_unorm
+AY8, BGRA8, BC1, BC3, R16_UNORM_RRR0, BC5_SNORM, BC7 = 2, 11, 14, 16, 32, 39, 49  # BitmapFormat: ay8, a8r8g8b8, bc1_unorm (dxt1), bc3_unorm (dxt5), r16_unorm_rrr0 (L16), bc5_snorm (dxn), bc7_unorm
 BYTES_PER_BLOCK = {BC1: 8, BC3: 16, BC5_SNORM: 16, BC7: 16}
-BYTES_PER_PIXEL = {R16_UNORM_RRR0: 2, BGRA8: 4}
+BYTES_PER_PIXEL = {AY8: 1, R16_UNORM_RRR0: 2, BGRA8: 4}
 LINEAR_CURVE, SRGB_CURVE = 3, 5  # BitmapCurve: linear, sRGB
 NO_BITMAP = "the tag has no bitmap"
 
@@ -165,15 +166,19 @@ def layers(data):
 def decode_layers(data):
     """Every layer of a 2D array bitmap (a flipbook's frames) at its largest mip, as uint8 RGBA (height, width, 4) each.
     The pixels are the tag's last section, mip by mip from the largest, each mip every layer in turn (checked on the
-    steam's flipbook, bitm 631483598: read layer by layer its frames break into pieces). BC7 only."""
+    steam's flipbook, bitm 631483598: read layer by layer its frames break into pieces). BC7, and BC5 signed (a map of how a
+    flipbook moves from frame to frame)."""
     width, height, fmt, mips = describe(data)
     count = layers(data)
-    if fmt != BC7:
+    if fmt not in (BC7, BC5_SNORM):
         raise ValueError(f"array bitmap format {fmt} is not read here")
     sizes = [mip_bytes(fmt, max(1, width >> m), max(1, height >> m)) for m in range(mips)]
     total = sum(sizes) * count
     tail = data[pixels_at(data, total):]
-    return [bc7.decode(tail[i * sizes[0]:(i + 1) * sizes[0]], width, height) for i in range(count)]
+    blocks = [tail[i * sizes[0]:(i + 1) * sizes[0]] for i in range(count)]
+    if fmt == BC5_SNORM:
+        return [numpy.round(decode_bc5_snorm(each, width, height)).astype(numpy.uint8) for each in blocks]
+    return [bc7.decode(each, width, height) for each in blocks]
 
 
 def shrink(picture, step):
@@ -234,6 +239,9 @@ def decode(data, resources=(), mip=0):
         return bc7.decode(first, width, height)
     elif fmt == BGRA8:
         return numpy.frombuffer(first, numpy.uint8).reshape(height, width, 4)[:, :, [2, 1, 0, 3]].copy()
+    elif fmt == AY8:
+        grey = numpy.frombuffer(first, numpy.uint8).reshape(height, width)
+        return numpy.stack([grey, grey, grey, numpy.full_like(grey, 255)], axis=-1)
     elif fmt == BC5_SNORM:
         rgba = decode_bc5_snorm(first, width, height)
     else:
