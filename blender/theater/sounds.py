@@ -1,4 +1,5 @@
-"""sounds.py: the match's sounds into the file: a speaker on each player, with every sound that player makes (sound/list.json, the recordings in sound/all.mp3)."""
+"""sounds.py: the match's sounds into the file: a speaker on each player, with every sound that player makes, and one for what is as loud from
+anywhere (sound/list.json, the recordings in sound/all.mp3)."""
 
 import os
 
@@ -13,6 +14,8 @@ HERE = f"{JOB}/sound"
 RATE = 48000
 # The loudest any player gets, taken off their tracks and given back by the scene's volume: a speaker's own goes no higher than 1
 LOUD = 3.0
+# Who makes the sounds that are as loud from anywhere: nobody (record/data.ts)
+EVERYWHERE = -1
 listed = told("sound/list.json")
 all_ = aud.Sound(f"{HERE}/all.mp3")
 own = all_.specs
@@ -29,7 +32,7 @@ if old:
 home = bpy.data.collections.new("Sounds")
 s.collection.children.link(home)
 rigs = {int(o["match"].split(":")[1]): o for o in bpy.data.objects if str(o.get("match", "")).startswith("rig:")}
-for player, rig in sorted(rigs.items()):
+for player, rig in [*sorted(rigs.items()), (EVERYWHERE, None)]:
     track = numpy.zeros(int(seconds * RATE) + 1, numpy.float32)
     count = 0
     for who, when, at, length, *_ in listed:
@@ -43,7 +46,7 @@ for player, rig in sorted(rigs.items()):
         count += 1
     peak = float(numpy.abs(track).max())
     track /= LOUD
-    name = rig.name.replace("Body ", "").replace(" rig", "")
+    name = rig.name.replace("Body ", "").replace(" rig", "") if rig else "of the match"
     path = f"{JOB}/sound/{player}.ogg"
     aud.Sound.buffer(track[:, None], RATE).write(path, RATE, aud.CHANNELS_MONO, aud.FORMAT_S16, aud.CONTAINER_OGG, aud.CODEC_VORBIS, 96000)
     sound = bpy.data.sounds.load(path)
@@ -56,10 +59,12 @@ for player, rig in sorted(rigs.items()):
     for c in list(o.users_collection):
         c.objects.unlink(o)
     home.objects.link(o)
-    o.parent, o.parent_type, o.parent_bone, o["match"] = rig, "BONE", "b_spine3", f"speaker:{player}"
+    o["match"] = f"speaker:{player}"
+    if rig:
+        o.parent, o.parent_type, o.parent_bone = rig, "BONE", "b_spine3"
     o.location = o.rotation_euler = (0, 0, 0)
     d = o.data
-    d.sound, d.volume, d.attenuation, d.distance_reference, d.distance_max, d.volume_min, d.volume_max = sound, 1.0, 1.1, 4.0, 1000.0, 0.0, 1.0
+    d.sound, d.volume, d.attenuation, d.distance_reference, d.distance_max, d.volume_min, d.volume_max = sound, 1.0, 1.1 if rig else 0.0, 4.0, 1000.0, 0.0, 1.0
     for t in (o.animation_data or d.animation_data).nla_tracks:
         for strip in t.strips:
             print("SOUND strip", player, strip.type, strip.frame_start, strip.frame_end, flush=True)

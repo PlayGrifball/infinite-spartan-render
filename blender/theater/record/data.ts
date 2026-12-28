@@ -74,6 +74,9 @@ function clipFacts(file: string): any {
   return { facts, falls: new Map() };
 }
 
+/** Whose sounds those are that are as loud wherever one is. */
+const EVERYWHERE = -1;
+
 /** Every step a player takes: as the foot of the walk or the run they are in comes down. */
 function steps(replay: Replay, clips: Record<string, string>): Cue[] {
   const sets = Object.fromEntries(CLASSES.map(weapon => [weapon, clipFacts(clips[weapon])])),
@@ -92,12 +95,12 @@ function steps(replay: Replay, clips: Record<string, string>): Cue[] {
   return out;
 }
 
-/** Every sound and which recording of it plays: [player, seconds from the first frame, where in the recordings, how long, sound]. */
+/** Every sound and which recording of it plays: [player (EVERYWHERE: as loud from anywhere), seconds from the first frame, where in the recordings, how long, sound]. */
 function sounds(replay: Replay, sheet: any, clips: Record<string, string>, falls: [number, number][]): unknown[][] {
   const fallen = falls.map(([tick, player]): Cue => ({ tick, player, sound: 'bodyFall' }));
   const seconds = (tick: number) => +((tick - replay.start) / 60).toFixed(4);
   return [...cuesOf(replay), ...steps(replay, clips), ...fallen].flatMap(cue =>
-    recordingsOf(sheet, cue).map(([at, length]) => [cue.player, seconds(cue.tick), at, length, cue.sound]),
+    recordingsOf(sheet, cue).map(([at, length]) => [cue.everywhere ? EVERYWHERE : cue.player, seconds(cue.tick), at, length, cue.sound]),
   );
 }
 
@@ -318,7 +321,7 @@ export function prepare(files: Files, replay: Replay, ids: number[], { stood, fr
   const said: Record<string, unknown> = { blasts: hits.length, kills: told.kills.length, map: map(env, replay) };
   if (files.sounds) {
     const { doc, body } = opened(files.sounds),
-      list = sounds(replay, doc.extras.sounds, files.clips, falls).map(([p, ...rest]) => [k(p as number), ...rest]);
+      list = sounds(replay, doc.extras.sounds, files.clips, falls).map(([p, ...rest]) => [p === EVERYWHERE ? EVERYWHERE : k(p as number), ...rest]);
     write('sound', 'list.json', list);
     write('sound', 'all.mp3', piece(doc, body, 0));
     said['sounds'] = list.length;
