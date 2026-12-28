@@ -1227,6 +1227,7 @@ and the light. The body is a tar (`Content-Type: application/x-tar`), of at most
 | `clips-hammer.glb`, `clips-sword.glb`, `clips-ball.glb`, `clips-shared.glb` (if there is one) | `/spartan-animations/{weaponClass}` |
 | `fpclips-hammer.glb`, `fpclips-sword.glb`, `fpclips-ball.glb` | `/first-person-animations/{weaponClass}` |
 | `ball.glb`, `thruster.glb` and `sounds.glb` (if there are any) | `/objects/...` |
+| `goals.json` (if there is one) | the map's goal plates, `[{ "team", "x", "y", "z" }]` in the film's feet: where the explosion of a goal stands (without it, where who scored stood) |
 
 The answer, and `GET /matches/{id}`, are `{ id, state, error }`; `GET /matches/{id}/file` is the finished file, and takes a `Range`. The
 same match made by the same scripts has the same id. It is a job like a render, after every court that waits, and takes some ten

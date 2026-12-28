@@ -44,7 +44,7 @@ public class MatchTests
 
     private static readonly string[] Files =
     [
-        "replay.json", "map.mvar", "lightprobes.blob", "court.glb", "ball.glb", "thruster.glb", "sounds.glb", "clips-hammer.glb", "clips-sword.glb", "clips-ball.glb", "clips-shared.glb",
+        "replay.json", "map.mvar", "lightprobes.blob", "court.glb", "ball.glb", "thruster.glb", "sounds.glb", "goals.json", "clips-hammer.glb", "clips-sword.glb", "clips-ball.glb", "clips-shared.glb",
         "fpclips-hammer.glb", "fpclips-sword.glb", "fpclips-ball.glb", "full-0.glb", "lite-0.glb", "fp-0.glb", "full-12.glb", "lite-12.glb", "fp-12.glb",
     ];
 
@@ -175,7 +175,7 @@ public class MatchTests
 
         var again = await IdOf(await Post(Tar(Files.Reverse())));
         // Another replay on the same map: the map's bytes are the same
-        var names = Files.Where(f => f is not ("thruster.glb" or "sounds.glb")).ToArray();
+        var names = Files.Where(f => f is not ("thruster.glb" or "sounds.glb" or "goals.json")).ToArray();
         var other = await IdOf(await Post(Tar(names)));
         await Ended(other);
 

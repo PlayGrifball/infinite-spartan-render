@@ -1,5 +1,5 @@
 // record.ts : a match's movement by the site's own replay scene, in Node, with nothing drawn (movement.ts), and all else its Blender file is made of (data.ts). It works in the folder it is
-// started in, which has replay.json, court.glb, clips-{hammer,sword,ball,shared}.glb, fpclips-{hammer,sword,ball}.glb, ball.glb, thruster.glb, sounds.glb and, for each player, full-<id>.glb,
+// started in, which has replay.json, court.glb, clips-{hammer,sword,ball,shared}.glb, fpclips-{hammer,sword,ball}.glb, ball.glb, thruster.glb, sounds.glb, goals.json (the map's goal plates: [{ team, x, y, z }], in the film's feet) and, for each player, full-<id>.glb,
 // lite-<id>.glb and fp-<id>.glb.
 import { element, graphics } from './browser';
 import fs from 'node:fs';
@@ -92,7 +92,7 @@ async function main(): Promise<void> {
   const movement = new Recorder(scene, ids, show, replay.start, replay.end, down).record(f => log('frame', f));
   fs.writeFileSync('movement.bin', movement.file);
   log('recorded', process.memoryUsage().rss >> 20, 'MB');
-  const files = { court, sounds: have('sounds.glb'), clips: each(WEAPONS, 'clips'), firstPerson: each(WEAPONS, 'fpclips'), full: each(people, 'full') };
+  const files = { court, sounds: have('sounds.glb'), goals: have('goals.json'), clips: each(WEAPONS, 'clips'), firstPerson: each(WEAPONS, 'fpclips'), full: each(people, 'full') };
   log('prepared', JSON.stringify(prepare(files, replay, ids, movement)));
   const players = ids.map((id, k) => ({ k, id, name: replay.players.find(p => p.id === id)!.name, team: replay.players.find(p => p.id === id)!.team }));
   const { thruster, frames } = movement;
