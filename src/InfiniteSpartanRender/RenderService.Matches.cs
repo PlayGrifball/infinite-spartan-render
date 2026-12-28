@@ -98,9 +98,9 @@ public sealed partial class RenderService
         {
             logger.LogWarning("Match {Id} given up: the machine had less than {Needed} MB left since {Since}", job.Id, o.MatchNeedsMemoryMb, since);
             Interlocked.Decrement(ref _matchesWaiting);
+            DeleteFolderQuietly(job.Folder);
             _matches[job.Id] = new JobStatus(job.Id, JobState.Failed, MachineMemory.NoRoom, DateTimeOffset.UtcNow);
             RenderTelemetry.Jobs.Add(1, new KeyValuePair<string, object?>("outcome", "no_memory"), Caller(job.Caller), MatchKind);
-            DeleteFolderQuietly(job.Folder);
             return true;
         }
         if (job.Since is null) logger.LogInformation("Match {Id} waits: the machine has less than {Needed} MB left", job.Id, o.MatchNeedsMemoryMb);
