@@ -2,7 +2,7 @@
 ARG EKUR_COMMIT=df0e7ecc3bfed8952ce824b838923b67fa1053af
 # The commit of Grif (PlayGrifball/GrifballWebApp, public) whose replay scene records a match for its Blender file (blender/theater/record):
 # moved by hand, when the site's replay has changed in a way the files should too
-ARG GRIF_COMMIT=e0aadadc3bb07df34c175b3e7e46ecfde840eea7
+ARG GRIF_COMMIT=bdac4d443609791c5934d4248435012ee1912606
 FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 COPY global.json InfiniteSpartanRender.slnx ./
