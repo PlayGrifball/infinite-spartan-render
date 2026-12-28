@@ -1205,6 +1205,39 @@ read leaves the court without it.
 
 **What this does not give.** The names of the tags show that what the Forge canvas ships is a template: the cube is `cubemap_default_bsp01_marker`, the fog tag is `lighting\fog\faber_arena_level_template` and the camera effects `lighting\camera\faber_arena_level_template`. The values above (a dusk, a low orange sun) are therefore a placeholder, not the sky the game shows; `environment.source` says `level-template-probe`, and a viewer should not treat them as the game's look. The game's sky is computed at run time from `dwsg` and a generated time-of-day graph (`fo11_blank_mp_basic_dws_...{tg}`) that is not a tag of its own in the game files, so it is not decoded: the `dwsg` holds parameter tables (no table of times from 0 to 24 and values), not keyframes. The cube's four side faces do not join at their edges (the ground reaches different heights in each; orientation, face order and field-of-view searches found no arrangement that meets), so `environment_dump.py` writes the picture only with `--picture` and the default environment is the `zenith`/`horizon` gradient and the sun. Both maps read use the same level, so they get the same environment. Fog is not exported: the `fogg` floats listed above are the template's and could not be checked against a render of the game.
 
+## Matches
+
+`POST /matches` takes a whole match and makes a Blender file of it (`.blend`, most of a GB): the map as `POST /blends` makes it, every
+player's Spartan on a control rig, moving as the match's replay has them, their first-person arms, the ball, the effects, the sounds
+and the light. The body is a tar (`Content-Type: application/x-tar`), of at most `MatchMaxBytes`, with these files at its top:
+
+| File | What |
+| --- | --- |
+| `replay.json` | the match's replay, as Grif serves it (`GET /matches/{id}/replay` there) |
+| `map.mvar`, `lightprobes.blob` (if the map has them) | the map's own files, as `POST /courts` takes them |
+| `court.glb` | the map's court, as `POST /courts` made it |
+| `full-<id>.glb`, `lite-<id>.glb`, `fp-<id>.glb` | each player's model, light model and first-person arms, `<id>` being the player's in the replay |
+| `clips-hammer.glb`, `clips-sword.glb`, `clips-ball.glb`, `clips-shared.glb` (if there is one) | `/spartan-animations/{weaponClass}` |
+| `fpclips-hammer.glb`, `fpclips-sword.glb`, `fpclips-ball.glb` | `/first-person-animations/{weaponClass}` |
+| `ball.glb`, `thruster.glb` and `sounds.glb` (if there are any) | `/objects/...` |
+
+The answer, and `GET /matches/{id}`, are `{ id, state, error }`; `GET /matches/{id}/file` is the finished file, and takes a `Range`. The
+same match made by the same scripts has the same id. It is a job like a render, after every court that waits, and takes some ten
+minutes: at most `MatchMaxQueued` wait and one is taken in at a time (503 with `Retry-After`). A finished file is kept for
+`MatchDays`, and only the newest `MatchMaxKept`.
+
+It is made in three steps (`blender/theater/`):
+
+1. `record/` runs Grif's own replay scene in Node with nothing drawn, and writes down where every bone is in every frame, and what
+   else the site works out: the blasts, the sounds, the score, which first-person clips play. `build.mjs` makes one file of it and
+   of Grif's code at the commit the Dockerfile pins (`GRIF_COMMIT`), so that a match in Blender plays as it does on the site.
+2. `pack.py` turns the movement to the control rig's own bones and packs it small.
+3. `match.py` builds it all into the map's file, a module a step. The `match_*.py` scripts are not run here alone: they go into the file, and play
+   the match in it (Blender asks whoever opens it whether they may).
+
+The control rig is Purplmunkii's, from [Ekur](https://github.com/TheHaloArchive/ekur) (GPL-3.0): the finished file has the credit and the
+license's name in its text "Credits and license".
+
 ## Settings (`Render:` section / `Render__X` environment)
 
 `BlenderPath`, `ScriptPath`, `AnimationsScriptPath` (`/app/blender/playerclips.py`), `CourtScriptPath` (`/app/blender/court.py`), `CacheDirectory` (`/cache`), `WorkDirectory` (`/tmp/render`), `Device` (`auto`; see below), `MaxConcurrentJobs` (1; a
@@ -1212,7 +1245,8 @@ render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMin
 `CacheDays` (30; older results are deleted), `TimeoutSeconds` (1800), `WarmImports` (true), `Cores`, `WeaponsPath`, `PosesPath`,
 `BodiesPath` (`/app/blender/bodies.json`), and the courts' limits `CourtMaxRadius` (1000), `CourtMaxObjects` (10000),
 `CourtMaxPictures` (1000), `CourtMaxMegapixels` (512), `CourtTimeoutSeconds` (1800), `CourtMaxQueued` (2) and
-`CourtMaxUploads` (2): see Courts.
+`CourtMaxUploads` (2): see Courts; and the matches' `MatchScripts` (`/app/blender/theater`), `NodePath` (`node`), `MatchMaxBytes`
+(1 GB), `MatchMaxQueued` (2), `MatchTimeoutSeconds` (1800, each step), `MatchDays` (7) and `MatchMaxKept` (8): see Matches.
 
 **`Device`: a graphics card or the CPU.** `cpu` has Cycles bake every texture and draw the still pictures, as ever. `gpu` has Eevee
 do it with the ordinary graphics driver (`/dev/dri`; no ROCm or CUDA): a bake is then a picture of the mesh laid out by its
@@ -1240,7 +1274,7 @@ Licensed MIT; Ekur is GPL-3.0 and is fetched at image build time.
 
 - **Swagger**: `/swagger` (OpenAPI 3.2 at `/swagger/v1/swagger.json`).
 - **Health**: `/health/live` runs no checks; `/health/ready` checks that Blender, the mounted data (`Render:DataDirectory`) and a writable cache are there.
-- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`, an animation export's `kind` = `animations`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it), `spartan_render.phase_memory` (bytes, Blender's highest memory within a stage), `spartan_render.phase_pictures` (bytes, what of it is pictures) and `spartan_render.phase_card_memory` (bytes, the graphics card's memory in use), each by `phase` and `output`, `spartan_render.bake_duration` (seconds a texture, by `device`: gpu or cpu, `pass`, `side` and `output`) and `spartan_render.bake_part_duration` (what a bake on the card went into, by `part`: mesh, draw, read, margin, store); the same stages, with their memory, are events on the `render` span, which carries the run's highest memory and its stage (`render.memory.peak`, `render.memory.peak_phase`); each Blender run ends in one log line with all of it; each render is one `render` span, each court export one `court` span.
+- **Telemetry**: metrics and traces go out over OTLP only, configured by the standard `OTEL_*` variables and on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Metrics: `spartan_render.jobs` (by `outcome`: done, failed, cancelled, cached, rejected, joined, and for a court refused: its map or the data cannot give one; a court's samples also carry `kind` = `court`, an animation export's `kind` = `animations`, a match's `kind` = `match`), `spartan_render.duration` (seconds), `spartan_render.queue_depth`, `spartan_render.phase_duration` (seconds, by `phase`: import, materials, pose, mesh, bake, export, lite, scene, render, and a court's map, import, unwrap, bake, materials, scene and export, and `output`: png, glb or court; a bake is one sample per mesh and texture, so sum it), `spartan_render.phase_memory` (bytes, Blender's highest memory within a stage), `spartan_render.phase_pictures` (bytes, what of it is pictures) and `spartan_render.phase_card_memory` (bytes, the graphics card's memory in use), each by `phase` and `output`, `spartan_render.bake_duration` (seconds a texture, by `device`: gpu or cpu, `pass`, `side` and `output`) and `spartan_render.bake_part_duration` (what a bake on the card went into, by `part`: mesh, draw, read, margin, store); the same stages, with their memory, are events on the `render` span, which carries the run's highest memory and its stage (`render.memory.peak`, `render.memory.peak_phase`); each Blender run ends in one log line with all of it; each render is one `render` span, each court export one `court` span, each match one `match` span.
 - **Client address**: behind a proxy, set `ForwardedHeaders:KnownIPNetworks` (or `KnownProxies`, `ForwardedForHeaderName`) so the submit rate limit counts real clients.
 - **Helm chart**: `charts/infinite-spartan-render` (one replica, Recreate, read-only root, the game data PVC mounted read-only at `/data`, a cache PVC, NetworkPolicy, Traefik IngressRoute, PrometheusRule). CI lints, unit-tests and schema-checks it.
 - **Integration tests** (`TestCategory=Integration`: real Blender and Ekur renders against the game data) run in CI only when asked, because their runner is heavy and competes with the running service for memory: add the `integration` label to a pull request (it then runs on each push while the label is on), or start the `CI` workflow by hand (Actions > CI > Run workflow, with an optional ref). They do not run on a plain push to a pull request or on a push to main; the unit tests, the image build and the analysis run on every push as before.

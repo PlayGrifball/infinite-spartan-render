@@ -47,6 +47,33 @@ public class ClientTests
     }
 
     [Test]
+    public async Task AMatch_IsPostedAsATar_AskedAfter_AndOpenedInParts()
+    {
+        var stub = new Stub((request, _) => request.RequestUri!.AbsolutePath switch
+        {
+            "/matches" => Reply(HttpStatusCode.Accepted, """{"id":"m1","state":"queued","error":null}"""),
+            "/matches/m1" => Reply(HttpStatusCode.OK, """{"id":"m1","state":"done","error":null}"""),
+            "/matches/m1/file" => new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new StringContent(request.Headers.Range!.ToString()) },
+            _ => Reply(HttpStatusCode.NotFound, """{"error":"No such match."}"""),
+        });
+        var client = ClientFor(stub);
+
+        var posted = await client.SubmitMatchAsync(new MemoryStream(Encoding.UTF8.GetBytes("a tar")));
+        var job = await client.GetMatchAsync("m1");
+        using var part = await client.OpenMatchFileAsync("m1", new System.Net.Http.Headers.RangeHeaderValue(5, null));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((posted.Id, posted.IsDone, posted.IsFailed), Is.EqualTo(("m1", false, false)));
+            Assert.That(stub.Requests[0], Is.EqualTo((HttpMethod.Post, "/matches", "a tar")));
+            Assert.That(job?.IsDone, Is.True);
+            Assert.That(await part.Content.ReadAsStringAsync(), Is.EqualTo("bytes=5-"));
+            Assert.That(await client.GetMatchAsync("gone"), Is.Null);
+            Assert.That(() => client.OpenMatchFileAsync("gone"), Throws.TypeOf<SpartanRenderException>().With.Message.EqualTo("No such match."));
+        }
+    }
+
+    [Test]
     public async Task GetCatalog_ReadsCoresPiecesCoatingsVisorsWeaponsAndPoses()
     {
         var stub = new Stub((_, _) => Reply(HttpStatusCode.OK, """{"cores":[{"name":"Mark VII","regions":[{"kind":"KIT","key":"helmet","region":-5,"pieces":[{"permutation":7,"name":null}]}]}],"coatings":["-1"],"visors":["V"],"pendingCores":["Yoroi"],"weapons":[{"name":"VK78 Commando Rifle","coreType":"WeaponCommando","tags":[-40348340],"coatings":["5"]}],"poses":[{"name":"Captain's Pride","stance":11,"weapon":"Energy Sword"}]}"""));

@@ -1,0 +1,11 @@
+{
+  "name": "isr-match-record",
+  "private": true,
+  "type": "module",
+  "description": "What a match's Blender file is made of (POST /matches): its movement by Grif's own replay scene, run in Node with nothing drawn, and the rest of its data",
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.187.0"
+  }
+}

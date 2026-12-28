@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -176,6 +177,37 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
     /// made none).</summary>
     public async Task<byte[]> GetCourtPhoneFileAsync(string id, CancellationToken cancellationToken = default) =>
         await DownloadAsync($"courts/{Uri.EscapeDataString(id)}/file?phone=true", cancellationToken);
+
+    /// <summary>
+    /// Asks for a whole match as a Blender file. <paramref name="tar"/> is the match as a tar of its replay, its map and its players' models (the API's README has the names), sent as it is
+    /// read; the same match again is answered from the API's cache. It takes some ten minutes to make. Throws <see cref="SpartanRenderException"/> with 503 while others wait.
+    /// </summary>
+    public async Task<MatchBlendJob> SubmitMatchAsync(Stream tar, CancellationToken cancellationToken = default)
+    {
+        using var content = new StreamContent(tar);
+        content.Headers.ContentType = new("application/x-tar");
+        using var response = await http.PostAsync("matches", content, cancellationToken);
+        return await ReadAsync<MatchBlendJob>(response, cancellationToken);
+    }
+
+    /// <summary>The state of a match's Blender file, or null when the API does not know it (it restarted, or no longer keeps the file: submit again).</summary>
+    public async Task<MatchBlendJob?> GetMatchAsync(string id, CancellationToken cancellationToken = default)
+    {
+        using var response = await http.GetAsync($"matches/{Uri.EscapeDataString(id)}", cancellationToken);
+        return response.StatusCode == HttpStatusCode.NotFound ? null : await ReadAsync<MatchBlendJob>(response, cancellationToken);
+    }
+
+    /// <summary>
+    /// The finished Blender file of a match (most of a GB) as the API answers it, its body not read yet; with <paramref name="range"/>, that part of it (206). The caller disposes of it.
+    /// </summary>
+    public async Task<HttpResponseMessage> OpenMatchFileAsync(string id, RangeHeaderValue? range = null, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"matches/{Uri.EscapeDataString(id)}/file");
+        request.Headers.Range = range;
+        var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.IsSuccessStatusCode) return response;
+        using (response) throw await FailureAsync(response, cancellationToken);
+    }
 
     private async Task<byte[]> DownloadAsync(string path, CancellationToken cancellationToken)
     {

@@ -1,0 +1,17 @@
+The Spartans' control rig is by Purplmunkii (https://x.com/PURPL_MUNKII), from Ekur by The Halo Archive
+(https://github.com/TheHaloArchive/ekur), under the GNU General Public License, version 3 or later:
+https://www.gnu.org/licenses/gpl-3.0.html. Keep this note and the rig's own credit with it.
+
+The movement is a real match's, made from its film by Grif (https://grifball.xyz).
+Halo is Microsoft's; the map, the armor and the weapons are the game's.
+
+HOW TO USE THIS FILE
+- Blender asks whether scripts may run when you open it: allow it, the match is played by the script "match_play.py" in this file.
+- Press N in the 3D view and open "Match": go from kill to kill, pick a Spartan and a stretch, and press "Make editable".
+- "Hide the map" makes it play smoother while you work. Pictures and videos have the map either way.
+- Then Pose Mode: the shapes round the body are the handles. Outside the stretches you made editable the match plays as it was.
+- "See through" picks a camera of the Spartan you chose: behind them, just behind the helmet, the visor, or Eyes: what they see in the game, with their own arms.
+- "Light" is the game's own, or day, sunset or night with a sun and a sky you can change.
+- "Show the spots" marks goals, corners, lanes and where players spawn.
+- To drag a hand or a foot: pick the big ring on the floor (Root) and set "Arm.L FK/IK" and its like to 1 (N, Item, Properties).
+- The game's own bones ("ORG - Halo Bones") carry small corrections. Leave them.
