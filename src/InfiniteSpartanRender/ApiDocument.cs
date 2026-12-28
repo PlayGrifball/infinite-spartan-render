@@ -8,9 +8,9 @@ public static class ApiDocument
 {
     public static void Configure(OpenApiOptions options)
     {
-        // Schemas are named by the type's full name.
+        // Schemas are named by the type's full name; a body that is a file (POST /matches) is none of them.
         options.CreateSchemaReferenceId = type =>
-            OpenApiOptions.CreateDefaultSchemaReferenceId(type) is null ? null : type.Type.FullName;
+            type.Type == typeof(Stream) || OpenApiOptions.CreateDefaultSchemaReferenceId(type) is null ? null : type.Type.FullName;
         options.AddDocumentTransformer((document, _, _) =>
         {
             document.Info = new OpenApiInfo { Title = "Infinite Spartan Render", Version = "v1" };
