@@ -151,9 +151,8 @@ def ring(k, own):
     light = m.part(Wire(m, m.node("ShaderNodeObjectInfo").outputs["Color"], THREE), 0)
     u, v = m.place()
     colour = m.picture(own["picture"], True, u, v)[0]
-    white = m.math("POWER", m.part(colour, 1), own["power"]) * own["modulation"]
-    tint = goal["colors"]["primary"]
-    return m.finish(colour * m.join(*(white * (1 - t) + t for t in tint)) * light, 1.0)
+    white = m.math("POWER", m.part(colour, 1), own["power"]) * (1 - own["modulation"])
+    return m.finish((colour * tuple(goal["colors"]["primary"]) + m.join(white, white, white)) * light, 1.0)
 
 
 def put(name, mesh, material, number):
