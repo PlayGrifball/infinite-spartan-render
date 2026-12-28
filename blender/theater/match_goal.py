@@ -494,16 +494,42 @@ def on_still(scene, *_):
         camera.delta_location, camera.delta_rotation_euler, camera.delta_rotation_quaternion = (0, 0, 0), (0, 0, 0), (1, 0, 0, 0)
 
 
+def goal_at(frame):
+    """The goal whose explosion is on at a frame, the newest one: its place in the list, None with none."""
+    listed, lasts = KEPT["list"], KEPT["goal"]["seconds"]
+    return next((g for g in reversed(range(len(listed))) if 0 <= (frame - listed[g][0]) / 30 < lasts), None)
+
+
+def show_near(scene, depsgraph, g, age_s, plate, marker, view):
+    """What only the whole explosion has: its sparks, light and glint. With no goal (`g` None) none of it. Gives how strongly the camera feels its color and blur."""
+    goal = KEPT["goal"]
+    if g is None:
+        for name in [name for name in KEPT["parts"] if name.startswith(("shower", "ring")) or name == "light"]:
+            seen(KEPT["parts"][name], False)
+        return 0
+    if goal["most"]:
+        first = KEPT["list"][g][0]
+        show_sparks(g, min(max(int(first + age_s * 30 - math.ceil(first) + 1e-3), 0), goal["frames"] - 1), plate, view)
+    show_light(age_s, marker, view)
+    show_flare(scene, depsgraph, age_s, marker, view)
+    return felt(goal["screen"], age_s, marker, view) if goal.get("screen") else 0
+
+
+def kicked(scene, age_s, marker, view, frame):
+    goal = KEPT["goal"]
+    share = felt(goal["shake"], age_s, marker, view) if goal.get("shake") and scene.camera.type == "CAMERA" else 0
+    if share > 0:
+        kick(scene.camera, int(frame), share)
+
+
 @persistent
 def on_goal(scene, depsgraph=None, *_):
     if not home() or not scene.camera or depsgraph is None:
         return
     if not KEPT:
         begin()
-    goal, frame = KEPT["goal"], scene.frame_current + scene.frame_subframe
-    look = bpy.data.node_groups.get("Look")
-    nodes = look.nodes if look else {}
-    g = next((g for g in reversed(range(len(KEPT["list"]))) if 0 <= (frame - KEPT["list"][g][0]) / 30 < goal["seconds"]), None)
+    goal, frame, look = KEPT["goal"], scene.frame_current + scene.frame_subframe, bpy.data.node_groups.get("Look")
+    nodes, g = look.nodes if look else {}, goal_at(frame)
     if g is None:
         if KEPT.get("on") is not False:
             nothing(nodes)
@@ -518,25 +544,16 @@ def on_goal(scene, depsgraph=None, *_):
     units = (view.eye - marker).length / goal["unit"]
     camera = between(units / goal["effectScale"], *goal["cameraRange"])
     born, version = KEPT["born"].setdefault((seed, scene.camera.name), camera), version_of(units)
-    # (the farther versions have neither light nor sparks, and move no camera)
-    whole = version == 0
-    share = felt(goal["shake"], age_s, marker, view) if whole and goal.get("shake") and scene.camera.type == "CAMERA" else 0
-    if share > 0:
-        kick(scene.camera, int(frame), share)
+    if version == 0:
+        kicked(scene, age_s, marker, view, frame)
     show_layers(seed, age_s, plate, view, born, version, camera)
+    # (the flash and the wave are in the first two versions)
     late = age_s if version in (0, 1) else goal["seconds"]
     show_flash(late, plate, view, camera)
-    if goal["most"] and whole:
-        show_sparks(g, min(int(frame - math.ceil(first)) if frame >= math.ceil(first) else 0, goal["frames"] - 1), plate, view)
-    for name, o in KEPT["parts"].items():
-        if name.startswith("shower") and not whole:
-            seen(o, False)
-    show_light(age_s if whole else goal["light"]["seconds"] if goal.get("light") else 0, marker, view)
-    show_flare(scene, depsgraph, age_s if whole else goal["flare"]["seconds"] if goal.get("flare") else 0, marker, view)
-    share = felt(goal["screen"], age_s, marker, view) if whole and goal.get("screen") else 0
-    render = scene.render
     show_wave(nodes, late, marker, view, camera)
-    show_blur(nodes, share, marker, view, render.resolution_x * render.resolution_percentage / 100, render.resolution_y * render.resolution_percentage / 100)
+    share = show_near(scene, depsgraph, g if version == 0 else None, age_s, plate, marker, view)
+    size = scene.render.resolution_percentage / 100
+    show_blur(nodes, share, marker, view, scene.render.resolution_x * size, scene.render.resolution_y * size)
     show_wash(nodes, share)
 
 
