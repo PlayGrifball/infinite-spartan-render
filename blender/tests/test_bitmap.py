@@ -152,6 +152,20 @@ def test_an_array_is_read_mip_by_mip_each_mip_every_layer(monkeypatch):
         bitmap.decode_layers(bitmap_tag(8, 8, bitmap.BC1, 1, bytes(32), depth=2, kind=3))
 
 
+def test_a_grey_byte_a_pixel_is_read_opaque():
+    picture = bitmap.decode(bitmap_tag(2, 2, bitmap.AY8, 1, bytes([0, 10, 128, 255])))
+    assert picture.tolist() == [[[0, 0, 0, 255], [10, 10, 10, 255]], [[128, 128, 128, 255], [255, 255, 255, 255]]]
+
+
+def test_an_array_of_signed_maps_is_read_layer_by_layer():
+    def block(red):
+        return bytes([red, 0]) + bytes(6) + bytes(8)  # every texel its first end point
+
+    layers = bitmap.decode_layers(bitmap_tag(4, 4, bitmap.BC5_SNORM, 1, block(127) + block(0x81), depth=2, kind=3))
+
+    assert [layer[0, 0].tolist() for layer in layers] == [[255, 128, 128, 255], [1, 128, 128, 255]]
+
+
 def test_the_curve_is_the_bitmaps_curve_byte_srgb_linear_or_its_number():
     def with_curve(value):
         tag = bytearray(bitmap_tag(4, 4, bitmap.BC1, 1, bytes(8)))

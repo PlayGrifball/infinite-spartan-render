@@ -344,3 +344,41 @@ def test_the_blasts_tags_come_from_the_probe_folder_when_it_has_the_model(tmp_pa
 
     assert found["model"] == b"model"
     assert found["bitmaps"][1922547406] == (b"tag", [b"chunk"])
+
+
+def test_the_goals_explosion_is_described_with_its_flipbooks_laid_out(monkeypatch):
+    monkeypatch.setattr(bitmap, "decode_layers", lambda data: [numpy.zeros((512, 512, 4) if data == b"fire" else (64, 64, 4), numpy.uint8)] * (20 if data == b"fire" else 15))
+    monkeypatch.setattr(bitmap, "decode", lambda data, resources: numpy.zeros((128, 64, 4), numpy.uint8))
+    ids = effects.goal_bitmaps()
+    # The fire's flipbook in 5 columns, how its frames move in 4, its colors a picture of its own
+    assert (ids[-489437364], ids[1431440175], ids[1553981230], len(ids)) == (5, 4, None, 18)
+
+    pictures = effects.describe({}, 3.048, goal={tag_id: (b"fire" if tag_id == -489437364 else b"other", []) for tag_id in ids})["modelPictures"]
+
+    def size(tag_id):
+        return struct.unpack(">II", base64.b64decode(pictures[str(tag_id)].split(",", 1)[1])[16:24])
+
+    assert set(pictures) == {str(tag_id) for tag_id in ids}
+    assert (size(-489437364), size(1431440175), size(1553981230)) == ((1280, 1024), (256, 256), (64, 128))
+
+
+def test_the_goals_explosion_names_its_curves_and_pictures_whole():
+    goal = effects.MODELS["goalExplosion"]
+
+    assert len(goal["systems"]) == 9 and goal["gravity"] == effects.GRAVITY
+    for system in goal["systems"]:
+        assert (system["pictures"]["flow"] is not None) == (system["sheet"][2] > 1)
+        assert system["sheet"][0] * system["sheet"][1] >= system["sheet"][2]
+    assert (goal["screen"]["blur"], goal["screen"]["replace"], goal["shake"]["amount"]) == (0.7, 0.5, 0.01)
+
+
+def test_the_goals_tags_come_from_the_probe_folder_when_it_has_every_one(tmp_path):
+    ids = list(effects.goal_bitmaps())
+    for tag_id in ids[1:]:
+        (tmp_path / f"bitm_{tag_id}.bin").write_bytes(b"tag")
+    assert environment_dump.goal_tags(tmp_path) is None
+    (tmp_path / f"bitm_{ids[0]}.bin").write_bytes(b"first")
+
+    found = environment_dump.goal_tags(tmp_path)
+
+    assert set(found) == set(ids) and found[ids[0]] == (b"first", [])
