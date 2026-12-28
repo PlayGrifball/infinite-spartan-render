@@ -29,15 +29,17 @@ v, REACH = water["values"], 2.5
 LIGHT = (4.4, 8.0, 13.0)
 
 
-def image(name, pixels, colour, kind, depth):
+def image(name, shape, pixels, colour, kind, depth):
+    """A picture kept in the file; `pixels(a, b)` gives its rows a to b, asked for a few at a time."""
     old = bpy.data.images.get(name)
     if old:
         bpy.data.images.remove(old)
-    h, w = pixels.shape[:2]
+    h, w = shape
     made = bpy.data.images.new(name, w, h, alpha=False, float_buffer=not colour)
     made.colorspace_settings.name = "sRGB" if colour else "Non-Color"
     q = numpy.ones((h, w, 4), numpy.float32)
-    q[:, :, :3] = pixels
+    for a in range(0, h, 256):
+        q[a : a + 256, :, :3] = pixels(a, a + 256)
     made.pixels.foreach_set(q.ravel())
     made.file_format = kind
     made.update()
@@ -49,9 +51,10 @@ srgb = lambda x: numpy.where(x <= 0.0031308, x * 12.92, 1.055 * numpy.clip(x, 1e
 if BED in bpy.data.images:
     under_image, deep_image = bpy.data.images[BED], bpy.data.images["lake depth"]
 else:
-    data = numpy.load(f"{JOB}/water/bed.npy")
-    under_image = image(BED, srgb(numpy.clip(data[:, :, :3] / REACH, 0, 1)), True, "PNG", 8)
-    deep_image = image("lake depth", numpy.repeat(data[::2, ::2, 3:], 3, axis=2), False, "OPEN_EXR", 16)
+    data = numpy.load(f"{JOB}/water/bed.npy", mmap_mode="r")
+    under_image = image(BED, data.shape[:2], lambda a, b: srgb(numpy.clip(data[a:b, :, :3] / REACH, 0, 1)), True, "PNG", 8)
+    half = data[::2, ::2, 3:]
+    deep_image = image("lake depth", half.shape[:2], lambda a, b: half[a:b], False, "OPEN_EXR", 16)
 material = bpy.data.materials[water["material"]]
 t = material.node_tree
 shader = next(n for n in t.nodes if n.type == "BSDF_PRINCIPLED")

@@ -8,6 +8,7 @@ import sys
 import time
 
 import bpy
+import numpy
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import telemetry  # noqa: E402
@@ -24,7 +25,10 @@ def step(name, *needs):
     if not all(has(f) for f in needs):
         print(f"ISR_MATCH {name}: left out", flush=True)
         return
-    importlib.import_module(f"theater.{name}")
+    module = importlib.import_module(f"theater.{name}")
+    # A module keeps what it worked with for as long as the run lasts: hundreds of MB of numbers nobody asks for again
+    for kept in [k for k, value in vars(module).items() if isinstance(value, numpy.ndarray)]:
+        delattr(module, kept)
     gc.collect()
     phase(name)
 

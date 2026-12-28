@@ -14,7 +14,12 @@ box = lambda o: [o.matrix_world @ Vector(c) for c in o.bound_box]
 b = [c for o in waters for c in box(o)]
 low, high = [min(v[i] for v in b) for i in range(3)], [max(v[i] for v in b) for i in range(3)]
 top, wide = high[2], max(high[0] - low[0], high[1] - low[1])
-points, corners, kept, count = [], [], 0, 0
+kept, count = 0, 0
+deep = bpy.data.images["lake depth"]
+N = deep.size[0]
+x0, y0, cell, down = (low[0] + high[0]) / 2 - wide / 2, (low[1] + high[1]) / 2 - wide / 2, wide / N, Vector((0, 0, -1))
+# How far over the water the highest thing out of it is, at each place: one thing after another, over its own places alone
+over = numpy.full((N, N), -numpy.inf, numpy.float32)
 for o in bpy.data.objects:
     if o.type != "MESH" or o.hide_render:
         continue
@@ -43,27 +48,25 @@ for o in bpy.data.objects:
     if not len(tri):
         continue
     used, tri = numpy.unique(tri, return_inverse=True)
-    corners.append(tri.reshape(-1, 3) + count)
-    points.append(co[used])
+    co = co[used]
+    tree = BVHTree.FromPolygons(co.tolist(), tri.reshape(-1, 3).tolist(), all_triangles=True)
     count += len(used)
     kept += 1
-tree = BVHTree.FromPolygons(numpy.concatenate(points).tolist(), numpy.concatenate(corners).tolist(), all_triangles=True)
+    (left, near), (right, far) = co[:, :2].min(axis=0), co[:, :2].max(axis=0)
+    for row in range(max(0, int((near - y0) / cell) - 1), min(N, int((far - y0) / cell) + 2)):
+        y = y0 + (row + 0.5) * cell
+        for column in range(max(0, int((left - x0) / cell) - 1), min(N, int((right - x0) / cell) + 2)):
+            hit = tree.ray_cast((x0 + (column + 0.5) * cell, y, top + 400), down, 400.0)[3]
+            if hit is not None:
+                over[row, column] = max(over[row, column], 400.0 - hit)
 print("WET pieces", kept, "corners", count, flush=True)
-deep = bpy.data.images["lake depth"]
-N = deep.size[0]
 d = numpy.empty(N * N * 4, numpy.float32)
 deep.pixels.foreach_get(d)
 d = d.reshape(N, N, 4)
-x0, y0, cell, down, found = (low[0] + high[0]) / 2 - wide / 2, (low[1] + high[1]) / 2 - wide / 2, wide / N, Vector((0, 0, -1)), 0
-for row in range(N):
-    y = y0 + (row + 0.5) * cell
-    for column in range(N):
-        hit = tree.ray_cast((x0 + (column + 0.5) * cell, y, top + 400), down, 400.0)[3]
-        if hit is not None:
-            d[row, column, :3] = min(400.0 - hit, 20.0)
-            found += 1
+out_of_it = numpy.isfinite(over)
+d[out_of_it, :3] = numpy.minimum(over[out_of_it], 20.0)[:, None]
 deep.pixels.foreach_set(d.ravel())
 deep.update()
 deep.pack()
-print("WET out of the water", round(found / N / N, 4), "of the picture", flush=True)
+print("WET out of the water", round(float(out_of_it.mean()), 4), "of the picture", flush=True)
 print("WET built", flush=True)
