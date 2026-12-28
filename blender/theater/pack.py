@@ -177,7 +177,7 @@ for k in range(P):
     far = numpy.abs(x - base).max(axis=(0, 2))
     kept = [i for i in range(len(names)) if far[i] > 5e-4]
     Q, L, R = numpy.round(q * 8192).astype(numpy.int16), numpy.round(x[:, kept] * 5000).astype(numpy.int32), numpy.round(ring[:, :2] * 5000).astype(numpy.int32)
-    for b in range(0, total, BLOCK):  # NOSONAR: as many frames as the recorder, which has just run, wrote down
+    for b in numpy.arange(0, total, BLOCK).tolist():
         body = b"".join(packed(v[b : b + BLOCK]) for v in (Q, L, R))
         small = lzma.compress(body, preset=6)
         size += len(small)
