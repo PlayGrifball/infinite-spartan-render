@@ -161,9 +161,8 @@ MODELS["hammerBlast"] = {
 # The explosion the Grifball mode sets off on a plate that is scored on, effe 1192997229 (goal_explosion.json): its fire and smoke
 # ("systems"), its flash's dome, its light (gldf 1906711274), its sparks and embers (efge -402289237 and -2013405311), the wave that bends
 # the picture (prt3 -977981258), its lens flare (lens 1018824038), and what it does to a camera near it (sefc 1695810265): the kick ("shake")
-# and the blur and color over the whole picture ("screen"). EXACT (its tags, and the shaders and the program that play them) but how the
-# flare's brightest parts turn white. Not described: the simpler versions it has for a camera over 20 units away. Lengths in units, times in
-# seconds, colors linear; a layer's "sheet" is its flipbook's columns, rows and frames.
+# and the blur and color over the whole picture ("screen"). EXACT (its tags, and the shaders and the program that play them).
+# Lengths in units, times in seconds, colors linear; a layer's "sheet" is its flipbook's columns, rows and frames.
 MODELS["goalExplosion"] = json.loads(Path(__file__).with_name("goal_explosion.json").read_text())
 # A frame of its flipbooks as laid out, in pixels a side (they are 512 in the game)
 GOAL_CELL = 256

@@ -12,6 +12,9 @@ import { chaseShot, eyeShot } from '@replay/replayCamera';
 import { readGameFog } from '@replay/gameFog';
 import { readGameStars, starsLight, starsView } from '@replay/gameStars';
 import { readGameNebula, nebulaStrength } from '@replay/gameNebula';
+import { goalsOf } from '@replay/replayGoals';
+import { readGoalExplosion } from '@replay/gameGoalExplosion';
+import { GoalSparks, sparksOf } from '@replay/gameGoalSparks';
 import { BY, Movement } from './movement';
 
 /** A foot, the film's own measure, in meters. */
@@ -60,6 +63,59 @@ function blasts(replay: Replay): number[][] {
   }
   return out;
 }
+
+type Triple = [number, number, number];
+const crossed = (a: Triple, b: Triple): Triple => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+/** How many numbers a spark has in goal/sparks.bin: where it is and the way it flies (the scene's axes, meters from the marker), its size before it is stretched, its age and its speed (0 to 1 each). */
+const OF_A_SPARK = 9;
+
+/** The sparks of a moment, each as its numbers, one after another. */
+function sparkRows(flight: ReturnType<typeof sparksOf>, sparks: GoalSparks, axes: Triple[], unit: number, since: number): number[] {
+  const turned = (v: Triple, by: number) => [0, 1, 2].map(i => axes.reduce((sum, axis, a) => sum + axis[i] * v[a] * by, 0));
+  return flight(since).flatMap(spark => {
+    const speed = Math.min(Math.hypot(...spark.going) * sparks.fastest, 1);
+    return [...turned(spark.at, unit), ...turned(spark.going, 1), spark.size * unit, spark.since / spark.lifetime, speed];
+  });
+}
+
+/**
+ * What the mode sets off at every goal, on the plate of the team that did not score (`plates`: the map's; where who scored stood when they are not known): each one's frame, place and number,
+ * and its sparks as the site steps them, a match frame at a time (goal/sparks.bin: for each goal, each kind of spark and each frame `most` of them, a size of 0 for none).
+ */
+function explosions(env: any, replay: Replay, plates: { team: number; x: number; y: number; z: number }[]): number {
+  const explosion = readGoalExplosion(env),
+    models = env.effects?.modelPictures ?? {};
+  if (!explosion) return 0;
+  const listed = goalsOf(replay).flatMap(({ tick, player }) => {
+    const team = replay.players.find(p => p.id === player)?.team,
+      at = plates.find(g => g.team !== team) ?? momentsAt(replay, tick).find(m => m.player.id === player);
+    return at ? [[+((tick - replay.start) / BY + 1).toFixed(5), +(at.x * FEET).toFixed(4), +(((at.z ?? replay.floor) - replay.floor) * FEET).toFixed(4), +(-at.y * FEET).toFixed(4), tick]] : [];
+  });
+  const showers = explosion.sparks ?? [],
+    unit = explosion.unitMeters,
+    frames = Math.ceil(explosion.seconds * 30) + 1,
+    along: Triple = [explosion.along[0], explosion.along[2], -explosion.along[1]],
+    left = crossed(along, [0, 1, 0]),
+    most = Math.max(0, ...showers.map(s => s.most)),
+    all = new Float32Array(listed.length * showers.length * frames * most * OF_A_SPARK);
+  listed.forEach(([frame, , , , seed], g) =>
+    showers.forEach((sparks, s) => {
+      const axes: Triple[] = sparks.turned ? [along, left, [0, -1, 0]] : [[0, 1, 0], left, along],
+        flight = sparksOf(sparks, seed + s, { scale: explosion.scale, gravity: explosion.gravity, up: sparks.turned ? [0, 0, -1] : [1, 0, 0] }, explosion.marker);
+      for (let f = 0; f < frames; f++) all.set(sparkRows(flight, sparks, axes, unit, (Math.ceil(frame) + f - frame) / 30), ((g * showers.length + s) * frames + f) * most * OF_A_SPARK);
+    }),
+  );
+  const { pictures: _, ...own } = env.effects.models.goalExplosion;
+  write('goal', 'goal.json', { ...own, unit, frames, most, pictures: keepAll('goal', Object.fromEntries(idsOf(own).map(id => [id, models[id]]))) });
+  write('goal', 'list.json', listed);
+  write('goal', 'sparks.bin', new Uint8Array(all.buffer));
+  return listed.length;
+}
+/** Every picture an explosion's parts name, by its bitmap's number. */
+const idsOf = (own: any): string[] => {
+  const parts = [...own.systems, own.flash, ...(own.sparks ?? [])].flatMap((part: any) => Object.values(part.pictures));
+  return [...new Set([...parts, own.wave?.picture, own.wave?.mask, ...(own.flare?.rings ?? []).map((ring: any) => ring.picture)].filter(Boolean) as string[])];
+};
 
 /** What the site's mover asks of a weapon class's clips: how long each lasts and how fast it walks. */
 function clipFacts(file: string): any {
@@ -290,6 +346,7 @@ function map(env: any, replay: Replay): string[] {
 export interface Files {
   court: string;
   sounds: string;
+  goals: string;
   clips: Record<string, string>;
   firstPerson: Record<string, string>;
   full: Record<string, string>;
@@ -318,7 +375,8 @@ export function prepare(files: Files, replay: Replay, ids: number[], { stood, fr
     scores,
     carries: told.carries.map(([p, a, b]: number[]) => [p, Math.floor(a), Math.floor(b)]),
   });
-  const said: Record<string, unknown> = { blasts: hits.length, kills: told.kills.length, map: map(env, replay) };
+  const plates = files.goals ? JSON.parse(fs.readFileSync(files.goals, 'utf8')) : [];
+  const said: Record<string, unknown> = { blasts: hits.length, goals: env ? explosions(env, replay, plates) : 0, kills: told.kills.length, map: map(env, replay) };
   if (files.sounds) {
     const { doc, body } = opened(files.sounds),
       list = sounds(replay, doc.extras.sounds, files.clips, falls).map(([p, ...rest]) => [p === EVERYWHERE ? EVERYWHERE : k(p as number), ...rest]);

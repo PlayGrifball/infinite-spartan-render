@@ -1098,9 +1098,10 @@ picture) and the `light` that go with it; its seven pictures are in `modelPictur
 `waves` leave (inferred). A data folder probed without the blast gives the numbers alone.
 
 **A goal's explosion.** `effects.models.goalExplosion` (`blender/goal_explosion.json`) is what the Grifball mode sets off on the plate that is
-scored on (effe `1192997229`): nine layers of fire and smoke (`systems`), the flash's dome, the light on the court, the sparks and embers,
+scored on (effe `1192997229`): layers of fire and smoke (`systems`), the flash's dome, the light on the court, the sparks and embers,
 the wave that bends the picture, the lens flare, and what a camera near it feels (`shake`, `screen`: the blur and the color over the whole
-picture). Every curve is of the particle's age unless it says otherwise; `by` is which of a particle's eight random numbers it goes by. Its 18
+picture). `versions` says from how far off (units) each of its versions is played, and from the last on none; each layer has the first and last it is in. The flash
+and the wave are in the first two, the rest in the first alone. Every curve is of the particle's age unless it says otherwise; `by` is which of a particle's eight random numbers it goes by. Its 18
 pictures are in `effects.modelPictures` when the `--effects` folder holds every one of them: the flipbooks, and the maps of how each frame moves
 into the next (BC5 signed: 128 + 127 x the shift), in a grid of `sheet`'s columns.
 
@@ -1137,9 +1138,9 @@ fades and the distance it is dropped at) and its flipbook as one picture (a 2D a
 of 512 pixels; splash `414382808`, 2 of 1024; laid out in a grid of 256-pixel cells). An array's pixels are the tag's
 last bytes mip by mip, each mip every layer in turn (`bitmap.decode_layers`).
 
-Not read yet: how the FX scale reaches the effect (the particle shaders scale initial sizes and emission-shape offsets by an
-instance scale, not speeds, gravity or lifetimes: taken as that), and the optical-flow maps the flipbook's frames blend by.
-The gravity the multiplier scales is the game's own, 4.1712594 units/s² (`effects.gravity`).
+The FX scale scales a particle's size, where it starts and how far it moves (each step adds the scale x its velocity), not its lifetime.
+The gravity the multiplier scales is the game's own, 4.1712594 units/s² (`effects.gravity`). Not drawn yet: the optical-flow maps the
+flipbook's frames blend by.
 
 The long streaks of such a waterfall are neither of those: they are a third object, "Forerunner Energy Stream Long 02"
 (`-735518571`, bloc `-788514390`, effect `-1153166606`), recoloured. Its two particle systems each hold one particle that
@@ -1227,6 +1228,7 @@ and the light. The body is a tar (`Content-Type: application/x-tar`), of at most
 | `clips-hammer.glb`, `clips-sword.glb`, `clips-ball.glb`, `clips-shared.glb` (if there is one) | `/spartan-animations/{weaponClass}` |
 | `fpclips-hammer.glb`, `fpclips-sword.glb`, `fpclips-ball.glb` | `/first-person-animations/{weaponClass}` |
 | `ball.glb`, `thruster.glb` and `sounds.glb` (if there are any) | `/objects/...` |
+| `goals.json` (if there is one) | the map's goal plates, `[{ "team", "x", "y", "z" }]` in the film's feet: where the explosion of a goal stands (without it, where who scored stood) |
 
 The answer, and `GET /matches/{id}`, are `{ id, state, error }`; `GET /matches/{id}/file` is the finished file, and takes a `Range`. The
 same match made by the same scripts has the same id. It is a job like a render, after every court that waits, and takes some ten

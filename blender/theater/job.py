@@ -10,7 +10,7 @@ CODE = os.path.dirname(os.path.abspath(__file__))
 # A unit of the game's map files, in meters
 UNIT = 3.048
 # What the steps call their own things: a player named so gets another name
-OURS = ("Ball", "Spartans", "Cameras", "Effects", "Marks", "Sounds", "Arms", "Spots", "Match movement", "Hammer blasts")
+OURS = ("Ball", "Spartans", "Cameras", "Effects", "Marks", "Sounds", "Arms", "Spots", "Match movement", "Hammer blasts", "Goal explosions")
 
 
 def named_apart(players, taken):

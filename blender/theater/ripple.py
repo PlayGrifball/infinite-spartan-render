@@ -27,7 +27,6 @@ print("RIPPLE coordinates", [(o.name, o.type) for o in at.outputs], flush=True)
 place = Wire(c, at.outputs["Normalized"], THREE)
 px, py = c.part(place, 0), c.part(place, 1)
 wide = c.part(Wire(c, size.outputs["Dimensions"], THREE), 0)
-tall = c.part(Wire(c, size.outputs["Dimensions"], THREE), 1)
 for k in range(2):
     num = lambda what, first: (lambda n: (setattr(n.outputs[0], "default_value", first), Wire(c, n.outputs[0]))[1])(
         c.node("ShaderNodeValue", name=f"ripple {k} {what}")
@@ -48,7 +47,7 @@ for k in range(2):
     print("RIPPLE displace", [(i.name, i.type) for i in bent.inputs], flush=True) if not k else None
     # Read from this much aside: outward along the ring's own slope
     c.put(
-        c.join((c.part(way, 0) * 2.0 - 1.0) * far * wide, (c.part(way, 1) * -2.0 + 1.0) * far * tall, 0.0), next(i for i in bent.inputs if i.type == "VECTOR")
+        c.join((c.part(way, 0) * 2.0 - 1.0) * far * wide, (c.part(way, 1) * -2.0 + 1.0) * far * wide, 0.0), next(i for i in bent.inputs if i.type == "VECTOR")
     )
     image = bent.outputs["Image"]
 for n in set(look.nodes) - before:

@@ -140,14 +140,15 @@ def on_blasts(scene, *_):
     put_streaks(KEPT["streaks"], corners, look)
 
 
-BEND = 0.12
+# The game keeps its bends in 64ths of a pixel, by half the lens over the depth in units
+BEND = 1 / 64
 
 
 def on_the_picture(ring, age, at, frame):
     """A ring at a place before the camera: where on the picture, how large, and how far it bends it."""
     right, top, deep = frame
     half, away = ring["size"] * grown(ring["scale"], age) * UNIT * deep / -at.z, -at.z / UNIT
-    push = ring["strength"] * grown(ring["alpha"], age) * BEND / max(away, 0.1)
+    push = ring["strength"] * grown(ring["alpha"], age) * BEND * 0.5 * deep / right / max(away, 0.1)
     return {
         "x": 0.5 + at.x * deep / -at.z / right / 2,
         "y": 0.5 + at.y * deep / -at.z / top / 2,
