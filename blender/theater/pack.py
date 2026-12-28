@@ -6,7 +6,6 @@ import lzma
 import struct
 import sys
 import time
-import zlib
 from pathlib import Path
 
 import bpy
@@ -166,7 +165,7 @@ def packed(numbers):
 
 
 saved = {}
-sizes = {"zlib": 0, "lzma": 0}
+size = 0
 for k in range(P):
     began = time.time()
     q, x, ring, want = player(k)
@@ -178,17 +177,16 @@ for k in range(P):
     far = numpy.abs(x - base).max(axis=(0, 2))
     kept = [i for i in range(len(names)) if far[i] > 5e-4]
     Q, L, R = numpy.round(q * 8192).astype(numpy.int16), numpy.round(x[:, kept] * 5000).astype(numpy.int32), numpy.round(ring[:, :2] * 5000).astype(numpy.int32)
-    for b in range(0, total, BLOCK):
+    for b in range(0, total, BLOCK):  # NOSONAR: as many frames as the recorder, which has just run, wrote down
         body = b"".join(packed(v[b : b + BLOCK]) for v in (Q, L, R))
         small = lzma.compress(body, preset=6)
-        sizes["zlib"] += len(zlib.compress(body, 9)) if k == 0 else 0
-        sizes["lzma"] += len(small)
+        size += len(small)
         saved[f"{k}/{b // BLOCK}"] = numpy.frombuffer(small, numpy.uint8)
     saved[f"{k}/kept"], saved[f"{k}/base"] = numpy.array(kept), base.astype(numpy.float32).ravel()
     saved[f"{k}/hips"] = want[:, names.index("b_pelvis")].astype(numpy.float32)
-    print("PLAYER", k, "places kept", len(kept), "bytes so far", sizes, "took", round(time.time() - began), "s", flush=True)
+    print("PLAYER", k, "places kept", len(kept), "bytes so far", size, "took", round(time.time() - began), "s", flush=True)
 rowsjson = json.dumps({"names": names, "from": head["from"], "by": head["by"], "total": total, "block": BLOCK, "held": head["held"], "rows": rows})
 numpy.savez(
     "movement.npz", facts=numpy.frombuffer(lzma.compress(rowsjson.encode()), numpy.uint8), ball=ball, **{key.replace("/", "_"): v for key, v in saved.items()}
 )
-print("PACKED", sizes, "facts", len(lzma.compress(rowsjson.encode())), flush=True)
+print("PACKED", size, "facts", len(lzma.compress(rowsjson.encode())), flush=True)

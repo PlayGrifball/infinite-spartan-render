@@ -299,7 +299,7 @@ app.MapPost("/matches", async (HttpContext context, RenderService service, IOpti
     .RequireRateLimiting("submit")
     .WithName("SubmitMatch")
     .WithSummary("Ask for a whole match as a Blender file (.blend): its replay, its map and its players' models, as a tar")
-    .Accepts<Stream>(MatchFiles.ContentType)
+    .AddOpenApiOperationTransformer((operation, _, _) => ApiDocument.TakesAFile(operation, MatchFiles.ContentType))
     .Produces<JobStatusResponse>(StatusCodes.Status202Accepted)
     .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
     .Produces<ErrorResponse>(StatusCodes.Status415UnsupportedMediaType)

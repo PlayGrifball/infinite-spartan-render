@@ -236,6 +236,23 @@ public class HostingTests
         }
     }
 
+    private static readonly string[] MatchAnswers = ["202", "400", "415", "429", "503"];
+
+    [Test]
+    public async Task TheOpenApiDocument_DescribesAMatch_AsATarSentAsItIs()
+    {
+        var post = (await OpenApiDocument()).GetProperty("paths").GetProperty("/matches").GetProperty("post");
+        var content = post.GetProperty("requestBody").GetProperty("content").EnumerateObject().Single();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(post.GetProperty("requestBody").GetProperty("required").GetBoolean(), Is.True);
+            Assert.That(content.Name, Is.EqualTo("application/x-tar"));
+            Assert.That(content.Value.GetProperty("schema").GetProperty("format").GetString(), Is.EqualTo("binary"));
+            Assert.That(post.GetProperty("responses").EnumerateObject().Select(r => r.Name), Is.EquivalentTo(MatchAnswers));
+        }
+    }
+
     [Test]
     public async Task SwaggerUi_ShowsTheDocument()
     {
