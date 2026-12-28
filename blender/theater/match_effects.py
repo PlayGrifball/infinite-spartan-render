@@ -146,13 +146,13 @@ def particle(system, emitter, seed, lifespan, alive, pull, game, shape_scale):
     fall = alive / k - (1 - math.exp(-k * alive)) / (k * k) if k > 1e-6 else alive * alive / 2
     push = system.get("acceleration")
     faster, moved = wandered(push, hashed(seed, 13), alive / lifespan, alive, lifespan, game) if push else ((0, 0, 0), (0, 0, 0))
-    at = [start[i] + way[i] * v0 * glide - game[2][i] * pull * fall + moved[i] for i in range(3)]
+    at = [start[i] + shape_scale * (way[i] * v0 * glide - game[2][i] * pull * fall + moved[i]) for i in range(3)]
     return at, [way[i] * v0 * math.exp(-k * alive) - game[2][i] * pull * glide + faster[i] for i in range(3)]
 
 
 def particles(name, system, seconds, gravity, game, shape_scale, seed_of_all):
     """What is alive: (its place in the effect's frame, its age 0 to 1, its seconds, its seed, its emitter, the way it goes)."""
-    longest, pull = max(system["lifespan"]["min"], system["lifespan"]["max"]), 0.5 * system["gravity"] * gravity
+    longest, pull = max(system["lifespan"]["min"], system["lifespan"]["max"]), system["gravity"] * gravity
     for e, emitter in enumerate(system["emitters"]):
         for born, seed in births(name, system, emitter, e, seconds, longest, seed_of_all):
             lifespan, alive = value(system["lifespan"], 1, 0, seed, 1), seconds - born

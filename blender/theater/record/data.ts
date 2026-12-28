@@ -14,7 +14,7 @@ import { readGameStars, starsLight, starsView } from '@replay/gameStars';
 import { readGameNebula, nebulaStrength } from '@replay/gameNebula';
 import { goalsOf } from '@replay/replayGoals';
 import { readGoalExplosion } from '@replay/gameGoalExplosion';
-import { sparksOf } from '@replay/gameGoalSparks';
+import { GoalSparks, sparksOf } from '@replay/gameGoalSparks';
 import { BY, Movement } from './movement';
 
 /** A foot, the film's own measure, in meters. */
@@ -69,6 +69,15 @@ const crossed = (a: Triple, b: Triple): Triple => [a[1] * b[2] - a[2] * b[1], a[
 /** How many numbers a spark has in goal/sparks.bin: where it is and the way it flies (the scene's axes, meters from the marker), its size before it is stretched, its age and its speed (0 to 1 each). */
 const OF_A_SPARK = 9;
 
+/** The sparks of a moment, each as its numbers, one after another. */
+function sparkRows(flight: ReturnType<typeof sparksOf>, sparks: GoalSparks, axes: Triple[], unit: number, since: number): number[] {
+  const turned = (v: Triple, by: number) => [0, 1, 2].map(i => axes.reduce((sum, axis, a) => sum + axis[i] * v[a] * by, 0));
+  return flight(since).flatMap(spark => {
+    const speed = Math.min(Math.hypot(...spark.going) * sparks.fastest, 1);
+    return [...turned(spark.at, unit), ...turned(spark.going, 1), spark.size * unit, spark.since / spark.lifetime, speed];
+  });
+}
+
 /**
  * What the mode sets off at every goal, on the plate of the team that did not score (`plates`: the map's; where who scored stood when they are not known): each one's frame, place and number,
  * and its sparks as the site steps them, a match frame at a time (goal/sparks.bin: for each goal, each kind of spark and each frame `most` of them, a size of 0 for none).
@@ -92,15 +101,8 @@ function explosions(env: any, replay: Replay, plates: { team: number; x: number;
   listed.forEach(([frame, , , , seed], g) =>
     showers.forEach((sparks, s) => {
       const axes: Triple[] = sparks.turned ? [along, left, [0, -1, 0]] : [[0, 1, 0], left, along],
-        flight = sparksOf(sparks, seed + s, { scale: explosion.scale, gravity: explosion.gravity, up: sparks.turned ? [0, 0, -1] : [1, 0, 0] }, explosion.marker),
-        turned = (v: Triple, by: number) => [0, 1, 2].map(i => axes.reduce((sum, axis, a) => sum + axis[i] * v[a] * by, 0));
-      for (let f = 0; f < frames; f++) {
-        const since = (Math.ceil(frame) + f - frame) / 30;
-        flight(since).forEach((spark, i) => {
-          const speed = Math.min(Math.hypot(...spark.going) * sparks.fastest, 1);
-          all.set([...turned(spark.at, unit), ...turned(spark.going, 1), spark.size * unit, spark.since / spark.lifetime, speed], ((g * showers.length + s) * frames + f) * most * OF_A_SPARK + i * OF_A_SPARK);
-        });
-      }
+        flight = sparksOf(sparks, seed + s, { scale: explosion.scale, gravity: explosion.gravity, up: sparks.turned ? [0, 0, -1] : [1, 0, 0] }, explosion.marker);
+      for (let f = 0; f < frames; f++) all.set(sparkRows(flight, sparks, axes, unit, (Math.ceil(frame) + f - frame) / 30), ((g * showers.length + s) * frames + f) * most * OF_A_SPARK);
     }),
   );
   const { pictures: _, ...own } = env.effects.models.goalExplosion;

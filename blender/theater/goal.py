@@ -14,8 +14,8 @@ goal, listed = told("goal/goal.json"), told("goal/list.json")
 home = bpy.data.collections.new("Goal explosions")
 s.collection.children.link(home)
 home["goal"], home["list"], home["floor"] = json.dumps(goal), json.dumps(listed), FLOOR
-# How many numbers a spark has
-SPARK = 9
+# How far a pixel is, as the camera tells a material
+AWAY = "View Distance"
 
 
 def image(name, colour):
@@ -55,8 +55,8 @@ class Look(Nodes):
         """How far over the floor it is along the view, up to 1: it ends there softly, not in a line. `moved`: how much farther than it is drawn it stands."""
         geometry, camera = self.node("ShaderNodeNewGeometry"), self.node("ShaderNodeCameraData")
         rise = self.part(Wire(self, geometry.outputs["Incoming"], THREE), 2)
-        height = self.part(Wire(self, geometry.outputs["Position"], THREE), 2) - FLOOR - rise * Wire(self, camera.outputs["View Distance"]) * moved
-        straight = Wire(self, camera.outputs["View Z Depth"]) / Wire(self, camera.outputs["View Distance"])
+        height = self.part(Wire(self, geometry.outputs["Position"], THREE), 2) - FLOOR - rise * Wire(self, camera.outputs[AWAY]) * moved
+        straight = Wire(self, camera.outputs["View Z Depth"]) / Wire(self, camera.outputs[AWAY])
         behind = self.clamp(height / self.most(rise, 1e-4) * straight / far)
         return self.most(behind, 1.0 - self.over(rise, 1e-4))
 
@@ -127,7 +127,7 @@ def flash():
     # How far off edge on it is to the way from the eye to its middle
     geometry, camera = m.node("ShaderNodeNewGeometry"), m.node("ShaderNodeCameraData")
     place, incoming = Wire(m, geometry.outputs["Position"], THREE), Wire(m, geometry.outputs["Incoming"], THREE)
-    away = Wire(m, look.outputs["Location"], THREE) - (place + incoming * Wire(m, camera.outputs["View Distance"]))
+    away = Wire(m, look.outputs["Location"], THREE) - (place + incoming * Wire(m, camera.outputs[AWAY]))
     straight = m.node("ShaderNodeVectorMath", operation="NORMALIZE")
     m.put(away, straight.inputs[0])
     dot = m.node("ShaderNodeVectorMath", operation="DOT_PRODUCT")

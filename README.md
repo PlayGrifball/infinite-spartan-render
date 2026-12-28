@@ -1137,9 +1137,9 @@ fades and the distance it is dropped at) and its flipbook as one picture (a 2D a
 of 512 pixels; splash `414382808`, 2 of 1024; laid out in a grid of 256-pixel cells). An array's pixels are the tag's
 last bytes mip by mip, each mip every layer in turn (`bitmap.decode_layers`).
 
-Not read yet: how the FX scale reaches the effect (the particle shaders scale initial sizes and emission-shape offsets by an
-instance scale, not speeds, gravity or lifetimes: taken as that), and the optical-flow maps the flipbook's frames blend by.
-The gravity the multiplier scales is the game's own, 4.1712594 units/s² (`effects.gravity`).
+The FX scale scales a particle's size, where it starts and how far it moves (each step adds the scale x its velocity), not its lifetime.
+The gravity the multiplier scales is the game's own, 4.1712594 units/s² (`effects.gravity`). Not drawn yet: the optical-flow maps the
+flipbook's frames blend by.
 
 The long streaks of such a waterfall are neither of those: they are a third object, "Forerunner Energy Stream Long 02"
 (`-735518571`, bloc `-788514390`, effect `-1153166606`), recoloured. Its two particle systems each hold one particle that

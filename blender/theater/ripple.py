@@ -48,7 +48,7 @@ for k in range(2):
     print("RIPPLE displace", [(i.name, i.type) for i in bent.inputs], flush=True) if not k else None
     # Read from this much aside: outward along the ring's own slope
     c.put(
-        c.join((c.part(way, 0) * 2.0 - 1.0) * far * wide, (c.part(way, 1) * -2.0 + 1.0) * far * tall, 0.0), next(i for i in bent.inputs if i.type == "VECTOR")
+        c.join((c.part(way, 0) * 2.0 - 1.0) * far * wide, (c.part(way, 1) * -2.0 + 1.0) * far * wide, 0.0), next(i for i in bent.inputs if i.type == "VECTOR")
     )
     image = bent.outputs["Image"]
 for n in set(look.nodes) - before:
