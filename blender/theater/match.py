@@ -10,21 +10,23 @@ import time
 import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import telemetry  # noqa: E402
 from theater.job import CODE, MATCH, OUT, has, plays, told  # noqa: E402
 
 s, began = bpy.context.scene, time.time()
 # How the game shows light: what the steps of the look need of the map
 DISPLAY = "display.json"
+# Tells each step's time and memory
+phase = telemetry.Phases(lambda: bpy.data.images)
 
 
 def step(name, *needs):
     if not all(has(f) for f in needs):
         print(f"ISR_MATCH {name}: left out", flush=True)
         return
-    at = time.time()
     importlib.import_module(f"theater.{name}")
     gc.collect()
-    print(f"ISR_PHASE {name} {time.time() - at:.1f}", flush=True)
+    phase(name)
 
 
 def lake_bed():
@@ -84,5 +86,7 @@ bpy.data.orphans_purge(do_recursive=True)
 s.sync_mode, s["auto brightness"] = "AUDIO_SYNC" if has("sound/list.json") else "FRAME_DROP", True
 s.camera = bpy.data.objects[f"Follow {MATCH['players'][0]['name']}"]
 s.frame_set(1)
+phase("tidy")
 bpy.ops.wm.save_as_mainfile(filepath=OUT, compress=True)
+phase("save")
 print(f"ISR_MATCH {os.path.getsize(OUT)} bytes in {time.time() - began:.0f} s", flush=True)

@@ -1246,7 +1246,8 @@ render needs several GB of RAM), `MaxQueued` (20; more gets 503), `SubmitsPerMin
 `BodiesPath` (`/app/blender/bodies.json`), and the courts' limits `CourtMaxRadius` (1000), `CourtMaxObjects` (10000),
 `CourtMaxPictures` (1000), `CourtMaxMegapixels` (512), `CourtTimeoutSeconds` (1800), `CourtMaxQueued` (2) and
 `CourtMaxUploads` (2): see Courts; and the matches' `MatchScripts` (`/app/blender/theater`), `NodePath` (`node`), `MatchMaxBytes`
-(1 GB), `MatchMaxQueued` (2), `MatchTimeoutSeconds` (1800, each step), `MatchDays` (7) and `MatchMaxKept` (8): see Matches.
+(1 GB), `MatchMaxQueued` (2), `MatchTimeoutSeconds` (1800, each step), `MatchDays` (7) and `MatchMaxKept` (8): see Matches. The machine's own memory (`/proc/meminfo`, not the container's limit) is looked at too: a match waits
+until `MatchNeedsMemoryMb` (9000) are left, up to `MatchWaitsMinutes` (60), and any run is stopped when less than `StopBelowMemoryMb` (1536) are; 0 turns either off.
 
 **`Device`: a graphics card or the CPU.** `cpu` has Cycles bake every texture and draw the still pictures, as ever. `gpu` has Eevee
 do it with the ordinary graphics driver (`/dev/dri`; no ROCm or CUDA): a bake is then a picture of the mesh laid out by its

@@ -89,6 +89,13 @@ public sealed class RenderOptions
     public int MatchTimeoutSeconds { get; set; } = 1800;
     public int MatchDays { get; set; } = 7;
     public int MatchMaxKept { get; set; } = 8;
+    // The machine's own memory, in MB (0: do not look). A match starts once it has MatchNeedsMemoryMb left, looking every MatchLooksSeconds and
+    // giving up after MatchWaitsMinutes; any run of Blender or Node is stopped when less than StopBelowMemoryMb is left.
+    public int MatchNeedsMemoryMb { get; set; } = 9000;
+    public int MatchLooksSeconds { get; set; } = 30;
+    public int MatchWaitsMinutes { get; set; } = 60;
+    public int StopBelowMemoryMb { get; set; } = 1536;
+    public string MemoryInfoPath { get; set; } = "/proc/meminfo";
     // Import every core in the background at startup and daily, so no request waits for a first import.
     public bool WarmImports { get; set; } = true;
     public string[] Cores { get; set; } = ["Mark VII", "Mark V [B]", "Yoroi", "Eaglestrike", "Rakshasa", "Chimera", "Mirage IIC", "HAZMAT", "Mark IV"];
@@ -291,14 +298,22 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             process.ErrorDataReceived += (_, e) => run.Read(e.Data);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
+            GoesFirst(process);
+            using var low = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            using var looking = new Timer(_ => { if (MachineMemory.Below(o.StopBelowMemoryMb, o.MemoryInfoPath)) CancelQuietly(low); }, null, LookEvery, LookEvery);
 
             try
             {
-                await process.WaitForExitAsync(timeout.Token);
+                await process.WaitForExitAsync(low.Token);
             }
             catch (OperationCanceledException)
             {
                 process.Kill(entireProcessTree: true);
+                if (!timeout.IsCancellationRequested)
+                {
+                    report.Tell("was stopped: the machine ran low on memory");
+                    throw new CourtFailedException(MachineMemory.RanLow);
+                }
                 report.Tell("was stopped");
                 if (cancellationToken.IsCancellationRequested) throw;
                 // Blender hung on a more picture, after the picture asked for: that picture stands
@@ -318,6 +333,22 @@ public sealed class BlenderRunner(IOptions<RenderOptions> options, GameData data
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    // Memory can go in seconds
+    private static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(1);
+
+    private static void CancelQuietly(CancellationTokenSource source)
+    {
+        try { source.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    // Should the machine run out all the same, this is what the system ends, not another program on it
+    private static void GoesFirst(Process process)
+    {
+        try { File.WriteAllText($"/proc/{process.Id}/oom_score_adj", "1000"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { }
     }
 
     private static void ExtendFor(CancellationTokenSource timeout, int seconds)

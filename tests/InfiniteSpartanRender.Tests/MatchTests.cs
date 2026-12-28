@@ -60,6 +60,8 @@ public class MatchTests
         _dir = Path.Combine(Path.GetTempPath(), "isr-match-" + Guid.NewGuid().ToString("N"));
         _runner = new FakeRunner();
         _settings.Clear();
+        Directory.CreateDirectory(_dir);
+        MachineHas(32000);
         Start();
     }
 
@@ -73,6 +75,8 @@ public class MatchTests
             b.UseSetting("Render:WorkDirectory", Path.Combine(_dir, "work"));
             b.UseSetting("Render:DataDirectory", Path.Combine(_dir, "data"));
             b.UseSetting("Render:WarmImports", "false");
+            b.UseSetting("Render:MemoryInfoPath", MemoryFile);
+            b.UseSetting("Render:MatchLooksSeconds", "1");
             foreach (var (name, value) in _settings) b.UseSetting(name, value);
             b.ConfigureServices(s => s.Replace(ServiceDescriptor.Singleton<IBlenderRunner>(_runner)));
         });
@@ -86,6 +90,10 @@ public class MatchTests
         _factory.Dispose();
         if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
     }
+
+    private string MemoryFile => Path.Combine(_dir, "meminfo");
+
+    private void MachineHas(int mb) => File.WriteAllText(MemoryFile, $"MemTotal:       64000000 kB\nMemFree:          100000 kB\nMemAvailable:   {mb * 1024} kB\n");
 
     private string MatchFolder => Path.Combine(_dir, "cache", "matches");
 
@@ -315,6 +323,62 @@ public class MatchTests
     }
 
     [Test]
+    public async Task AMatchWaits_UntilTheMachineHasRoomForIt_AndHoldsNobodyUpMeanwhile()
+    {
+        MachineHas(5000);
+        var id = await IdOf(await Post(Tar(Files)));
+        await Task.Delay(1500);
+        var waiting = (await _client.GetFromJsonAsync<JsonElement>($"/matches/{id}")).GetProperty("state").GetString();
+        var madeMeanwhile = _runner.Matches.Count;
+        using var render = await _client.PostAsJsonAsync("/spartans", new { core = "Mark VII" });
+        var renderId = await IdOf(render);
+        await Eventually(() => Directory.EnumerateFiles(Path.Combine(_dir, "cache"), renderId + "*").Any());
+        MachineHas(12000);
+        var ended = await Ended(id);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(waiting, Is.EqualTo("queued"));
+            Assert.That(madeMeanwhile, Is.Zero);
+            Assert.That(ended.GetProperty("state").GetString(), Is.EqualTo("done"));
+        }
+    }
+
+    [Test]
+    public async Task AMatchTheMachineNeverHasRoomFor_IsGivenUp_AndLeavesNothing()
+    {
+        _settings["Render:MatchWaitsMinutes"] = "0";
+        Start();
+        MachineHas(5000);
+        var failed = await Ended(await IdOf(await Post(Tar(Files))));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(failed.GetProperty("state").GetString(), Is.EqualTo("failed"));
+            Assert.That(failed.GetProperty("error").GetString(), Is.EqualTo(MachineMemory.NoRoom));
+            Assert.That(_runner.Matches, Is.Empty);
+            Assert.That(Directory.EnumerateDirectories(MatchFolder), Is.Empty);
+        }
+    }
+
+    [TestCase("MemTotal: 5 kB\nMemAvailable:    2048000 kB\n", 2000L)]
+    [TestCase("MemTotal: 5 kB\n", null)]
+    [TestCase("MemAvailable: lots\n", null)]
+    [TestCase(null, null)]
+    public void TheMachinesMemory_IsRead_WhereTheSystemSays(string? says, long? mb)
+    {
+        if (says is null) File.Delete(MemoryFile);
+        else File.WriteAllText(MemoryFile, says);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(MachineMemory.AvailableMb(MemoryFile), Is.EqualTo(mb));
+            Assert.That(MachineMemory.Below(2001, MemoryFile), Is.EqualTo(mb is not null));
+            Assert.That(MachineMemory.Below(0, MemoryFile), Is.False);
+        }
+    }
+
+    [Test]
     public async Task AMapThatGivesNoFile_SaysWhy()
     {
         _runner.RefuseMap = "The map could not be read.";
@@ -416,6 +480,31 @@ public class MatchRunnerTests
             $"{blender} --python-exit-code 3 --python /theater/pack.py -- /assets/purp.blend",
             $"{blender} /maps/map.blend --python-exit-code 3 --python /theater/match.py -- /assets/purp.blend {output}",
         }));
+    }
+
+    [Test]
+    public async Task AStep_IsStopped_WhenTheMachineRunsLowOnMemory()
+    {
+        var memory = Path.Combine(_dir, "meminfo");
+        await File.WriteAllTextAsync(memory, "MemAvailable: 9000000 kB\n");
+        var still = Path.Combine(_dir, "still.txt");
+        var options = Options.Create(new RenderOptions
+        {
+            NodePath = Script("node", $"echo 'MemAvailable: 1000000 kB' > {memory}; sleep 20; echo here > {still}; echo made > match.json"),
+            CacheDirectory = Path.Combine(_dir, "cache"),
+            WorkDirectory = Path.Combine(_dir, "work"),
+            DataDirectory = Directory.CreateDirectory(Path.Combine(_dir, "data")).FullName,
+            MemoryInfoPath = memory,
+        });
+        var began = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        Assert.That(() => new BlenderRunner(options, new GameData(options)).RunMatchAsync(new MatchJob(_dir, "/maps/map.blend"), Path.Combine(_dir, "out.blend"), CancellationToken.None),
+            Throws.TypeOf<CourtFailedException>().With.Message.EqualTo(MachineMemory.RanLow));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(System.Diagnostics.Stopwatch.GetElapsedTime(began), Is.LessThan(TimeSpan.FromSeconds(15)));
+            Assert.That(File.Exists(still), Is.False);
+        }
     }
 
     [Test]

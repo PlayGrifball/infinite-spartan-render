@@ -4,8 +4,8 @@ using System.Text.Json;
 
 namespace InfiniteSpartanRender;
 
-// A match's Blender file waiting for a slot: what it is made from is on disk (Folder) until its run ends.
-public sealed record QueuedMatch(string Id, string Folder, ActivityContext Parent, string? Caller) : QueuedWork(Id, Parent, Caller);
+// A match's Blender file waiting for a slot: what it is made from is on disk (Folder) until its run ends. Since: when it was first put off for want of memory.
+public sealed record QueuedMatch(string Id, string Folder, ActivityContext Parent, string? Caller, DateTimeOffset? Since = null) : QueuedWork(Id, Parent, Caller);
 
 // A posted match taken in: its job; what is wrong with it; or neither, when it cannot be taken now.
 public sealed record MatchAnswer(JobStatus? Job, string? Problem = null);
@@ -88,9 +88,40 @@ public sealed partial class RenderService
 
     private static readonly KeyValuePair<string, object?> MatchKind = new("kind", "match");
 
+    // Puts a match off while the machine has no room for it, its slot free for others meanwhile; whether it did.
+    private bool PutOff(QueuedMatch job, CancellationToken cancellationToken)
+    {
+        var o = options.Value;
+        if (!MachineMemory.Below(o.MatchNeedsMemoryMb, o.MemoryInfoPath)) return false;
+        var since = job.Since ?? DateTimeOffset.UtcNow;
+        if (DateTimeOffset.UtcNow - since >= TimeSpan.FromMinutes(o.MatchWaitsMinutes))
+        {
+            logger.LogWarning("Match {Id} given up: the machine had less than {Needed} MB left since {Since}", job.Id, o.MatchNeedsMemoryMb, since);
+            Interlocked.Decrement(ref _matchesWaiting);
+            _matches[job.Id] = new JobStatus(job.Id, JobState.Failed, MachineMemory.NoRoom, DateTimeOffset.UtcNow);
+            RenderTelemetry.Jobs.Add(1, new KeyValuePair<string, object?>("outcome", "no_memory"), Caller(job.Caller), MatchKind);
+            DeleteFolderQuietly(job.Folder);
+            return true;
+        }
+        if (job.Since is null) logger.LogInformation("Match {Id} waits: the machine has less than {Needed} MB left", job.Id, o.MatchNeedsMemoryMb);
+        _ = Again();
+        return true;
+
+        async Task Again()
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, o.MatchLooksSeconds)), cancellationToken);
+                _work.TryAdd(job with { Since = since }, WorkClass.Match);
+            }
+            catch (OperationCanceledException) { }
+        }
+    }
+
     private async Task RunMatch(QueuedMatch job, CancellationToken cancellationToken)
     {
-        var (id, folder, parent, caller) = job;
+        if (PutOff(job, cancellationToken)) return;
+        var (id, folder, parent, caller, _) = job;
         var partial = Path.Combine(MatchFolder, id + ".partial.blend");
         Interlocked.Decrement(ref _matchesWaiting);
         _matches[id] = new JobStatus(id, JobState.Running, null, DateTimeOffset.UtcNow);
