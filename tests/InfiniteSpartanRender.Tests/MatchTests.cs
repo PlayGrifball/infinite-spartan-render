@@ -231,6 +231,7 @@ public class MatchTests
 
     [TestCase("replay.json", "the match lacks replay.json")]
     [TestCase("map.mvar", "the match lacks map.mvar")]
+    [TestCase("lightprobes.blob", "the match lacks lightprobes.blob")]
     [TestCase("lite-12.glb", "the match lacks lite-12.glb")]
     public async Task AMatchWithoutAFileItNeeds_IsRefused(string missing, string said)
     {

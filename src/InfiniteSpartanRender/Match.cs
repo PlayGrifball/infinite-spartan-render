@@ -16,13 +16,13 @@ public static partial class MatchFiles
     public const string Map = "map.mvar";
     public const string LightProbes = "lightprobes.blob";
 
-    // Every match has these; what else it may have; and a player's three models, by the player's id in the replay.
+    // Every match has these (the light probes too: what is no part of the map is lit by them alone); what else it may have; and a player's three models, by the player's id in the replay.
     private static readonly string[] Needed =
     [
-        "replay.json", Map, "court.glb", "ball.glb", "clips-hammer.glb", "clips-sword.glb", "clips-ball.glb", "fpclips-hammer.glb", "fpclips-sword.glb", "fpclips-ball.glb",
+        "replay.json", Map, LightProbes, "court.glb", "ball.glb", "clips-hammer.glb", "clips-sword.glb", "clips-ball.glb", "fpclips-hammer.glb", "fpclips-sword.glb", "fpclips-ball.glb",
     ];
 
-    private static readonly string[] Optional = [LightProbes, "clips-shared.glb", "thruster.glb", "sounds.glb"];
+    private static readonly string[] Optional = ["clips-shared.glb", "thruster.glb", "sounds.glb"];
     private static readonly string[] Models = ["full", "lite", "fp"];
 
     [GeneratedRegex(@"^(?<model>full|lite|fp)-(?<player>\d{1,3})\.glb$", RegexOptions.ExplicitCapture, 1000)]
