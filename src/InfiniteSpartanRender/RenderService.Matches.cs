@@ -138,11 +138,10 @@ public sealed partial class RenderService
     {
         var map = Path.Combine(folder, MatchFiles.Map);
         var probes = Path.Combine(folder, MatchFiles.LightProbes);
-        var hasProbes = File.Exists(probes);
         var id = new CourtRequest
         {
             Map = await File.ReadAllBytesAsync(map, cancellationToken),
-            LightProbes = hasProbes ? await File.ReadAllBytesAsync(probes, cancellationToken) : null,
+            LightProbes = await File.ReadAllBytesAsync(probes, cancellationToken),
             Blend = true,
         }.Id(_courtRenderer.Value);
         var blend = BlendPath(id);
@@ -156,7 +155,7 @@ public sealed partial class RenderService
         Directory.CreateDirectory(CourtFolder);
         try
         {
-            var counts = await runner.RunCourtAsync(new CourtJob(map, null, false, o.CourtMaxObjects, o.CourtMaxPictures, o.CourtMaxMegapixels * 1_000_000L, hasProbes ? probes : null, true), partial, cancellationToken);
+            var counts = await runner.RunCourtAsync(new CourtJob(map, null, false, o.CourtMaxObjects, o.CourtMaxPictures, o.CourtMaxMegapixels * 1_000_000L, probes, true), partial, cancellationToken);
             await File.WriteAllTextAsync(CourtCountsPath(id), JsonSerializer.Serialize(counts), cancellationToken);
             File.Move(partial, blend, overwrite: true);
             return blend;

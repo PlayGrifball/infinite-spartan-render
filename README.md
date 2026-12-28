@@ -1214,7 +1214,7 @@ and the light. The body is a tar (`Content-Type: application/x-tar`), of at most
 | File | What |
 | --- | --- |
 | `replay.json` | the match's replay, as Grif serves it (`GET /matches/{id}/replay` there) |
-| `map.mvar`, `lightprobes.blob` (if the map has them) | the map's own files, as `POST /courts` takes them |
+| `map.mvar`, `lightprobes.blob` | the map's own files, as `POST /courts` takes them; the light probes too, as the Spartans and all else that is no part of the map are lit by them alone |
 | `court.glb` | the map's court, as `POST /courts` made it |
 | `full-<id>.glb`, `lite-<id>.glb`, `fp-<id>.glb` | each player's model, light model and first-person arms, `<id>` being the player's in the replay |
 | `clips-hammer.glb`, `clips-sword.glb`, `clips-ball.glb`, `clips-shared.glb` (if there is one) | `/spartan-animations/{weaponClass}` |
