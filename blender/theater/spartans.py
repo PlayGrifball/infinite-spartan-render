@@ -193,7 +193,7 @@ def add(player):
         body.append(o)
     for o in body:
         o["match"] = f"body:{k}"
-    for weapon, parts in held.items():
+    for weapon, parts in ((w, p) for w, p in held.items() if w in grips):
         arm(player, rig, group, weapon, parts, rests, grips[weapon])
     helmet_cameras(rig, name)
     rig.data.pose_position = "POSE"
