@@ -16,6 +16,10 @@ public static partial class CacheGeneration
     // (ApplyCourts) and the Spartans' generation (Apply) leaves it alone.
     public const string CourtsFolder = "courts";
 
+    // The matches' folder in the cache (POST /matches): finished files that people are fetching, each named by what it was
+    // made from and with. A new renderer or new data leaves them: they go by their age (RenderService.SweepMatches).
+    public const string MatchesFolder = "matches";
+
     public sealed record Generation(string Renderer, string Data);
 
     // The Spartans' ragdoll in the data folder. Only the clip files have it (RenderService.Animations), so it is no part of
@@ -107,7 +111,7 @@ public static partial class CacheGeneration
         foreach (var directory in Directory.EnumerateDirectories(cacheDirectory))
         {
             var name = Path.GetFileName(directory);
-            if (name is "lost+found" or CourtsFolder || (name == "imports" && !dropImports)) continue;
+            if (name is "lost+found" or CourtsFolder or MatchesFolder || (name == "imports" && !dropImports)) continue;
             dropped += Empty(directory);
         }
         Record(cacheDirectory, current);

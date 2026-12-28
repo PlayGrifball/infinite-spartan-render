@@ -1,5 +1,8 @@
 # The Ekur fork commit the image builds; the final stage writes it next to the scripts, for the render ids
 ARG EKUR_COMMIT=df0e7ecc3bfed8952ce824b838923b67fa1053af
+# The commit of Grif (PlayGrifball/GrifballWebApp, public) whose replay scene records a match for its Blender file (blender/theater/record):
+# moved by hand, when the site's replay has changed in a way the files should too
+ARG GRIF_COMMIT=f2ea507e3a4f4820e6d31b9589cd4261b061ad6c
 FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 COPY global.json InfiniteSpartanRender.slnx ./
@@ -64,6 +67,18 @@ WORKDIR /opt/optimize
 COPY blender/optimize/package.json blender/optimize/package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev
 
+# The match recorder (blender/theater/record): Grif's replay scene and what it needs as one file for Node. esbuild's program is a package of its own,
+# which npm checks against the lockfile; no install script runs.
+FROM optimize AS record
+ARG GRIF_COMMIT
+WORKDIR /opt/record
+ADD https://codeload.github.com/PlayGrifball/GrifballWebApp/tar.gz/${GRIF_COMMIT} /tmp/grif.tar.gz
+RUN mkdir /opt/grif && tar -xzf /tmp/grif.tar.gz -C /opt/grif --strip-components=1 --wildcards '*/grifballwebapp.client/src/app'
+COPY blender/theater/record/package.json blender/theater/record/package-lock.json ./
+RUN npm ci --ignore-scripts --omit=dev
+COPY blender/theater/record/ ./
+RUN node build.mjs /opt/grif /opt/record.mjs
+
 FROM mcr.microsoft.com/dotnet/aspnet:11.0
 RUN apt-get update && apt-get install -y --no-install-recommends libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libegl1 libx11-6 libxext6 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
@@ -75,6 +90,7 @@ COPY --from=build /out .
 COPY blender/ blender/
 COPY --from=optimize /usr/local/bin/node /usr/local/bin/node
 COPY --from=optimize /opt/optimize/node_modules blender/optimize/node_modules
+COPY --from=record /opt/record.mjs blender/theater/record.mjs
 # The Ekur commit joins the render ids (RenderService): another Ekur renders everything again
 ARG EKUR_COMMIT
 RUN echo "${EKUR_COMMIT}" > blender/ekur.version

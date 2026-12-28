@@ -54,6 +54,10 @@ var ball = await client.GetBallAsync();
 // A Forge map as a GLB (meters, y up, the court at the origin), from the map file's bytes; Radius = 30 for only that far around the court
 var court = await client.WaitAsync(await client.SubmitCourtAsync(new ForgeCourtRequest { Map = mapBytes }));
 if (court.IsDone) File.WriteAllBytes("court.glb", await client.GetCourtFileAsync(court.Id));   // court.Skipped: objects whose model the API's data lacks
+
+// A whole match as a Blender file (most of a GB, some ten minutes): a tar of its replay, its map and its players' models, whose names the API's README has
+var match = await client.SubmitMatchAsync(tar);   // then GetMatchAsync(match.Id) until it is done
+using var file = await client.OpenMatchFileAsync(match.Id);
 ```
 
 `SpartanRenderException` carries the status code: 400 (invalid loadout or court request, with the API's message), 404 (no such weapon class), 413 (a map

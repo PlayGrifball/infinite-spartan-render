@@ -283,6 +283,48 @@ app.MapGet("/blends/{id}/file", (string id, RenderService service) =>
     .Produces(StatusCodes.Status200OK, contentType: CourtEndpoint.BlendType)
     .Produces(StatusCodes.Status404NotFound);
 
+// A whole match as a Blender file: its replay and the models it plays with, posted as a tar (Match.cs has the names).
+app.MapPost("/matches", async (HttpContext context, RenderService service, IOptions<RenderOptions> options) =>
+{
+    if (context.Request.ContentType?.StartsWith(MatchFiles.ContentType, StringComparison.OrdinalIgnoreCase) != true)
+        return Results.Json(new ErrorResponse($"a match is posted as {MatchFiles.ContentType}"), statusCode: StatusCodes.Status415UnsupportedMediaType);
+    // (a tar's own blocks beside the files)
+    if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = options.Value.MatchMaxBytes + 1024 * 1024;
+    var (job, problem) = await service.SubmitMatchAsync(context.Request.Body, context.RequestAborted);
+    if (problem is not null) return Results.BadRequest(new ErrorResponse(problem));
+    if (job is not null) return Results.Accepted($"/matches/{job.Id}", new JobStatusResponse(job.Id, job.State.ToString().ToLowerInvariant(), job.Error));
+    context.Response.Headers.RetryAfter = "60";
+    return Results.Json(new ErrorResponse("Too many matches are waiting or being sent; try again later."), statusCode: StatusCodes.Status503ServiceUnavailable);
+})
+    .RequireRateLimiting("submit")
+    .WithName("SubmitMatch")
+    .WithSummary("Ask for a whole match as a Blender file (.blend): its replay, its map and its players' models, as a tar")
+    .AddOpenApiOperationTransformer((operation, _, _) => ApiDocument.TakesAFile(operation, MatchFiles.ContentType))
+    .Produces<JobStatusResponse>(StatusCodes.Status202Accepted)
+    .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+    .Produces<ErrorResponse>(StatusCodes.Status415UnsupportedMediaType)
+    .Produces(StatusCodes.Status429TooManyRequests)
+    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+app.MapGet("/matches/{id}", (string id, RenderService service) =>
+    IsId(id) && service.MatchStatusOf(id) is { } match
+        ? Results.Ok(new JobStatusResponse(match.Id, match.State.ToString().ToLowerInvariant(), match.Error))
+        : Results.NotFound(new ErrorResponse("No such match. Jobs do not survive a restart, and a finished file is kept for some days: POST the match again.")))
+    .WithName("GetMatchJob")
+    .WithSummary("The state of a match's Blender file: queued, running, done or failed")
+    .Produces<JobStatusResponse>()
+    .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
+
+app.MapGet("/matches/{id}/file", (string id, RenderService service) =>
+    IsId(id) && File.Exists(service.MatchPath(id))
+        ? Results.File(service.MatchPath(id), CourtEndpoint.BlendType, $"match-{id}.blend", enableRangeProcessing: true)
+        : Results.NotFound())
+    .WithName("GetMatchFile")
+    .WithSummary("The finished Blender file of a match; a part of it with a Range header")
+    .Produces(StatusCodes.Status200OK, contentType: CourtEndpoint.BlendType)
+    .Produces(StatusCodes.Status206PartialContent, contentType: CourtEndpoint.BlendType)
+    .Produces(StatusCodes.Status404NotFound);
+
 // Takes in a posted map (POST /courts, POST /blends) and queues it.
 static async Task<IResult> TakeMap(HttpContext context, RenderService service, RenderOptions options, JsonSerializerOptions json, bool blend)
 {

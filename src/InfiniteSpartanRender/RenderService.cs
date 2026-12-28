@@ -153,12 +153,13 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
     // Drops cache files past CacheDays and finished job records past a day.
     public void Sweep(DateTimeOffset now)
     {
+        SweepMatches(now);
         var cutoff = now.AddDays(-Math.Max(1, options.Value.CacheDays)).UtcDateTime;
         if (Directory.Exists(options.Value.CacheDirectory))
             // Never the generation markers: without one, the next start takes every file for another generation's
             foreach (var file in Directory.EnumerateFiles(options.Value.CacheDirectory, "*", SearchOption.AllDirectories))
                 if (Path.GetFileName(file) != CacheGeneration.MarkerName && MadeAt(file) < cutoff) File.Delete(file);
-        foreach (var jobs in new[] { _jobs, _courts, _animations })
+        foreach (var jobs in new[] { _jobs, _courts, _animations, _matches })
             foreach (var (id, status) in jobs)
                 if (status.State is JobState.Done or JobState.Failed && status.At < now.AddDays(-1) && jobs.TryRemove(id, out _)) _refusedCourts.TryRemove(id, out _);
     }
@@ -167,6 +168,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
     public override Task StartAsync(CancellationToken cancellationToken)
     {
         DropLeftoverCourtMaps();
+        DropLeftoverMatches();
         return base.StartAsync(cancellationToken);
     }
 
@@ -218,6 +220,7 @@ public sealed partial class RenderService(IBlenderRunner runner, IOptions<Render
         QueuedJob job => RunJob(job, cancellationToken),
         QueuedAnimations animations => RunAnimations(animations, cancellationToken),
         QueuedCourt court => RunCourt(court, cancellationToken),
+        QueuedMatch match => RunMatch(match, cancellationToken),
         _ => Task.CompletedTask,
     };
 

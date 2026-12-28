@@ -94,6 +94,9 @@ public class HostingTests
         "post /blends SubmitBlend: Ask for a Forge map as a Blender file (.blend), its pictures packed in it",
         "get /blends/{id} GetBlendJob: The state of a Blender file: queued, running, done (with what was placed) or failed",
         "get /blends/{id}/file GetBlendFile: The finished Blender file",
+        "post /matches SubmitMatch: Ask for a whole match as a Blender file (.blend): its replay, its map and its players' models, as a tar",
+        "get /matches/{id} GetMatchJob: The state of a match's Blender file: queued, running, done or failed",
+        "get /matches/{id}/file GetMatchFile: The finished Blender file of a match; a part of it with a Range header",
         "get /spartan-animations/{weaponClass} GetSpartanAnimations: The game's own Spartan clips for a weapon class (hammer, sword, ball) as an animation-only GLB",
         "get /objects/ball GetBall: The ball of a ball game as a GLB: one node named ball, textured, centred on its origin",
         "get /objects/thruster GetThruster: The Thruster armor ability as a GLB: one node named thruster, textured, its lights glowing, in its own axes",
@@ -230,6 +233,23 @@ public class HostingTests
             Assert.That(post.GetProperty("responses").EnumerateObject().Select(r => r.Name), Is.EquivalentTo(CourtAnswers));
             Assert.That(post.GetProperty("responses").GetProperty("202").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString(),
                 Is.EqualTo("#/components/schemas/InfiniteSpartanRender.CourtResponse"));
+        }
+    }
+
+    private static readonly string[] MatchAnswers = ["202", "400", "415", "429", "503"];
+
+    [Test]
+    public async Task TheOpenApiDocument_DescribesAMatch_AsATarSentAsItIs()
+    {
+        var post = (await OpenApiDocument()).GetProperty("paths").GetProperty("/matches").GetProperty("post");
+        var content = post.GetProperty("requestBody").GetProperty("content").EnumerateObject().Single();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(post.GetProperty("requestBody").GetProperty("required").GetBoolean(), Is.True);
+            Assert.That(content.Name, Is.EqualTo("application/x-tar"));
+            Assert.That(content.Value.GetProperty("schema").GetProperty("format").GetString(), Is.EqualTo("binary"));
+            Assert.That(post.GetProperty("responses").EnumerateObject().Select(r => r.Name), Is.EquivalentTo(MatchAnswers));
         }
     }
 

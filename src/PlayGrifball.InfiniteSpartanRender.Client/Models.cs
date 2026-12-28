@@ -228,3 +228,13 @@ public sealed record ForgeCourtJob(string Id, string State, string? Error = null
     /// <summary>The export failed; <see cref="Error"/> says why.</summary>
     public bool IsFailed => State == "failed";
 }
+
+/// <summary>A whole match being made into a Blender file: <see cref="State"/> is queued, running, done or failed.</summary>
+public sealed record MatchBlendJob(string Id, string State, string? Error = null)
+{
+    /// <summary>The file is ready (<see cref="InfiniteSpartanRenderClient.OpenMatchFileAsync"/>).</summary>
+    public bool IsDone => State == "done";
+
+    /// <summary>It could not be made; <see cref="Error"/> says why.</summary>
+    public bool IsFailed => State == "failed";
+}

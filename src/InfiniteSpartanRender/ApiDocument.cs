@@ -6,6 +6,15 @@ namespace InfiniteSpartanRender;
 // The OpenAPI document (/swagger/v1/swagger.json), as ASP.NET Core generates it.
 public static class ApiDocument
 {
+    // A request whose body is a file, sent as it is: said of the operation itself, as the generator would name the file's
+    // schema after a form's.
+    public static Task TakesAFile(OpenApiOperation operation, string contentType)
+    {
+        var file = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "binary" } };
+        operation.RequestBody = new OpenApiRequestBody { Required = true, Content = new Dictionary<string, IOpenApiMediaType> { [contentType] = file } };
+        return Task.CompletedTask;
+    }
+
     public static void Configure(OpenApiOptions options)
     {
         // Schemas are named by the type's full name.
