@@ -351,7 +351,7 @@ def test_the_goals_explosion_is_described_with_its_flipbooks_laid_out(monkeypatc
     monkeypatch.setattr(bitmap, "decode", lambda data, resources: numpy.zeros((128, 64, 4), numpy.uint8))
     ids = effects.goal_bitmaps()
     # The fire's flipbook in 5 columns, how its frames move in 4, its colors a picture of its own
-    assert (ids[-489437364], ids[1431440175], ids[1553981230], len(ids)) == (5, 4, None, 17)
+    assert (ids[-489437364], ids[1431440175], ids[1553981230], len(ids)) == (5, 4, None, 18)
 
     pictures = effects.describe({}, 3.048, goal={tag_id: (b"fire" if tag_id == -489437364 else b"other", []) for tag_id in ids})["modelPictures"]
 
