@@ -248,13 +248,23 @@ def in_order(o, plate, view, order):
     o.matrix_world = Matrix.Translation(middle + (view.eye - middle).normalized() * (0.01 * order))
 
 
-def show_layers(seed, age_s, plate, view, born, camera):
+def version_of(units):
+    """Which of its versions is seen from this far off (units): 0 the whole one, -1 for none."""
+    starts = KEPT["goal"].get("versions")
+    if not starts:
+        return 0
+    version = sum(units >= start for start in starts) - 1
+    return version if version < len(starts) - 1 else -1
+
+
+def show_layers(seed, age_s, plate, view, born, version, camera):
     goal = KEPT["goal"]
     for layer, system in enumerate(goal["systems"]):
         o, corners, uvs, looks = KEPT["parts"][system["name"]], [], [], {"look": [], "cells": [], "more": []}
         in_order(o, plate, view, 20 - system["sort"])
         own = 0 if system["synchronized"] else layer + 1
-        for i in range(count_of(system, born)):
+        first, last = system.get("versions") or (0, version)
+        for i in range(count_of(system, born) if 0 <= first <= version <= last else 0):
             numbers = [hashed(seed, own, i, k) for k in range(9)]
             p = particle(goal, system, numbers, age_s, camera, numbers[8])
             if not p:
@@ -505,21 +515,27 @@ def on_goal(scene, depsgraph=None, *_):
     age_s, plate = (frame - first) / 30, in_blender((x, y, z)) + UP * KEPT["floor"]
     marker = plate + UP * (goal["marker"] * goal["unit"])
     view = View(scene, scene.camera.evaluated_get(depsgraph).matrix_world.copy())
-    share = felt(goal["shake"], age_s, marker, view) if goal.get("shake") and scene.camera.type == "CAMERA" else 0
+    units = (view.eye - marker).length / goal["unit"]
+    camera = between(units / goal["effectScale"], *goal["cameraRange"])
+    born, version = KEPT["born"].setdefault((seed, scene.camera.name), camera), version_of(units)
+    # (the farther versions have neither light nor sparks, and move no camera)
+    whole = version == 0
+    share = felt(goal["shake"], age_s, marker, view) if whole and goal.get("shake") and scene.camera.type == "CAMERA" else 0
     if share > 0:
         kick(scene.camera, int(frame), share)
-    distance = (view.eye - marker).length / goal["unit"] / goal["effectScale"]
-    camera = between(distance, *goal["cameraRange"])
-    born = KEPT["born"].setdefault((seed, scene.camera.name), camera)
-    show_layers(seed, age_s, plate, view, born, camera)
-    show_flash(age_s, plate, view, camera)
-    if goal["most"]:
+    show_layers(seed, age_s, plate, view, born, version, camera)
+    late = age_s if version in (0, 1) else goal["seconds"]
+    show_flash(late, plate, view, camera)
+    if goal["most"] and whole:
         show_sparks(g, min(int(frame - math.ceil(first)) if frame >= math.ceil(first) else 0, goal["frames"] - 1), plate, view)
-    show_light(age_s, marker, view)
-    show_flare(scene, depsgraph, age_s, marker, view)
-    share = felt(goal["screen"], age_s, marker, view) if goal.get("screen") else 0
+    for name, o in KEPT["parts"].items():
+        if name.startswith("shower") and not whole:
+            seen(o, False)
+    show_light(age_s if whole else goal["light"]["seconds"] if goal.get("light") else 0, marker, view)
+    show_flare(scene, depsgraph, age_s if whole else goal["flare"]["seconds"] if goal.get("flare") else 0, marker, view)
+    share = felt(goal["screen"], age_s, marker, view) if whole and goal.get("screen") else 0
     render = scene.render
-    show_wave(nodes, age_s, marker, view, camera)
+    show_wave(nodes, late, marker, view, camera)
     show_blur(nodes, share, marker, view, render.resolution_x * render.resolution_percentage / 100, render.resolution_y * render.resolution_percentage / 100)
     show_wash(nodes, share)
 

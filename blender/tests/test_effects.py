@@ -365,10 +365,13 @@ def test_the_goals_explosion_is_described_with_its_flipbooks_laid_out(monkeypatc
 def test_the_goals_explosion_names_its_curves_and_pictures_whole():
     goal = effects.MODELS["goalExplosion"]
 
-    assert len(goal["systems"]) == 9 and goal["gravity"] == effects.GRAVITY
+    assert len(goal["systems"]) == 10 and goal["gravity"] == effects.GRAVITY
     for system in goal["systems"]:
         assert (system["pictures"]["flow"] is not None) == (system["sheet"][2] > 1)
         assert system["sheet"][0] * system["sheet"][1] >= system["sheet"][2]
+    # Whole near by, then in two versions with fewer layers, then not at all
+    layers = [sum(first <= n <= last for first, last in (system["versions"] for system in goal["systems"])) for n in range(3)]
+    assert (goal["versions"], layers) == ([0, 20, 40, 120], [9, 7, 3])
     assert (goal["screen"]["blur"], goal["screen"]["replace"], goal["shake"]["amount"]) == (0.7, 0.5, 0.01)
 
 

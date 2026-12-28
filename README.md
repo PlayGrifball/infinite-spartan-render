@@ -1098,9 +1098,10 @@ picture) and the `light` that go with it; its seven pictures are in `modelPictur
 `waves` leave (inferred). A data folder probed without the blast gives the numbers alone.
 
 **A goal's explosion.** `effects.models.goalExplosion` (`blender/goal_explosion.json`) is what the Grifball mode sets off on the plate that is
-scored on (effe `1192997229`): nine layers of fire and smoke (`systems`), the flash's dome, the light on the court, the sparks and embers,
+scored on (effe `1192997229`): layers of fire and smoke (`systems`), the flash's dome, the light on the court, the sparks and embers,
 the wave that bends the picture, the lens flare, and what a camera near it feels (`shake`, `screen`: the blur and the color over the whole
-picture). Every curve is of the particle's age unless it says otherwise; `by` is which of a particle's eight random numbers it goes by. Its 18
+picture). `versions` says from how far off (units) each of its versions is played, and from the last on none; each layer has the first and last it is in. The flash
+and the wave are in the first two, the rest in the first alone. Every curve is of the particle's age unless it says otherwise; `by` is which of a particle's eight random numbers it goes by. Its 18
 pictures are in `effects.modelPictures` when the `--effects` folder holds every one of them: the flipbooks, and the maps of how each frame moves
 into the next (BC5 signed: 128 + 127 x the shift), in a grid of `sheet`'s columns.
 
