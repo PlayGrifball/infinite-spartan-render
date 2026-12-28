@@ -390,16 +390,17 @@ public class MatchRunnerTests
     }
 
     [Test]
-    public async Task AMatchIsRecorded_Packed_AndBuiltIntoTheMapsFile()
+    public async Task AMatchIsRecorded_Packed_AndBuiltIntoTheMapsFile([Values] bool water)
     {
+        var makesWater = water ? "mkdir water; echo made > water/water.json; " : "";
         var folder = Directory.CreateDirectory(Path.Combine(_dir, "job")).FullName;
         var output = Path.Combine(_dir, "out.blend");
         var told = Path.Combine(_dir, "told.txt");
         var options = Options.Create(new RenderOptions
         {
-            NodePath = Script("node", $"echo node \"$@\" >> {told}; echo made > match.json"),
-            // The last argument is the rig when the movement is packed, and the file to make when the match is built
-            BlenderPath = Script("blender", $"echo blender \"$@\" >> {told}; for last; do :; done; case \"$last\" in *.blend) [ \"$last\" = {output} ] && echo done > \"$last\" || echo made > movement.npz;; esac"),
+            NodePath = Script("node", $"echo node \"$@\" >> {told}; {makesWater}echo made > match.json"),
+            // The last argument is the rig when the movement is packed, and else the file to make
+            BlenderPath = Script("blender", $"echo blender \"$@\" >> {told}; for last; do :; done; case \"$last\" in {output}|*.npy) echo done > \"$last\";; *) echo made > movement.npz;; esac"),
             MatchScripts = "/theater",
             EkurAssets = "/assets",
             CacheDirectory = Path.Combine(_dir, "cache"),
@@ -410,12 +411,14 @@ public class MatchRunnerTests
         await new BlenderRunner(options, new GameData(options)).RunMatchAsync(new MatchJob(folder, "/maps/map.blend"), output, CancellationToken.None);
 
         const string blender = "blender -b --factory-startup --python-use-system-env --enable-autoexec";
-        Assert.That(await File.ReadAllLinesAsync(told), Is.EqualTo(new[]
-        {
+        string[] bed = water ? [$"{blender} /maps/map.blend --python-exit-code 3 --python /theater/lake_bed.py -- /assets/purp.blend {folder}/water/bed.npy"] : [];
+        Assert.That(await File.ReadAllLinesAsync(told), Is.EqualTo((string[])
+        [
             "node /theater/record.mjs",
             $"{blender} --python-exit-code 3 --python /theater/pack.py -- /assets/purp.blend",
+            .. bed,
             $"{blender} /maps/map.blend --python-exit-code 3 --python /theater/match.py -- /assets/purp.blend {output}",
-        }));
+        ]));
     }
 
     [Test]
