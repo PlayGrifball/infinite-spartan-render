@@ -123,7 +123,8 @@ def speaker(key, name, _, way=None, volume=1.0):
     for c in list(o.users_collection):
         c.objects.unlink(o)
     home.objects.link(o)
-    o["match"] = f"speaker:{key}"
+    # (match_play.py takes what is behind the colon for a number)
+    o["match"], o["sound of"] = f"speaker:{len(home.objects)}", key
     o.location = o.rotation_euler = (0, 0, 0)
     d = o.data
     # Which side it comes from is Blender's, how loud it is not: that is the driver's
