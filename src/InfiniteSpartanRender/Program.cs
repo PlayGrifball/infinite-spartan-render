@@ -119,6 +119,14 @@ app.MapGet("/objects/sounds", (RenderService service, HttpResponse response)
     .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
     .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
+// The medals' pictures: the same way.
+app.MapGet("/objects/medals", (RenderService service, HttpResponse response)
+    => Exported(service.Medals(), response, "medals.glb", "The medals could not be read.", "The data folder has no medals (medals/medals.glb).", "The medals are being made; ask again shortly."))
+    .WithName("GetMedals")
+    .WithSummary("The game's own pictures of its medals as a GLB with no scene: one WebP of all of them, and each one's name and place in it")
+    .Produces(StatusCodes.Status200OK, contentType: "model/gltf-binary")
+    .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
 // What a loadout may name. A core still importing is in pendingCores and joins when its import is done.
 app.MapGet("/catalog", (RenderService service) => Results.Ok(service.Catalog()))
     .WithName("GetCatalog")
