@@ -56,7 +56,7 @@ public class AnimationsTests
         Start(withClips: true);
     }
 
-    private void Start(bool withClips, int maxQueued = 20, bool withForge = true, bool withFirstPerson = true, bool withThruster = true, bool withSounds = false)
+    private void Start(bool withClips, int maxQueued = 20, bool withForge = true, bool withFirstPerson = true, bool withThruster = true, bool withSounds = false, bool withMedals = false)
     {
         _client?.Dispose();
         _factory?.Dispose();
@@ -67,6 +67,7 @@ public class AnimationsTests
         if (withFirstPerson) Directory.CreateDirectory(Path.Combine(data, "anims", "spartan_fp", "base"));
         if (withThruster) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(data, "models")).FullName, "1896936491.ekur"), "");
         if (withSounds) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(data, "sounds")).FullName, "replay.glb"), "the sounds");
+        if (withMedals) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(data, "medals")).FullName, "medals.glb"), "the medals");
         _runner = new FakeRunner();
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
@@ -376,6 +377,26 @@ public class AnimationsTests
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("model/gltf-binary"));
             Assert.That(await response.Content.ReadAsStringAsync(), Is.EqualTo("the sounds"));
+            Assert.That(_runner.Balls, Is.Zero);
+        }
+    }
+
+    [Test]
+    public async Task TheMedals_AreTheDataFoldersOwnFile_AndUnavailableWithoutIt()
+    {
+        using var none = await _client.GetAsync("/objects/medals");
+        var said = await Error(none);
+        Start(withClips: true, withMedals: true);
+
+        using var response = await _client.GetAsync("/objects/medals");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(none.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(said, Does.Contain("medals/medals.glb"));
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("model/gltf-binary"));
+            Assert.That(await response.Content.ReadAsStringAsync(), Is.EqualTo("the medals"));
             Assert.That(_runner.Balls, Is.Zero);
         }
     }

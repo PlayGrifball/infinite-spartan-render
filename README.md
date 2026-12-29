@@ -135,6 +135,10 @@ every recording. `extras.sounds` says where each is: `{ "type": "audio/mpeg", "e
 ... ], ... ] } }`, an event's layers (which sound together), each a list of recordings to pick one of. Like the models, the sounds
 are the game's: they are made from your own copy and are not in this repository. 503 without Retry-After when the data folder has none.
 
+`GET /objects/medals` is the game's own pictures of its medals, the same way (`medals/medals.glb`): a GLB with no scene whose one image is a WebP
+of all of them side by side, and whose `extras.medals` has their `size`, the `columns` and the `list` (name, difficulty and place of each), in the order
+a film names medals by.
+
 `GET /catalog` lists what a loadout may name:
 
 ```

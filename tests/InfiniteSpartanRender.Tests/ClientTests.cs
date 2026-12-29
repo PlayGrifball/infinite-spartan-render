@@ -277,6 +277,20 @@ public class ClientTests
     }
 
     [Test]
+    public async Task TheMedals_AreDownloaded()
+    {
+        var stub = new Stub((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([8, 9]) });
+
+        var file = await ClientFor(stub).GetMedalsAsync();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(file, Is.EqualTo(new byte[] { 8, 9 }));
+            Assert.That(stub.Requests.Select(r => (r.Method, r.Path)), Is.EqualTo(new[] { (HttpMethod.Get, "/objects/medals") }));
+        }
+    }
+
+    [Test]
     public async Task TheSounds_AreDownloaded()
     {
         var stub = new Stub((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([6, 7]) });

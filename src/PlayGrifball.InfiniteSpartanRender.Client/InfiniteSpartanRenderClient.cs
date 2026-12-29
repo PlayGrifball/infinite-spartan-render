@@ -122,6 +122,12 @@ public sealed class InfiniteSpartanRenderClient(HttpClient http)
         => GetMadeFileAsync("objects/sounds", null, cancellationToken);
 
     /// <summary>
+    /// The game's own pictures of its medals: a GLB with no scene, whose one image is a WebP of all of them side by side and whose "extras.medals" has their "size" in pixels, how many "columns" there are and the "list", in the order of the game's own medal list: each medal's "name", "difficulty" and "frame" (its place, row by row), or null for one without. Throws RenderServiceException when the API's data folder has none.
+    /// </summary>
+    public Task<byte[]> GetMedalsAsync(CancellationToken cancellationToken = default)
+        => GetMadeFileAsync("objects/medals", null, cancellationToken);
+
+    /// <summary>
     /// The game's own first-person clips for a weapon class ("hammer", "sword" or "ball") as one animation-only GLB: the
     /// skeleton of the first-person arms (a set's "fp-arms" model) and one clip an action ("hold", "melee_strike_1", ...),
     /// to play on any player's arms by bone name. Made once, waited for as <see cref="GetSpartanAnimationsAsync"/> is.

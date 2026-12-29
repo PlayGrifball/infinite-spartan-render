@@ -77,9 +77,14 @@ public sealed partial class RenderService
     public AnimationsAnswer Thruster() => ExportedObject(ThrusterObject, HasThrusterData);
 
     // The replay's sounds (GET /objects/sounds): the data folder's recipe makes the file whole, so it is answered from there.
-    public AnimationsAnswer Sounds()
+    public AnimationsAnswer Sounds() => OwnFile("sounds", "replay.glb");
+
+    // The medals' pictures (GET /objects/medals), the same way.
+    public AnimationsAnswer Medals() => OwnFile("medals", "medals.glb");
+
+    private AnimationsAnswer OwnFile(string folder, string name)
     {
-        var path = Path.Combine(options.Value.DataDirectory, "sounds", "replay.glb");
+        var path = Path.Combine(options.Value.DataDirectory, folder, name);
         return File.Exists(path) ? new(AnimationsState.Ready, Path.GetFullPath(path)) : new(AnimationsState.NoData);
     }
 
