@@ -1,6 +1,6 @@
 """sounds.py: the match's sounds into the file (sound/list.json, the recordings in sound/all.mp3). What a player makes, and what sounds on the
 map, is on a speaker for each way it fades with distance: how loud the speaker is follows from how far the scene's camera is, by the game's own
-curve. What comes from nowhere has a speaker of its own, and so has the announcer: as he is heard with nobody watched, and, silent until one
+curve. What comes from nowhere has a speaker of its own, and so has the deciding round's music, and the announcer: as he is heard with nobody watched, and, silent until one
 turns it up, as each player hears him."""
 
 import os
@@ -51,6 +51,15 @@ def track(rows):
     return out
 
 
+def music(first, last):
+    """The deciding round's piece, from its start on and again when it is over."""
+    out = numpy.zeros(int(seconds * RATE) + 1, numpy.float32)
+    a, b = round(first * RATE), min(round(last * RATE), len(out))
+    piece = aud.Sound(f"{HERE}/music.mp3").data()
+    out[a:b] = numpy.resize(piece.reshape(-1, piece.shape[-1]).mean(axis=1), max(b - a, 0))
+    return out
+
+
 def held(sound):
     """What is louder than HELD brought down to it, and let go of slowly."""
     sound = numpy.pad(sound, (0, -len(sound) % MS))
@@ -89,8 +98,9 @@ def fade(o, way):
         curve.keyframe_points.insert(last, left).interpolation = "LINEAR"
 
 
-def speaker(key, name, rows, way=None, volume=1.0):
-    sound = held(track(rows))
+def speaker(key, name, sound, way=None, volume=1.0):
+    count = int(numpy.count_nonzero(sound)) // RATE
+    sound = held(sound)
     peak = float(numpy.abs(sound).max())
     path = f"{HERE}/{key.replace(':', '_')}.ogg"
     aud.Sound.buffer((sound / LOUD)[:, None], RATE).write(path, RATE, aud.CHANNELS_MONO, aud.FORMAT_S16, aud.CONTAINER_OGG, aud.CODEC_VORBIS, 96000)
@@ -111,7 +121,7 @@ def speaker(key, name, rows, way=None, volume=1.0):
     d.sound, d.volume, d.attenuation, d.distance_max, d.volume_min, d.volume_max = data, volume, 0.0, 1000.0, 0.0, 1.0
     if way:
         fade(o, way)
-    print("SOUND", key, name, len(rows), "peak", round(peak, 2), os.path.getsize(path), "bytes", flush=True)
+    print("SOUND", key, name, count, "s, peak", round(peak, 2), os.path.getsize(path), "bytes", flush=True)
     return o
 
 
@@ -123,17 +133,19 @@ for (maker, way), rows in sorted(makers.items()):
     if maker >= 0:
         rig = rigs[maker]
         who = rig.name.replace("Body ", "").replace(" rig", "")
-        o = speaker(f"{maker}:{way}", f"{who} {way + 1}", rows, curve)
+        o = speaker(f"{maker}:{way}", f"{who} {way + 1}", track(rows), curve)
         o.parent, o.parent_type, o.parent_bone = rig, "BONE", "b_spine3"
     elif maker == -1:
-        speaker("mode", "of the match", rows)
+        speaker("mode", "of the match", track(rows))
     else:
         x, y, z = listed["places"][-2 - maker]
-        speaker(f"place{-2 - maker}:{way}", f"goal {-1 - maker} {way + 1}", rows, curve).location = (x, -z, y)
-speaker("announcer", "announcer", [row[:4] for row in listed["said"]["all"]])
+        speaker(f"place{-2 - maker}:{way}", f"goal {-1 - maker} {way + 1}", track(rows), curve).location = (x, -z, y)
+speaker("announcer", "announcer", track([row[:4] for row in listed["said"]["all"]]))
+if listed["music"]:
+    speaker("music", "music", music(*listed["music"]))
 for player, rows in enumerate(listed["said"]["players"]):
     if rows and player in rigs:
         who = rigs[player].name.replace("Body ", "").replace(" rig", "")
-        speaker(f"announcer{player}", f"announcer for {who}", [row[:4] for row in rows], volume=0.0)
+        speaker(f"announcer{player}", f"announcer for {who}", track([row[:4] for row in rows]), volume=0.0)
 s.audio_distance_model, s.audio_doppler_factor, s.audio_volume, s.sync_mode = "INVERSE_CLAMPED", 0.0, VOLUME * LOUD, "AUDIO_SYNC"
 bpy.context.view_layer.update()

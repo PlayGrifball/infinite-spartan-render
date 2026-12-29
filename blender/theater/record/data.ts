@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { Replay, ReplayCourt, momentsAt } from '@replay/replayFile';
 import { blastsAt, BLAST_AFTER } from '@replay/gameHammerBlast';
 import { Announcer, heardLines, linesOf } from '@replay/replayAnnouncer';
+import { musicOf } from '@replay/replayMusic';
 import { Cue, cuesOf, loudness, recordingsOf, SoundSheet } from '@replay/replaySounds';
 import { playerMover } from '@replay/replayMover';
 import { weaponClassOf } from '@replay/replayAnimation';
@@ -181,7 +182,8 @@ function fadings(): { ways: Far[]; of: (far: Far) => number } {
 
 /**
  * Every sound and which recording of it plays: who makes it (a player, NOWHERE, or a place), how it fades (by its number in `ways`; -1: it does not), seconds from the first
- * frame, where in the recordings, how long, how loud, and which sound. And the announcer's: as a match watched with nobody has them, and as each player hears them.
+ * frame, where in the recordings, how long, how loud, and which sound. And the announcer's: as a match watched with nobody has them, and as each player hears them;
+ * and from when to when the deciding round's music plays, if there is one.
  */
 function sounds(replay: Replay, sheet: SoundSheet, clips: Record<string, string>, falls: [number, number][], plates: ReplayCourt['goals'], ids: number[]) {
   const seconds = (tick: number) => +((tick - replay.start) / replay.tickRate).toFixed(4),
@@ -210,7 +212,8 @@ function sounds(replay: Replay, sheet: SoundSheet, clips: Record<string, string>
       }),
     );
   };
-  return { made, ways, places, said: { all: saidTo(null), players: ids.map(saidTo) } };
+  const piece = musicOf(replay);
+  return { made, ways, places, said: { all: saidTo(null), players: ids.map(saidTo) }, music: piece && [seconds(piece.from), seconds(piece.to)] };
 }
 
 /** What the site writes over the picture. Its times are frames. */
@@ -434,9 +437,13 @@ export function prepare(files: Files, replay: Replay, ids: number[], { stood, fr
     const { doc, body } = opened(files.sounds),
       list = sounds(replay, { mix: {}, ...doc.extras.sounds }, files.clips, falls, plates, ids);
     write('sound', 'list.json', list);
+    // (a file may have no music)
+    if (doc.bufferViews.length < 2) list.music = null;
+    if (list.music) write('sound', 'music.mp3', piece(doc, body, 1));
     write('sound', 'all.mp3', piece(doc, body, 0));
     said['sounds'] = list.made.length;
     said['said'] = list.said.all.length;
+    said['music'] = list.music;
   }
   said['layers'] = arms(replay, files.firstPerson, ids, stood, frames);
   said['blades'] = blade(Object.values(files.full));
