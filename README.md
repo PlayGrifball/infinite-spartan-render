@@ -1231,7 +1231,7 @@ and the light. The body is a tar (`Content-Type: application/x-tar`), of at most
 | `full-<id>.glb`, `lite-<id>.glb`, `fp-<id>.glb` | each player's model, light model and first-person arms, `<id>` being the player's in the replay |
 | `clips-hammer.glb`, `clips-sword.glb`, `clips-ball.glb`, `clips-shared.glb` (if there is one) | `/spartan-animations/{weaponClass}` |
 | `fpclips-hammer.glb`, `fpclips-sword.glb`, `fpclips-ball.glb` | `/first-person-animations/{weaponClass}` |
-| `ball.glb`, `thruster.glb` and `sounds.glb` (if there are any) | `/objects/...` |
+| `ball.glb`, `thruster.glb`, `sounds.glb` and `medals.glb` (if there are any) | `/objects/...` |
 | `goals.json` (if there is one) | the map's goal plates, `[{ "team", "x", "y", "z" }]` in the film's feet: where the explosion of a goal stands (without it, where who scored stood) |
 
 The answer, and `GET /matches/{id}`, are `{ id, state, error }`; `GET /matches/{id}/file` is the finished file, and takes a `Range`. The

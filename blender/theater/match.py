@@ -56,6 +56,7 @@ if has("water/water.json"):
 step("ripple", "blast/blast.json", DISPLAY)
 step("goal_look", "goal/goal.json", DISPLAY)
 step("marks", "sound/marks.json")
+step("medals", "medals/medals.json", "sound/marks.json")
 note = bpy.data.texts.get("Credits and license") or bpy.data.texts.new("Credits and license")
 note.clear()
 with open(f"{CODE}/note.txt") as words:

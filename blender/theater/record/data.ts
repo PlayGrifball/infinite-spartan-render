@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { Replay, ReplayCourt, momentsAt } from '@replay/replayFile';
 import { blastsAt, BLAST_AFTER } from '@replay/gameHammerBlast';
 import { Announcer, heardLines, linesOf } from '@replay/replayAnnouncer';
+import { medalsAt, MedalSheet } from '@replay/replayMedals';
 import { musicOf } from '@replay/replayMusic';
 import { Cue, cuesOf, loudness, recordingsOf, SoundSheet } from '@replay/replaySounds';
 import { playerMover } from '@replay/replayMover';
@@ -398,10 +399,36 @@ function map(env: any, replay: Replay): string[] {
   return [...effects(env, replay), ...(env.display ? ['display'] : []), ...water(env), ...sky(env)];
 }
 
+/** How long the site's moments of a medal are apart, and how many there are of one: until it is gone. */
+const POSES = 60;
+
+/**
+ * The medals as they show over the picture: each earned (its frame, whose it is, which), and how the site has one on the screen from moment to moment, each as its numbers: how far
+ * its line and its picture are from their places (units of a screen 2160 high), its picture's opacity and scale, its name's, and of the light along its name where it begins (0 left, 1
+ * right), its width and its opacity.
+ */
+function medals(file: string, replay: Replay, ids: number[]): number {
+  const { doc, body } = opened(file),
+    { list, columns } = doc.extras.medals as MedalSheet,
+    one = { tickRate: POSES, medals: [{ tick: 0, player: 0, medal: 0 }] } as unknown as Replay,
+    poses: number[][] = [];
+  for (let tick = 0; ; tick++) {
+    const [medal] = medalsAt(one, 0, tick);
+    if (!medal) break;
+    const { down, drop, icon, name, shine } = medal.pose;
+    poses.push([down, drop, icon.opacity, icon.scale, name.opacity, name.scale, shine.from, shine.width, shine.opacity].map(v => +v.toFixed(4)));
+  }
+  const earned = replay.medals.filter(m => ids.includes(m.player) && list[m.medal]).map(m => [+((m.tick - replay.start) / BY + 1).toFixed(2), ids.indexOf(m.player), m.medal]);
+  write('medals', 'medals.webp', piece(doc, body, 0));
+  write('medals', 'medals.json', { columns, rows: Math.ceil((Math.max(...list.map(m => m?.frame ?? 0)) + 1) / columns), list: list.map(m => m && [m.name, m.frame]), earned, poses, persecond: POSES });
+  return earned.length;
+}
+
 /** The files of a match that the rest is worked out from. */
 export interface Files {
   court: string;
   sounds: string;
+  medals: string;
   goals: string;
   clips: Record<string, string>;
   firstPerson: Record<string, string>;
@@ -445,6 +472,7 @@ export function prepare(files: Files, replay: Replay, ids: number[], { stood, fr
     said['said'] = list.said.all.length;
     said['music'] = list.music;
   }
+  if (files.medals && replay.medals.length > 0) said['medals'] = medals(files.medals, replay, ids);
   said['layers'] = arms(replay, files.firstPerson, ids, stood, frames);
   said['blades'] = blade(Object.values(files.full));
   return said;
