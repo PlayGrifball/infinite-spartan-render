@@ -25,11 +25,17 @@ MS = RATE // 1000
 listed = told("sound/list.json")
 all_ = aud.Sound(f"{HERE}/all.mp3")
 own = all_.specs
-samples = all_.data().reshape(-1, own[1])[:, 0]
+# (whole numbers take half the room)
+samples = (all_.data().reshape(-1, own[1])[:, 0] * 32767).astype(numpy.int16)
 print("SOUND recordings", own, len(samples) / own[0], flush=True)
 assert own[0] == RATE
+del all_
 frames = s.frame_end
 seconds = (frames - 1) / 30
+# The one track every speaker's sounds are put together in, one speaker after another: a whole match of it is some 200 MB. By thousandths of a second
+ROOM = numpy.zeros((-(-(int(seconds * RATE) + 1) // MS), MS), numpy.float32)
+# A track with sound in less than this part of it is kept as FLAC: silence then takes neither room nor time (the other takes as long for silence as for sound)
+SPARSE = 0.07
 old = bpy.data.collections.get("Sounds")
 if old:
     for o in list(old.objects):
@@ -42,37 +48,39 @@ rigs = {int(o["match"].split(":")[1]): o for o in bpy.data.objects if str(o.get(
 
 def track(rows):
     """The sounds of a speaker, one after another and over each other: [when, where in the recordings, how long, how loud]."""
-    out = numpy.zeros(int(seconds * RATE) + 1, numpy.float32)
+    out = ROOM.ravel()
+    out.fill(0)
     for when, at, length, loud in rows:
         a, b, n = round(at * RATE), round(when * RATE), round(length * RATE)
         n = min(n, len(samples) - a, len(out) - b)
         if b >= 0 and n > 0:
-            out[b : b + n] += samples[a : a + n] * loud
+            out[b : b + n] += samples[a : a + n] * numpy.float32(loud / 32767)
     return out
 
 
 def music(first, last):
     """The deciding round's piece, from its start on and again when it is over."""
-    out = numpy.zeros(int(seconds * RATE) + 1, numpy.float32)
+    out = ROOM.ravel()
+    out.fill(0)
     a, b = round(first * RATE), min(round(last * RATE), len(out))
     piece = aud.Sound(f"{HERE}/music.mp3").data()
     out[a:b] = numpy.resize(piece.reshape(-1, piece.shape[-1]).mean(axis=1), max(b - a, 0))
     return out
 
 
-def held(sound):
-    """What is louder than HELD brought down to it, and let go of slowly."""
-    sound = numpy.pad(sound, (0, -len(sound) % MS))
-    peaks = numpy.abs(sound).reshape(-1, MS).max(axis=1) * VOLUME
-    if peaks.max(initial=0) <= HELD:
-        return sound
-    down, now, back = numpy.empty(len(peaks), numpy.float32), 0.0, numpy.exp(-0.001 / LETS_GO)
-    for i, peak in enumerate(peaks):
-        now = down[i] = max(peak, now * back)
-    # (a peak is held back from the thousandth before it on)
-    down[:-1] = numpy.maximum(down[:-1], down[1:])
-    sound *= numpy.repeat(numpy.minimum(1, HELD / numpy.maximum(down, 1e-6)), MS)
-    return sound
+def held():
+    """What of the track is louder than HELD brought down to it, and let go of slowly. How loud its loudest is then, and how much of it sounds."""
+    peaks = numpy.maximum(ROOM.max(axis=1), -ROOM.min(axis=1)) * VOLUME
+    if peaks.max() > HELD:
+        # The loudest there has been, less by so much for each thousandth since: with logarithms, the most so far of what that comes to
+        slope = numpy.arange(len(peaks)) * (0.001 / LETS_GO)
+        down = numpy.exp(numpy.maximum.accumulate(numpy.log(numpy.maximum(peaks, 1e-9)) + slope) - slope)
+        # (a peak is held back from the thousandth before it on)
+        down[:-1] = numpy.maximum(down[:-1], down[1:])
+        gains = numpy.minimum(1, HELD / numpy.maximum(down, 1e-6)).astype(numpy.float32)
+        numpy.multiply(ROOM, gains[:, None], out=ROOM)
+        peaks *= gains
+    return float(peaks.max()) / VOLUME, float((peaks > 0).mean())
 
 
 def fade(o, way):
@@ -98,12 +106,13 @@ def fade(o, way):
         curve.keyframe_points.insert(last, left).interpolation = "LINEAR"
 
 
-def speaker(key, name, sound, way=None, volume=1.0):
-    count = int(numpy.count_nonzero(sound)) // RATE
-    sound = held(sound)
-    peak = float(numpy.abs(sound).max())
-    path = f"{HERE}/{key.replace(':', '_')}.ogg"
-    aud.Sound.buffer((sound / LOUD)[:, None], RATE).write(path, RATE, aud.CHANNELS_MONO, aud.FORMAT_S16, aud.CONTAINER_OGG, aud.CODEC_VORBIS, 96000)
+def speaker(key, name, _, way=None, volume=1.0):
+    """A speaker with what is in the track now."""
+    peak, sounding = held()
+    numpy.divide(ROOM, LOUD, out=ROOM)
+    ending, container, codec = ("flac", aud.CONTAINER_FLAC, aud.CODEC_FLAC) if sounding < SPARSE else ("ogg", aud.CONTAINER_OGG, aud.CODEC_VORBIS)
+    path = f"{HERE}/{key.replace(':', '_')}.{ending}"
+    aud.Sound.buffer(ROOM.reshape(-1, 1), RATE).write(path, RATE, aud.CHANNELS_MONO, aud.FORMAT_S16, container, codec, 96000)
     data = bpy.data.sounds.load(path)
     data.name = f"Sounds {name}"
     data.pack()
@@ -121,7 +130,7 @@ def speaker(key, name, sound, way=None, volume=1.0):
     d.sound, d.volume, d.attenuation, d.distance_max, d.volume_min, d.volume_max = data, volume, 0.0, 1000.0, 0.0, 1.0
     if way:
         fade(o, way)
-    print("SOUND", key, name, count, "s, peak", round(peak, 2), os.path.getsize(path), "bytes", flush=True)
+    print("SOUND", key, name, round(sounding * seconds), "s, peak", round(peak, 2), os.path.getsize(path), "bytes", flush=True)
     return o
 
 
