@@ -134,15 +134,19 @@ def medal_line(pane, i, medal, name, place, pose, down):
     picture, words, shadow, light = parts
     _, drop, there, big, told, wide, side, width, glow = pose
     y, own = 21 - down / 2, KEPT["medals"]
+    # So much of its brightness, as the camera will bring all of the picture up
+    look = bpy.context.scene.compositing_node_group
+    much = 0.5 ** look.nodes["brightness"].inputs["Exposure"].default_value if look and "brightness" in look.nodes else 1
     column, row = place % own["columns"], place // own["columns"]
-    picture.color = (column / own["columns"], 1 - (row + 1) / own["rows"], 0, there)
+    picture.color = (column / own["columns"], 1 - (row + 1) / own["rows"], much, there)
     pane.put(picture, -286.25, y - drop / 2, 52.5 * big, 0.03)
-    size, long = 18 * wide, 0.68 * 18 * len(name)
+    # (Blender's own letters are smaller than the site's of the same size)
+    size, long = 21.6 * wide, 0.6 * 21.6 * len(name)
     for o, off, nearer in ((words, 0, 0.02), (shadow, 1.5, 0.01)):
         write(o, name.upper())
-        o.color = (1, 1, 1, told)
+        o.color = (1, 1, much, told)
         pane.put(o, -327.5 + off + long * (wide - 1) / 2, y - off, size, nearer)
-    light.color = (1, 1, 1, glow * told)
+    light.color = (1, 1, much, glow * told)
     pane.put(light, -327.5 - long + (long * (1 - width) if side else 0), y, 1, 0.025)
     light.matrix_world = light.matrix_world @ Matrix.Diagonal((max(long * width, 0.001), 25, 1, 1))
     for o in parts:
