@@ -1,4 +1,4 @@
-"""sounds.py: the match's sounds into the file (sound/list.json, the recordings in sound/all.mp3). What a player makes, and what sounds on the
+"""sounds.py: the match's sounds into the file (sound/list.json, each recording as sound/<number>.mp3). What a player makes, and what sounds on the
 map, is on a speaker for each way it fades with distance: how loud the speaker is follows from how far the scene's camera is, by the game's own
 curve. What comes from nowhere has a speaker of its own, and so has the deciding round's music, and the announcer: as he is heard with nobody watched, and, silent until one
 turns it up, as each player hears him."""
@@ -23,13 +23,7 @@ VOLUME, HELD = 1.6, 0.8
 LETS_GO = 0.25
 MS = RATE // 1000
 listed = told("sound/list.json")
-all_ = aud.Sound(f"{HERE}/all.mp3")
-own = all_.specs
-# (whole numbers take half the room)
-samples = (all_.data().reshape(-1, own[1])[:, 0] * 32767).astype(numpy.int16)
-print("SOUND recordings", own, len(samples) / own[0], flush=True)
-assert own[0] == RATE
-del all_
+HEARD = {}
 frames = s.frame_end
 seconds = (frames - 1) / 30
 # The one track every speaker's sounds are put together in, one speaker after another: a whole match of it is some 200 MB. By thousandths of a second
@@ -46,15 +40,26 @@ s.collection.children.link(home)
 rigs = {int(o["match"].split(":")[1]): o for o in bpy.data.objects if str(o.get("match", "")).startswith("rig:")}
 
 
+def recording(number):
+    """A recording's samples, as whole numbers, which take half the room."""
+    if number not in HEARD:
+        sound = aud.Sound(f"{HERE}/{number}.mp3")
+        rate, channels = sound.specs
+        assert rate == RATE
+        # (unpacked, the loudest recordings go a little over what whole numbers hold: they would come out on the other side)
+        HEARD[number] = (sound.data().reshape(-1, channels)[:, 0].clip(-1, 1) * 32767).astype(numpy.int16)
+    return HEARD[number]
+
+
 def track(rows):
-    """The sounds of a speaker, one after another and over each other: [when, where in the recordings, how long, how loud]."""
+    """The sounds of a speaker, one after another and over each other: [when, which recording, how long, how loud]."""
     out = ROOM.ravel()
     out.fill(0)
-    for when, at, length, loud in rows:
-        a, b, n = round(at * RATE), round(when * RATE), round(length * RATE)
-        n = min(n, len(samples) - a, len(out) - b)
+    for when, number, length, loud in rows:
+        samples, b = recording(number), round(when * RATE)
+        n = min(round(length * RATE), len(samples), len(out) - b)
         if b >= 0 and n > 0:
-            out[b : b + n] += samples[a : a + n] * numpy.float32(loud / 32767)
+            out[b : b + n] += samples[:n] * numpy.float32(loud / 32767)
     return out
 
 
