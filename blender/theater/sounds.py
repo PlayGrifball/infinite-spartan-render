@@ -1,5 +1,7 @@
-"""sounds.py: the match's sounds into the file: a speaker on each player, with every sound that player makes, and one for what is as loud from
-anywhere (sound/list.json, the recordings in sound/all.mp3)."""
+"""sounds.py: the match's sounds into the file (sound/list.json, the recordings in sound/all.mp3). What a player makes, and what sounds on the
+map, is on a speaker for each way it fades with distance: how loud the speaker is follows from how far the scene's camera is, by the game's own
+curve. What comes from nowhere has a speaker of its own, and so has the announcer: as he is heard with nobody watched, and, silent until one
+turns it up, as each player hears him."""
 
 import os
 
@@ -12,10 +14,14 @@ from theater.job import JOB, told
 s = bpy.context.scene
 HERE = f"{JOB}/sound"
 RATE = 48000
-# The loudest any player gets, taken off their tracks and given back by the scene's volume: a speaker's own goes no higher than 1
+# The loudest a track gets, taken off it and given back by the scene's volume: a speaker's own goes no higher than 1
 LOUD = 3.0
-# Who makes the sounds that are as loud from anywhere: nobody (record/data.ts)
-EVERYWHERE = -1
+# As the site has it (Grif's replayHearing.ts): how loud all of it is. The site holds back whatever is too loud where one listens; Blender can
+# not, so here a sound is held back where it is loudest, to so much of full on
+VOLUME, HELD = 1.6, 0.8
+# How long a sound held back takes to be let go of again, in seconds
+LETS_GO = 0.25
+MS = RATE // 1000
 listed = told("sound/list.json")
 all_ = aud.Sound(f"{HERE}/all.mp3")
 own = all_.specs
@@ -32,26 +38,65 @@ if old:
 home = bpy.data.collections.new("Sounds")
 s.collection.children.link(home)
 rigs = {int(o["match"].split(":")[1]): o for o in bpy.data.objects if str(o.get("match", "")).startswith("rig:")}
-for player, rig in [*sorted(rigs.items()), (EVERYWHERE, None)]:
-    track = numpy.zeros(int(seconds * RATE) + 1, numpy.float32)
-    count = 0
-    for who, when, at, length, *_ in listed:
-        if who != player:
-            continue
+
+
+def track(rows):
+    """The sounds of a speaker, one after another and over each other: [when, where in the recordings, how long, how loud]."""
+    out = numpy.zeros(int(seconds * RATE) + 1, numpy.float32)
+    for when, at, length, loud in rows:
         a, b, n = round(at * RATE), round(when * RATE), round(length * RATE)
-        n = min(n, len(samples) - a, len(track) - b)
-        if b < 0 or n <= 0:
-            continue
-        track[b : b + n] += samples[a : a + n]
-        count += 1
-    peak = float(numpy.abs(track).max())
-    track /= LOUD
-    name = rig.name.replace("Body ", "").replace(" rig", "") if rig else "of the match"
-    path = f"{JOB}/sound/{player}.ogg"
-    aud.Sound.buffer(track[:, None], RATE).write(path, RATE, aud.CHANNELS_MONO, aud.FORMAT_S16, aud.CONTAINER_OGG, aud.CODEC_VORBIS, 96000)
-    sound = bpy.data.sounds.load(path)
-    sound.name = f"Sounds {name}"
-    sound.pack()
+        n = min(n, len(samples) - a, len(out) - b)
+        if b >= 0 and n > 0:
+            out[b : b + n] += samples[a : a + n] * loud
+    return out
+
+
+def held(sound):
+    """What is louder than HELD brought down to it, and let go of slowly."""
+    sound = numpy.pad(sound, (0, -len(sound) % MS))
+    peaks = numpy.abs(sound).reshape(-1, MS).max(axis=1) * VOLUME
+    if peaks.max(initial=0) <= HELD:
+        return sound
+    down, now, back = numpy.empty(len(peaks), numpy.float32), 0.0, numpy.exp(-0.001 / LETS_GO)
+    for i, peak in enumerate(peaks):
+        now = down[i] = max(peak, now * back)
+    # (a peak is held back from the thousandth before it on)
+    down[:-1] = numpy.maximum(down[:-1], down[1:])
+    sound *= numpy.repeat(numpy.minimum(1, HELD / numpy.maximum(down, 1e-6)), MS)
+    return sound
+
+
+def fade(o, way):
+    """How loud a speaker is by how far the scene's camera is from it, whichever that is, by the points of a curve: a driver without a script."""
+    curve = o.data.driver_add("volume")
+    driver = curve.driver
+    driver.type = "SCRIPTED"
+    for i, axis in enumerate("xyz"):
+        eye = driver.variables.new()
+        eye.name, eye.type = f"c{axis}", "CONTEXT_PROP"
+        eye.targets[0].context_property, eye.targets[0].data_path = "ACTIVE_SCENE", f"camera.matrix_world[3][{i}]"
+        here = driver.variables.new()
+        here.name, here.type = f"o{axis}", "TRANSFORMS"
+        here.targets[0].id, here.targets[0].transform_type, here.targets[0].transform_space = o, f"LOC_{axis.upper()}", "WORLD_SPACE"
+    driver.expression = "sqrt((cx-ox)*(cx-ox)+(cy-oy)*(cy-oy)+(cz-oz)*(cz-oz))"
+    while curve.modifiers:
+        curve.modifiers.remove(curve.modifiers[0])
+    # (a new driver has a line of its own; two points as far as each other are a step, which Blender takes for one point if they are closer than this)
+    curve.keyframe_points.clear()
+    last = -1.0
+    for meters, left in way:
+        last = max(meters, last + 0.02)
+        curve.keyframe_points.insert(last, left).interpolation = "LINEAR"
+
+
+def speaker(key, name, rows, way=None, volume=1.0):
+    sound = held(track(rows))
+    peak = float(numpy.abs(sound).max())
+    path = f"{HERE}/{key.replace(':', '_')}.ogg"
+    aud.Sound.buffer((sound / LOUD)[:, None], RATE).write(path, RATE, aud.CHANNELS_MONO, aud.FORMAT_S16, aud.CONTAINER_OGG, aud.CODEC_VORBIS, 96000)
+    data = bpy.data.sounds.load(path)
+    data.name = f"Sounds {name}"
+    data.pack()
     bpy.ops.object.select_all(action="DESELECT")
     bpy.ops.object.speaker_add()
     o = bpy.context.object
@@ -59,15 +104,36 @@ for player, rig in [*sorted(rigs.items()), (EVERYWHERE, None)]:
     for c in list(o.users_collection):
         c.objects.unlink(o)
     home.objects.link(o)
-    o["match"] = f"speaker:{player}"
-    if rig:
-        o.parent, o.parent_type, o.parent_bone = rig, "BONE", "b_spine3"
+    o["match"] = f"speaker:{key}"
     o.location = o.rotation_euler = (0, 0, 0)
     d = o.data
-    d.sound, d.volume, d.attenuation, d.distance_reference, d.distance_max, d.volume_min, d.volume_max = sound, 1.0, 1.1 if rig else 0.0, 4.0, 1000.0, 0.0, 1.0
-    for t in (o.animation_data or d.animation_data).nla_tracks:
-        for strip in t.strips:
-            print("SOUND strip", player, strip.type, strip.frame_start, strip.frame_end, flush=True)
-    print("SOUND player", player, name, count, "peak", round(peak, 2), os.path.getsize(path), "bytes", flush=True)
-s.audio_distance_model, s.audio_doppler_factor, s.audio_volume, s.sync_mode = "INVERSE_CLAMPED", 0.0, 0.55 * LOUD, "AUDIO_SYNC"
+    # Which side it comes from is Blender's, how loud it is not: that is the driver's
+    d.sound, d.volume, d.attenuation, d.distance_max, d.volume_min, d.volume_max = data, volume, 0.0, 1000.0, 0.0, 1.0
+    if way:
+        fade(o, way)
+    print("SOUND", key, name, len(rows), "peak", round(peak, 2), os.path.getsize(path), "bytes", flush=True)
+    return o
+
+
+makers = {}
+for maker, way, *row, _ in listed["made"]:
+    makers.setdefault((maker, way), []).append(row)
+for (maker, way), rows in sorted(makers.items()):
+    curve = listed["ways"][way] if way >= 0 else None
+    if maker >= 0:
+        rig = rigs[maker]
+        who = rig.name.replace("Body ", "").replace(" rig", "")
+        o = speaker(f"{maker}:{way}", f"{who} {way + 1}", rows, curve)
+        o.parent, o.parent_type, o.parent_bone = rig, "BONE", "b_spine3"
+    elif maker == -1:
+        speaker("mode", "of the match", rows)
+    else:
+        x, y, z = listed["places"][-2 - maker]
+        speaker(f"place{-2 - maker}:{way}", f"goal {-1 - maker} {way + 1}", rows, curve).location = (x, -z, y)
+speaker("announcer", "announcer", [row[:4] for row in listed["said"]["all"]])
+for player, rows in enumerate(listed["said"]["players"]):
+    if rows and player in rigs:
+        who = rigs[player].name.replace("Body ", "").replace(" rig", "")
+        speaker(f"announcer{player}", f"announcer for {who}", [row[:4] for row in rows], volume=0.0)
+s.audio_distance_model, s.audio_doppler_factor, s.audio_volume, s.sync_mode = "INVERSE_CLAMPED", 0.0, VOLUME * LOUD, "AUDIO_SYNC"
 bpy.context.view_layer.update()
