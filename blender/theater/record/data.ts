@@ -183,7 +183,7 @@ function fadings(): { ways: Far[]; of: (far: Far) => number } {
 
 /**
  * Every sound and which recording of it plays: who makes it (a player, NOWHERE, or a place), how it fades (by its number in `ways`; -1: it does not), seconds from the first
- * frame, where in the recordings, how long, how loud, and which sound. And the announcer's: as a match watched with nobody has them, and as each player hears them;
+ * frame, the recording (its number), how long, how loud, and which sound. And the announcer's: as a match watched with nobody has them, and as each player hears them;
  * and from when to when the deciding round's music plays, if there is one.
  */
 function sounds(replay: Replay, sheet: SoundSheet, clips: Record<string, string>, falls: [number, number][], plates: ReplayCourt['goals'], ids: number[]) {
@@ -198,18 +198,18 @@ function sounds(replay: Replay, sheet: SoundSheet, clips: Record<string, string>
   };
   const made = [...cuesOf(replay, plates.length > 0 ? { goals: plates, ball: null, spawns: [] } : null), ...steps(replay, clips), ...fallen].flatMap(cue => {
     const maker = cue.place ? placed(cue.place) : cue.mode ? NOWHERE : ids.indexOf(cue.player);
-    return recordingsOf(sheet, cue).map(({ at, seconds: long, layer }) => {
+    return recordingsOf(sheet, cue).map(({ recording, seconds: long, layer }) => {
       const way = layer.far && maker !== NOWHERE ? of(layer.far) : -1;
-      return [maker, way, +(seconds(cue.tick) + (layer.late ?? 0)).toFixed(4), at, long, round(loudness({ db: layer.db }, 0)), cue.sound];
+      return [maker, way, +(seconds(cue.tick) + (layer.late ?? 0)).toFixed(4), recording, long, round(loudness({ db: layer.db }, 0)), cue.sound];
     });
   });
   const lines = linesOf(replay);
   const saidTo = (watched: number | null) => {
     const announcer = new Announcer();
     return heardLines(replay, lines, watched).flatMap(({ tick, sound }) =>
-      recordingsOf(sheet, { tick, player: 0, sound }).flatMap(({ at, seconds: long, layer }) => {
+      recordingsOf(sheet, { tick, player: 0, sound }).flatMap(({ recording, seconds: long, layer }) => {
         const from = announcer.asks(sound, seconds(tick), long);
-        return from === null ? [] : [[+from.toFixed(4), at, long, round(loudness(layer, 0)), sound]];
+        return from === null ? [] : [[+from.toFixed(4), recording, long, round(loudness(layer, 0)), sound]];
       }),
     );
   };
@@ -460,14 +460,17 @@ export function prepare(files: Files, replay: Replay, ids: number[], { stood, fr
   });
   const plates = files.goals ? JSON.parse(fs.readFileSync(files.goals, 'utf8')) : [];
   const said: Record<string, unknown> = { blasts: hits.length, goals: env ? explosions(env, replay, plates) : 0, kills: told.kills.length, map: map(env, replay) };
-  if (files.sounds) {
-    const { doc, body } = opened(files.sounds),
+  const { doc, body } = files.sounds ? opened(files.sounds) : { doc: null, body: Buffer.alloc(0) },
+    pieces: [number, number][] | undefined = doc?.extras.sounds.recordings;
+  // (an older file has all recordings in one: its match is silent)
+  if (pieces) {
+    const file = piece(doc, body, 0),
       list = sounds(replay, { mix: {}, ...doc.extras.sounds }, files.clips, falls, plates, ids);
     write('sound', 'list.json', list);
     // (a file may have no music)
     if (doc.bufferViews.length < 2) list.music = null;
     if (list.music) write('sound', 'music.mp3', piece(doc, body, 1));
-    write('sound', 'all.mp3', piece(doc, body, 0));
+    pieces.forEach(([from, bytes], number) => write('sound', `${number}.mp3`, file.subarray(from, from + bytes)));
     said['sounds'] = list.made.length;
     said['said'] = list.said.all.length;
     said['music'] = list.music;
