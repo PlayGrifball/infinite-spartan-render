@@ -1,5 +1,5 @@
 # What the site writes over the picture, each with its own switch in the Match panel: the teams' outlines, the names and the rings on the floor, and the score, clock and
-# kills as on a screen. Names and score lie on a pane just in front of the camera, so they are the same size from anywhere and over everything.
+# kills as on a screen; and the medals of whom the camera is with. Names and score lie on a pane just in front of the camera, so they are the same size from anywhere and over everything.
 import json
 
 import bpy
@@ -8,6 +8,7 @@ from mathutils import Matrix, Vector
 
 HOME = "Marks"
 FEED_SECONDS, FEED_LINES = 8, 5
+MEDALS = 5
 KEPT = {}
 
 
@@ -18,6 +19,7 @@ def home():
 def begin():
     KEPT.clear()
     KEPT["facts"] = json.loads(home()["facts"])
+    KEPT["medals"] = json.loads(home()["medals"]) if "medals" in home() else None
     KEPT["parts"] = {o["mark"]: o for o in home().objects if "mark" in o}
     KEPT["rigs"] = {int(o["match"].split(":")[1]): o for o in bpy.data.objects if str(o.get("match", "")).startswith("rig:")}
 
@@ -126,6 +128,48 @@ def kill_line(pane, i, kill):
     glass.matrix_world = glass.matrix_world @ Matrix.Diagonal((0.5 * 17 * len(o.data.body) + 22, 1, 1, 1))
 
 
+def medal_line(pane, i, medal, name, place, pose, down):
+    """A medal of the feed: its picture, its name to the left of it, and the light that runs along that as it comes. The game's own places, on a screen 2160 high."""
+    parts = [KEPT["parts"][f"medal {what} {i}"] for what in ("picture", "name", "shadow", "light")]
+    picture, words, shadow, light = parts
+    _, drop, there, big, told, wide, side, width, glow = pose
+    y, own = 21 - down / 2, KEPT["medals"]
+    column, row = place % own["columns"], place // own["columns"]
+    picture.color = (column / own["columns"], 1 - (row + 1) / own["rows"], 0, there)
+    pane.put(picture, -286.25, y - drop / 2, 52.5 * big, 0.03)
+    size, long = 18 * wide, 0.68 * 18 * len(name)
+    for o, off, nearer in ((words, 0, 0.02), (shadow, 1.5, 0.01)):
+        write(o, name.upper())
+        o.color = (1, 1, 1, told)
+        pane.put(o, -327.5 + off + long * (wide - 1) / 2, y - off, size, nearer)
+    light.color = (1, 1, 1, glow * told)
+    pane.put(light, -327.5 - long + (long * (1 - width) if side else 0), y, 1, 0.025)
+    light.matrix_world = light.matrix_world @ Matrix.Diagonal((max(long * width, 0.001), 25, 1, 1))
+    for o in parts:
+        seen(o, True)
+
+
+def medals(pane, frame, player, on):
+    """The medals of the player the camera is with, the newest first, as long as each stays."""
+    own, shown = KEPT["medals"], []
+    if on and player is not None:
+        for first, whose, medal in own["earned"]:
+            at = int((frame - first) / 30 * own["persecond"])
+            if whose == player and frame >= first and at < len(own["poses"]):
+                shown.append((medal, own["poses"][at]))
+    shown = shown[::-1][:MEDALS]
+    # A newer one moves those under it down a line, as it comes to its own place
+    line, above, newer = 89, 80, 0
+    for i in range(MEDALS):
+        if i < len(shown):
+            medal, pose = shown[i]
+            medal_line(pane, i, medal, *own["list"][medal], pose, pose[0] + newer * line)
+            newer += 1 + pose[0] / above
+        else:
+            for what in ("picture", "name", "shadow", "light"):
+                seen(KEPT["parts"][f"medal {what} {i}"], False)
+
+
 @persistent
 def on_marks(scene, depsgraph=None, *_):
     if not home() or depsgraph is None:
@@ -151,6 +195,8 @@ def on_marks(scene, depsgraph=None, *_):
         seen(parts[f"feed plate {i}"], i < len(lately))
         if i < len(lately):
             kill_line(pane, i, lately[i])
+    if KEPT["medals"]:
+        medals(pane, frame, camera.get("with"), scene.match_medals)
 
 
 class MATCH_PT_marks(bpy.types.Panel):
@@ -161,7 +207,7 @@ class MATCH_PT_marks(bpy.types.Panel):
         return home() is not None
 
     def draw(self, context):
-        for which in ("match_outlines", "match_names", "match_score"):
+        for which in ("match_outlines", "match_names", "match_score", "match_medals"):
             self.layout.prop(context.scene, which)
 
 
@@ -180,6 +226,7 @@ def register():
     bpy.utils.register_class(MATCH_PT_marks)
     bpy.types.Scene.match_outlines = bpy.props.BoolProperty(name="Team outlines", default=False, update=pick)
     bpy.types.Scene.match_names = bpy.props.BoolProperty(name="Names and rings", default=False, update=pick)
+    bpy.types.Scene.match_medals = bpy.props.BoolProperty(name="Medals", default=True, update=pick)
     bpy.types.Scene.match_score = bpy.props.BoolProperty(name="Score, clock and kills", default=False, update=pick)
 
 

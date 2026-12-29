@@ -22,7 +22,7 @@ public static partial class MatchFiles
         "replay.json", Map, LightProbes, "court.glb", "ball.glb", "clips-hammer.glb", "clips-sword.glb", "clips-ball.glb", "fpclips-hammer.glb", "fpclips-sword.glb", "fpclips-ball.glb",
     ];
 
-    private static readonly string[] Optional = ["clips-shared.glb", "thruster.glb", "sounds.glb", "goals.json"];
+    private static readonly string[] Optional = ["clips-shared.glb", "thruster.glb", "sounds.glb", "medals.glb", "goals.json"];
     private static readonly string[] Models = ["full", "lite", "fp"];
 
     [GeneratedRegex(@"^(?<model>full|lite|fp)-(?<player>\d{1,3})\.glb$", RegexOptions.ExplicitCapture, 1000)]
