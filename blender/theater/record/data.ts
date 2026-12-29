@@ -1,9 +1,10 @@
 // data.ts : what a match's Blender file needs beside the movement, all by the site's own code: the blasts, the sounds, what is written over the picture, the first-person arms,
 // and the map's own numbers and pictures out of its court file. Each into a folder of the job.
 import fs from 'node:fs';
-import { Replay, momentsAt } from '@replay/replayFile';
+import { Replay, ReplayCourt, momentsAt } from '@replay/replayFile';
 import { blastsAt, BLAST_AFTER } from '@replay/gameHammerBlast';
-import { Cue, cuesOf, recordingsOf } from '@replay/replaySounds';
+import { Announcer, heardLines, linesOf } from '@replay/replayAnnouncer';
+import { Cue, cuesOf, loudness, recordingsOf, SoundSheet } from '@replay/replaySounds';
 import { playerMover } from '@replay/replayMover';
 import { weaponClassOf } from '@replay/replayAnimation';
 import { feedLine } from '@replay/replayEvents';
@@ -12,7 +13,7 @@ import { chaseShot, eyeShot } from '@replay/replayCamera';
 import { readGameFog } from '@replay/gameFog';
 import { readGameStars, starsLight, starsView } from '@replay/gameStars';
 import { readGameNebula, nebulaStrength } from '@replay/gameNebula';
-import { goalsOf } from '@replay/replayGoals';
+import { explosionsOf } from '@replay/replayGoals';
 import { readGoalExplosion } from '@replay/gameGoalExplosion';
 import { GoalSparks, sparksOf } from '@replay/gameGoalSparks';
 import { BY, Movement } from './movement';
@@ -82,15 +83,12 @@ function sparkRows(flight: ReturnType<typeof sparksOf>, sparks: GoalSparks, axes
  * What the mode sets off at every goal, on the plate of the team that did not score (`plates`: the map's; where who scored stood when they are not known): each one's frame, place and number,
  * and its sparks as the site steps them, a match frame at a time (goal/sparks.bin: for each goal, each kind of spark and each frame `most` of them, a size of 0 for none).
  */
-function explosions(env: any, replay: Replay, plates: { team: number; x: number; y: number; z: number }[]): number {
+function explosions(env: any, replay: Replay, plates: ReplayCourt['goals']): number {
   const explosion = readGoalExplosion(env),
     models = env.effects?.modelPictures ?? {};
   if (!explosion) return 0;
-  const listed = goalsOf(replay).flatMap(({ tick, player }) => {
-    const team = replay.players.find(p => p.id === player)?.team,
-      at = plates.find(g => g.team !== team) ?? momentsAt(replay, tick).find(m => m.player.id === player);
-    return at ? [[+((tick - replay.start) / BY + 1).toFixed(5), +(at.x * FEET).toFixed(4), +(((at.z ?? replay.floor) - replay.floor) * FEET).toFixed(4), +(-at.y * FEET).toFixed(4), tick]] : [];
-  });
+  const listed = explosionsOf(replay, plates.length > 0 ? { goals: plates, ball: null, spawns: [] } : null).map(({ tick, at }) =>
+    [+((tick - replay.start) / BY + 1).toFixed(5), +(at.x * FEET).toFixed(4), +(((at.z ?? replay.floor) - replay.floor) * FEET).toFixed(4), +(-at.y * FEET).toFixed(4), tick]);
   const showers = explosion.sparks ?? [],
     unit = explosion.unitMeters,
     frames = Math.ceil(explosion.seconds * 30) + 1,
@@ -130,9 +128,6 @@ function clipFacts(file: string): any {
   return { facts, falls: new Map() };
 }
 
-/** Whose sounds those are that are as loud wherever one is. */
-const EVERYWHERE = -1;
-
 /** Every step a player takes: as the foot of the walk or the run they are in comes down. */
 function steps(replay: Replay, clips: Record<string, string>): Cue[] {
   const sets = Object.fromEntries(CLASSES.map(weapon => [weapon, clipFacts(clips[weapon])])),
@@ -151,13 +146,71 @@ function steps(replay: Replay, clips: Record<string, string>): Cue[] {
   return out;
 }
 
-/** Every sound and which recording of it plays: [player (EVERYWHERE: as loud from anywhere), seconds from the first frame, where in the recordings, how long, sound]. */
-function sounds(replay: Replay, sheet: any, clips: Record<string, string>, falls: [number, number][]): unknown[][] {
-  const fallen = falls.map(([tick, player]): Cue => ({ tick, player, sound: 'bodyFall' }));
-  const seconds = (tick: number) => +((tick - replay.start) / 60).toFixed(4);
-  return [...cuesOf(replay), ...steps(replay, clips), ...fallen].flatMap(cue =>
-    recordingsOf(sheet, cue).map(([at, length]) => [cue.everywhere ? EVERYWHERE : cue.player, seconds(cue.tick), at, length, cue.sound]),
-  );
+/** Who makes the sounds that come from nowhere (a goal's, a killed carrier's), and from which number down the places are that sounds come from without a player (the plates where goals explode). */
+const NOWHERE = -1,
+  PLACES = -2;
+/** Two ways of fading with distance count as one when neither is ever this much louder than the other: each is a speaker of its own for each player. */
+const ALIKE = 0.3;
+/** Two places this near each other, in meters, are one. */
+const BESIDE = 3;
+/** As far as anything on the map is heard, in meters. */
+const FARTHEST = 100;
+
+type Far = [number, number][];
+/** The ways the match's sounds fade, each once: `of` says which one a layer's is. */
+function fadings(): { ways: Far[]; of: (far: Far) => number } {
+  const ways: Far[] = [],
+    left = (far: Far, meters: number) => loudness({ db: 0, far }, meters),
+    known = new Map<Far, number>();
+  const alike = (one: Far, other: Far) => {
+    for (let meters = 0; meters <= FARTHEST; meters += 0.25) if (Math.abs(left(one, meters) - left(other, meters)) >= ALIKE) return false;
+    return true;
+  };
+  return {
+    ways,
+    of(far) {
+      if (!known.has(far)) {
+        let way = ways.findIndex(w => alike(w, far));
+        if (way < 0) way = ways.push(far) - 1;
+        known.set(far, way);
+      }
+      return known.get(far)!;
+    },
+  };
+}
+
+/**
+ * Every sound and which recording of it plays: who makes it (a player, NOWHERE, or a place), how it fades (by its number in `ways`; -1: it does not), seconds from the first
+ * frame, where in the recordings, how long, how loud, and which sound. And the announcer's: as a match watched with nobody has them, and as each player hears them.
+ */
+function sounds(replay: Replay, sheet: SoundSheet, clips: Record<string, string>, falls: [number, number][], plates: ReplayCourt['goals'], ids: number[]) {
+  const seconds = (tick: number) => +((tick - replay.start) / replay.tickRate).toFixed(4),
+    round = (loud: number) => +loud.toFixed(5),
+    fallen = falls.map(([tick, player]): Cue => ({ tick, player, sound: 'bodyFall' })),
+    places: number[][] = [],
+    { ways, of } = fadings();
+  const placed = (place: readonly number[]) => {
+    const at = places.findIndex(p => Math.hypot(...p.map((v, i) => v - place[i])) < BESIDE);
+    return PLACES - (at < 0 ? places.push([...place]) - 1 : at);
+  };
+  const made = [...cuesOf(replay, plates.length > 0 ? { goals: plates, ball: null, spawns: [] } : null), ...steps(replay, clips), ...fallen].flatMap(cue => {
+    const maker = cue.place ? placed(cue.place) : cue.mode ? NOWHERE : ids.indexOf(cue.player);
+    return recordingsOf(sheet, cue).map(({ at, seconds: long, layer }) => {
+      const way = layer.far && maker !== NOWHERE ? of(layer.far) : -1;
+      return [maker, way, +(seconds(cue.tick) + (layer.late ?? 0)).toFixed(4), at, long, round(loudness({ db: layer.db }, 0)), cue.sound];
+    });
+  });
+  const lines = linesOf(replay);
+  const saidTo = (watched: number | null) => {
+    const announcer = new Announcer();
+    return heardLines(replay, lines, watched).flatMap(({ tick, sound }) =>
+      recordingsOf(sheet, { tick, player: 0, sound }).flatMap(({ at, seconds: long, layer }) => {
+        const from = announcer.asks(sound, seconds(tick), long);
+        return from === null ? [] : [[+from.toFixed(4), at, long, round(loudness(layer, 0)), sound]];
+      }),
+    );
+  };
+  return { made, ways, places, said: { all: saidTo(null), players: ids.map(saidTo) } };
 }
 
 /** What the site writes over the picture. Its times are frames. */
@@ -379,10 +432,11 @@ export function prepare(files: Files, replay: Replay, ids: number[], { stood, fr
   const said: Record<string, unknown> = { blasts: hits.length, goals: env ? explosions(env, replay, plates) : 0, kills: told.kills.length, map: map(env, replay) };
   if (files.sounds) {
     const { doc, body } = opened(files.sounds),
-      list = sounds(replay, doc.extras.sounds, files.clips, falls).map(([p, ...rest]) => [p === EVERYWHERE ? EVERYWHERE : k(p as number), ...rest]);
+      list = sounds(replay, { mix: {}, ...doc.extras.sounds }, files.clips, falls, plates, ids);
     write('sound', 'list.json', list);
     write('sound', 'all.mp3', piece(doc, body, 0));
-    said['sounds'] = list.length;
+    said['sounds'] = list.made.length;
+    said['said'] = list.said.all.length;
   }
   said['layers'] = arms(replay, files.firstPerson, ids, stood, frames);
   said['blades'] = blade(Object.values(files.full));
