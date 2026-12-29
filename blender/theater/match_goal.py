@@ -9,6 +9,12 @@ from bpy.app.handlers import persistent
 from mathutils import Matrix, Quaternion, Vector
 
 KEPT = {}
+# What the floor mirrors of the explosion (floor.py): so many seconds after the goal, how bright the fire's middle is, how far it reaches and how high over the plate it is, in meters.
+# MEASURED on pictures of three goals' explosions alone, their mean
+MIRRORED = (
+    (0, 42, 6, 2.2), (0.033, 49, 6.4, 3.8), (0.067, 87, 6.4, 5.3), (0.1, 74, 7.5, 5.5), (0.133, 52, 8, 5.4), (0.2, 25, 8.4, 5.5), (0.267, 12, 8.8, 5.4),
+    (0.333, 5.1, 9.1, 5), (0.433, 1.2, 9.6, 3.3), (0.533, 0.8, 8, 1), (0.833, 0.4, 8.4, 1.1), (1.467, 0.2, 9, 1.7),
+)  # fmt: skip
 WHOLE = [[1, 0, 0, 0, 0]]
 UP = Vector((0, 0, 1))
 SPARK = 9
@@ -478,7 +484,21 @@ def from_pq(v):
     return (max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p)) ** (1 / 0.1593017578125)
 
 
+def show_mirrored(age_s=None, plate=None):
+    """Tells the floor's materials of the explosion there is, or that there is none."""
+    if "floors" not in KEPT:
+        KEPT["floors"] = [m.node_tree.nodes for m in bpy.data.materials if m.node_tree and "explosion light" in m.node_tree.nodes]
+    light, radius, height = (numpy.interp(age_s, [row[0] for row in MIRRORED], [row[k] for row in MIRRORED]) if age_s is not None else 0.0 for k in (1, 2, 3))
+    values = {"light": light}
+    if age_s is not None:
+        values.update(x=plate.x, y=plate.y, z=plate.z + height, radius=radius)
+    for nodes in KEPT["floors"]:
+        for name, value in values.items():
+            nodes[f"explosion {name}"].outputs[0].default_value = float(value)
+
+
 def nothing(nodes):
+    show_mirrored()
     for name, o in KEPT["parts"].items():
         if name != "sparks kept":
             seen(o, False)
@@ -550,6 +570,7 @@ def on_goal(scene, depsgraph=None, *_):
     # (the flash and the wave are in the first two versions)
     late = age_s if version in (0, 1) else goal["seconds"]
     show_flash(late, plate, view, camera)
+    show_mirrored(age_s, plate)
     show_wave(nodes, late, marker, view, camera)
     share = show_near(scene, depsgraph, g if version == 0 else None, age_s, plate, marker, view)
     size = scene.render.resolution_percentage / 100

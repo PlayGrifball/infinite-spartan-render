@@ -1,11 +1,13 @@
 """floor.py: the court's floor mirrors who stands on it, near the camera and at a low angle, as the game's screen mirrors do (Grif's gameScreenMirrors.ts): the
 light, looked for in the picture itself, takes the baked surroundings' place by the game's own confidence."""
 
+import math
+
 import bpy
 from mathutils import Vector
 
 from nodemath import THREE, Nodes, Wire
-from theater.job import FLOOR, UNIT, plays
+from theater.job import FLOOR, UNIT, plays, told
 
 s = bpy.context.scene
 e = s.eevee
@@ -43,6 +45,24 @@ if "Mirrored" not in [i.name for i in group.interface.items_tree]:
     assert total.operation == "ADD" and both.operation == "MULTIPLY"
     group.links.new(both.inputs[0].links[0].from_socket, out.inputs["Mirrored"])
     group.links.new(both.inputs[1].links[0].from_socket, out.inputs["Fresnel"])
+
+
+def explosion(m, share, inside, place, ray, both):
+    """A goal's explosion in the mirror (Blender looks for solid things alone in the picture): a glow as large, as high and as bright as the fire is then, which match_goal.py
+    tells, where the mirrored ray passes it. `share`: how much the floor mirrors, `inside`: whether a place is in the picture, as the mirror's own have to be."""
+    x, y, z, radius, light = (Wire(m, m.node("ShaderNodeValue", name=f"explosion {k}", label=f"explosion {k}").outputs[0]) for k in ("x", "y", "z", "radius", "light"))
+    radius.socket.default_value, light.socket.default_value = 1.0, 0.0
+    to = m.join(x, y, z) + place * -1.0
+    along = m.most(m.dot(to, ray), 0.0)
+    beside = m.most(m.dot(to, to) - along * along, 0.0) / (radius * radius)
+    colour = told("goal/goal.json")["colors"]["primary"]
+    glow, added = m.node("ShaderNodeEmission", name="explosion"), m.node("ShaderNodeAddShader")
+    m.put(share * inside(place + ray * along) * tuple(c / max(colour) for c in colour) * (light * m.math("POWER", math.e, beside * -1.0)), glow.inputs["Color"])
+    m.tree.links.new(both, added.inputs[0])
+    m.tree.links.new(glow.outputs[0], added.inputs[1])
+    return added.outputs[0]
+
+
 WALLS = (44.0, 25.0)
 smooth = lambda m, a, b, v: (lambda t: t * t * (t * -2.0 + 3.0))(m.clamp((v - a) * (1 / (b - a))))
 for name in floors:
@@ -98,7 +118,8 @@ for name in floors:
     add = m.node("ShaderNodeAddShader")
     t.links.new(shader.outputs[0], add.inputs[0])
     t.links.new(shine.outputs[0], add.inputs[1])
-    t.links.new(add.outputs[0], end.inputs["Surface"])
+    lights = add.outputs[0]
+    t.links.new(explosion(m, Wire(m, lit.outputs["Fresnel"], THREE) * own, inside, P, R, lights) if bpy.data.collections.get("Goal explosions") else lights, end.inputs["Surface"])
 old = bpy.data.objects.get("Floor mirror")
 if old:
     bpy.data.objects.remove(old)
