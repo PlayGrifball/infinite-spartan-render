@@ -1,7 +1,7 @@
 """sounds.py: the match's sounds into the file (sound/list.json, each recording as sound/<number>.mp3). What a player makes, and what sounds on the
 map, is on a speaker for each way it fades with distance: how loud the speaker is follows from how far the scene's camera is, by the game's own
-curve. What comes from nowhere has a speaker of its own, and so has the deciding round's music, and the announcer: as he is heard with nobody watched, and, silent until one
-turns it up, as each player hears him."""
+curve. What comes from nowhere has a speaker of its own, and so has the deciding round's music, and the announcer: as he is heard with nobody watched, and as each player
+hears him. Of his only the one of whoever the scene's camera is with is heard, as on the site."""
 
 import os
 
@@ -100,7 +100,8 @@ def fade(o, way):
         here = driver.variables.new()
         here.name, here.type = f"o{axis}", "TRANSFORMS"
         here.targets[0].id, here.targets[0].transform_type, here.targets[0].transform_space = o, f"LOC_{axis.upper()}", "WORLD_SPACE"
-    driver.expression = "sqrt((cx-ox)*(cx-ox)+(cy-oy)*(cy-oy)+(cz-oz)*(cz-oz))"
+    # (with the frame in it, or it stays with the camera that was the scene's before: Blender does not look again for another)
+    driver.expression = "sqrt((cx-ox)*(cx-ox)+(cy-oy)*(cy-oy)+(cz-oz)*(cz-oz))+0*frame"
     while curve.modifiers:
         curve.modifiers.remove(curve.modifiers[0])
     # (a new driver has a line of its own; two points as far as each other are a step, which Blender takes for one point if they are closer than this)
@@ -111,7 +112,19 @@ def fade(o, way):
         curve.keyframe_points.insert(last, left).interpolation = "LINEAR"
 
 
-def speaker(key, name, _, way=None, volume=1.0):
+def while_with(o, player):
+    """A speaker heard while the scene's camera is with this player (medals.py says which cameras are; -1: with nobody), and silent else: a driver without a script."""
+    driver = o.data.driver_add("volume").driver
+    # (the frame for the same reason as in fade)
+    driver.type, driver.expression = "SCRIPTED", f"who == {player} and frame == frame"
+    who = driver.variables.new()
+    who.name, who.type = "who", "CONTEXT_PROP"
+    target = who.targets[0]
+    target.context_property, target.data_path = "ACTIVE_SCENE", 'camera["with"]'
+    target.use_fallback_value, target.fallback_value = True, -1
+
+
+def speaker(key, name, _, way=None):
     """A speaker with what is in the track now."""
     peak, sounding = held()
     numpy.divide(ROOM, LOUD, out=ROOM)
@@ -133,7 +146,7 @@ def speaker(key, name, _, way=None, volume=1.0):
     o.location = o.rotation_euler = (0, 0, 0)
     d = o.data
     # Which side it comes from is Blender's, how loud it is not: that is the driver's
-    d.sound, d.volume, d.attenuation, d.distance_max, d.volume_min, d.volume_max = data, volume, 0.0, 1000.0, 0.0, 1.0
+    d.sound, d.volume, d.attenuation, d.distance_max, d.volume_min, d.volume_max = data, 1.0, 0.0, 1000.0, 0.0, 1.0
     if way:
         fade(o, way)
     print("SOUND", key, name, round(sounding * seconds), "s, peak", round(peak, 2), os.path.getsize(path), "bytes", flush=True)
@@ -155,12 +168,12 @@ for (maker, way), rows in sorted(makers.items()):
     else:
         x, y, z = listed["places"][-2 - maker]
         speaker(f"place{-2 - maker}:{way}", f"goal {-1 - maker} {way + 1}", track(rows), curve).location = (x, -z, y)
-speaker("announcer", "announcer", track([row[:4] for row in listed["said"]["all"]]))
+while_with(speaker("announcer", "announcer", track([row[:4] for row in listed["said"]["all"]])), -1)
 if listed["music"]:
     speaker("music", "music", music(*listed["music"]))
 for player, rows in enumerate(listed["said"]["players"]):
     if rows and player in rigs:
         who = rigs[player].name.replace("Body ", "").replace(" rig", "")
-        speaker(f"announcer{player}", f"announcer for {who}", track([row[:4] for row in rows]), volume=0.0)
+        while_with(speaker(f"announcer{player}", f"announcer for {who}", track([row[:4] for row in rows])), player)
 s.audio_distance_model, s.audio_doppler_factor, s.audio_volume, s.sync_mode = "INVERSE_CLAMPED", 0.0, VOLUME * LOUD, "AUDIO_SYNC"
 bpy.context.view_layer.update()
