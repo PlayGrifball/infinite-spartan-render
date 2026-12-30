@@ -173,7 +173,8 @@ export class Recorder {
       });
       const o = this.scene.getObjectByName('ball'),
         there = !!o && shown(o);
-      if (there) ball.set(this.place(o), f * 7);
+      // (what turns as it flies and rolls is the ball itself: what is drawn round it lies level)
+      if (there) ball.set([...this.place(o).slice(0, 3), ...this.place(this.scene.getObjectByName('ball-pivot') ?? o).slice(3)], f * 7);
       rows.push([+there, row]);
       if (f % 3000 === 0) say(f);
     }
