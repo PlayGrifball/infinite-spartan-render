@@ -44,7 +44,7 @@ RUN BLENDER_USER_RESOURCES=/opt/blenderhome/.config/blender/5.0 HOME=/tmp/h /opt
 # The in-cluster runner for the integration tests (--target runner; .github/workflows/runner-image.yml): GitHub's runner
 # image plus the .NET SDK and the same Blender, Ekur extension and libraries as the service image, so a job renders
 # for real from the data volume the service itself uses. No secrets, hooks or credentials of its own.
-FROM ghcr.io/actions/actions-runner:2.339.0@sha256:10b27a808cadac719f97ba54e0aad3f97de2809fae33a9d7c0e7173147952359 AS runner
+FROM ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f AS runner
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends git curl libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libegl1 libx11-6 libxext6 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
@@ -62,7 +62,7 @@ USER runner
 # The court GLB's post-export step (blender/optimize): Node and the modules package-lock.json pins (npm checks each against
 # its integrity hash), installed here so that nothing is fetched when a court is exported. Docker Hub's image comes
 # through the mirror that carries the same digest.
-FROM mirror.gcr.io/library/node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS optimize
+FROM mirror.gcr.io/library/node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS optimize
 WORKDIR /opt/optimize
 COPY blender/optimize/package.json blender/optimize/package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev
