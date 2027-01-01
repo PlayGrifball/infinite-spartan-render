@@ -94,7 +94,7 @@ jobs:
       # The court GLB's post-export step (Node, the lockfile's modules), with its coverage
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - name: Test the court optimiser
         continue-on-error: true
         working-directory: blender/optimize
