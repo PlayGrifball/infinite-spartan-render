@@ -52,7 +52,7 @@ jobs:
       # The court GLB's post-export step, on a small synthetic court: the modules are the lockfile's, as in the image
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - run: |
           cd blender/optimize
           npm ci --ignore-scripts
@@ -117,7 +117,7 @@ jobs:
       # Node and the lockfile's modules, as in the image: without them a step fails quietly and keeps the plain file
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - run: npm ci --ignore-scripts
         working-directory: blender/optimize
       - run: dotnet test InfiniteSpartanRender.slnx -c Release --filter "TestCategory=Integration"
